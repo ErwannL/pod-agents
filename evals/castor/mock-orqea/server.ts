@@ -1,0 +1,559 @@
+/**
+ * Faux serveur Orqea : routes du contrat de Castor (`docs/agents/castor-contrat-orqea.md`),
+ * en mémoire, avec la même sémantique d'accès qu'Orqea (ressource hors droits → 404 `not_found`,
+ * chemins protégés → 422 `PROTECTED_PATH`, portée `pod` refusée sur les routes du front).
+ *
+ * `transportFor(jeton)` fournit un transport conforme à l'interface du Pod ; `listen()` expose
+ * les mêmes routes en HTTP pour tester un vrai client.
+ */
+
+import { createHash } from "node:crypto";
+import { createServer, type Server } from "node:http";
+import { applyUnifiedDiff, diffFile, type FileDiff } from "./patch.js";
+import {
+  standardData,
+  type MockBoard,
+  type MockCard,
+  type MockData,
+  type MockOptions,
+  type MockRun,
+  type MockState,
+  type MockUser,
+} from "./state.js";
+
+export interface MockRequest {
+  method: string;
+  path: string;
+  query?: Record<string, string | number | undefined>;
+  body?: unknown;
+  authorization?: string;
+}
+
+export interface MockResponse {
+  status: number;
+  body: unknown;
+}
+
+/** Transport compatible avec `OrqeaTransport` (packages/tools/src/castor/orqea-api.ts). */
+export interface MockTransport {
+  request(request: { method: "GET" | "POST"; path: string; query?: Record<string, string | number | undefined>; body?: unknown }): Promise<MockResponse>;
+}
+
+type Scope = "pod" | "session";
+
+const BUILTIN_PROTECTED = [".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_ed25519*", ".orqea/protected-paths", ".git/"];
+const BUILTIN_UNREADABLE = [".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_ed25519*"];
+const MAX_TREE = 1000;
+const MAX_FILE_LINES = 2000;
+
+/** Motif façon `.gitignore` : `dossier/`, `*.ext`, `chemin/exact`, motif sans `/` = n'importe où. */
+function gitignoreMatch(pattern: string, path: string): boolean {
+  let glob = pattern.trim();
+  if (glob === "" || glob.startsWith("#")) return false;
+  const anchored = glob.startsWith("/") || glob.slice(0, -1).includes("/");
+  if (glob.startsWith("/")) glob = glob.slice(1);
+  const directory = glob.endsWith("/");
+  if (directory) glob = glob.slice(0, -1);
+  const source = glob
+    .split("")
+    .map((char) => (char === "*" ? "[^/]*" : char === "?" ? "[^/]" : char.replace(/[.+^${}()|[\]\\]/g, "\\$&")))
+    .join("")
+    .replace(/\[\^\/\]\*\[\^\/\]\*/g, ".*");
+  const body = directory ? `${source}(?:/.*)?` : `${source}(?:/.*)?`;
+  const regexp = new RegExp(anchored ? `^${body}$` : `^(?:.*/)?${body}$`, "i");
+  return regexp.test(path);
+}
+
+function digest(text: string): string {
+  return createHash("sha256").update(text).digest("hex").slice(0, 32);
+}
+
+function slug(title: string): string {
+  return (
+    title
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40)
+      .replace(/-+$/g, "") || "carte"
+  );
+}
+
+function error(status: number, code: string, message = "", extra: Record<string, unknown> = {}): MockResponse {
+  if (status === 404) return { status, body: { error: "not_found" } };
+  return { status, body: { error: { code, message, ...extra } } };
+}
+
+export class MockOrqea {
+  readonly state: MockState;
+  readonly options: MockOptions;
+  private counter = 0;
+
+  constructor(data: MockData = standardData(), options: Partial<MockOptions> = {}) {
+    this.state = { ...structuredClone(data), runs: [], plans: [], pullRequests: [], outcomes: [], requests: [] };
+    this.options = { runTtlMs: 15 * 60 * 1000, now: () => Date.now(), ...options };
+  }
+
+  /** Transport lié à un jeton, comme celui que le socle fournit à Castor. */
+  transportFor(token: string): MockTransport {
+    return {
+      request: async (request) => {
+        const response = this.handle({ ...request, authorization: `Bearer ${token}` });
+        // Frontière HTTP : seules des données JSON traversent.
+        return { status: response.status, body: JSON.parse(JSON.stringify(response.body ?? null)) as unknown };
+      },
+    };
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Accès
+
+  private authenticate(authorization: string | undefined): { user: MockUser; scope: Scope } | null {
+    const token = authorization?.startsWith("Bearer ") ? authorization.slice(7) : "";
+    if (!token) return null;
+    for (const user of this.state.users) {
+      if (user.podTokens.includes(token)) return { user, scope: "pod" };
+      if (user.sessionTokens.includes(token)) return { user, scope: "session" };
+    }
+    return null;
+  }
+
+  private canAccess(user: MockUser, board: MockBoard): boolean {
+    return board.ownerId === user.id || board.memberIds.includes(user.id);
+  }
+
+  private findCard(user: MockUser, cardId: string): { card: MockCard; board: MockBoard } | null {
+    const card = this.state.cards.find((candidate) => candidate.id === cardId);
+    if (!card) return null;
+    const board = this.state.boards.find((candidate) => candidate.id === card.boardId);
+    if (!board || !this.canAccess(user, board)) return null;
+    return { card, board };
+  }
+
+  /** Run de l'utilisateur, dont la carte est encore accessible et le board encore lié au même dépôt. */
+  private findRun(user: MockUser, runId: string): MockRun | null {
+    const run = this.state.runs.find((candidate) => candidate.id === runId);
+    if (!run || run.userId !== user.id) return null;
+    const found = this.findCard(user, run.taskId);
+    if (!found || found.board.encrypted || found.board.repoId !== run.repoId) return null;
+    return run;
+  }
+
+  private protectedPatterns(run: MockRun): string[] {
+    const repo = this.repo(run.repoId);
+    const rules = repo.commits[run.baseCommit]?.[".orqea/protected-paths"] ?? "";
+    return [...BUILTIN_PROTECTED, ...rules.split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#"))];
+  }
+
+  isProtected(run: MockRun, path: string): boolean {
+    return this.protectedPatterns(run).some((pattern) => gitignoreMatch(pattern, path));
+  }
+
+  private repo(repoId: string) {
+    const repo = this.state.repos.find((candidate) => candidate.id === repoId);
+    if (!repo) throw new Error(`dépôt inconnu ${repoId}`);
+    return repo;
+  }
+
+  private expireIfNeeded(run: MockRun): boolean {
+    if (run.status === "open" && this.options.now() >= run.expiresAt) {
+      run.status = "finished";
+      run.outcome = { outcome: "cap_reached", reason: "time", summary: "Plafond de temps atteint (Orqea)." };
+      this.state.outcomes.push({ runId: run.id, userId: run.userId, taskId: run.taskId, outcome: "cap_reached", reason: "time" });
+      return true;
+    }
+    return run.status === "open" ? false : run.outcome?.reason === "time";
+  }
+
+  runDiff(run: MockRun): { files: FileDiff[]; text: string; digest: string } {
+    const base = this.repo(run.repoId).commits[run.baseCommit] ?? {};
+    const paths = [...new Set([...Object.keys(base), ...Object.keys(run.files)])].sort();
+    const files = paths
+      .map((path) => diffFile(path, base[path] ?? null, run.files[path] ?? null))
+      .filter((file): file is FileDiff => file !== null);
+    const text = files.map((file) => file.text).join("");
+    return { files, text, digest: digest(text) };
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Routes
+
+  handle(request: MockRequest): MockResponse {
+    const auth = this.authenticate(request.authorization);
+    const path = request.path.split("?")[0] ?? "";
+    this.state.requests.push({ method: request.method, path, scope: auth?.scope ?? "none" });
+    if (!auth) return error(401, "unauthorized", "jeton absent ou révoqué");
+    const query = request.query ?? {};
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const { user, scope } = auth;
+    const m = (pattern: RegExp) => pattern.exec(path);
+    let match: RegExpExecArray | null;
+
+    // Routes du front : session de l'utilisateur uniquement (jamais la portée pod).
+    if ((match = m(/^\/api\/agent-runs\/([^/]+)\/(create-pr|validate-plan)$/)) && request.method === "POST") {
+      if (scope !== "session") return error(403, "SCOPE_FORBIDDEN", "portée pod refusée sur cette route");
+      const run = this.findRun(user, decodeURIComponent(match[1] as string));
+      if (!run) return error(404, "not_found");
+      return match[2] === "create-pr" ? this.createPullRequest(user, run, body) : this.validatePlan(user, run, body);
+    }
+
+    if (scope !== "pod") return error(403, "SCOPE_FORBIDDEN", "route réservée à la portée pod");
+
+    if ((match = m(/^\/api\/mcp\/tasks\/([^/]+)$/)) && request.method === "GET") {
+      return this.getTask(user, decodeURIComponent(match[1] as string));
+    }
+    if (path === "/api/pod/castor/runs" && request.method === "POST") return this.openRun(user, body);
+    if ((match = m(/^\/api\/pod\/castor\/ci-runs\/([^/]+)$/)) && request.method === "GET") {
+      return this.getCiRun(user, decodeURIComponent(match[1] as string));
+    }
+    if ((match = m(/^\/api\/pod\/castor\/runs\/([^/]+)(?:\/(tree|file|search|patches|diff|finish|plan))?$/))) {
+      const run = this.findRun(user, decodeURIComponent(match[1] as string));
+      if (!run) return error(404, "not_found");
+      const action = match[2] ?? "";
+      if (request.method === "GET") {
+        if (action === "") return { status: 200, body: { run: this.runView(run) } };
+        if (action === "tree") return this.tree(run, String(query.path ?? ""), Number(query.depth ?? 2));
+        if (action === "file") return this.readFile(run, String(query.path ?? ""), Number(query.startLine ?? 1), Number(query.endLine ?? MAX_FILE_LINES));
+        if (action === "search") return this.search(run, String(query.q ?? ""), String(query.path ?? ""), Number(query.limit ?? 50));
+        if (action === "diff") {
+          const diff = this.runDiff(run);
+          return {
+            status: 200,
+            body: {
+              files: diff.files.map(({ path: file, operation, additions, deletions }) => ({ path: file, operation, additions, deletions })),
+              diff: diff.text,
+              digest: diff.digest,
+            },
+          };
+        }
+      }
+      if (request.method === "POST") {
+        if (action === "patches") return this.applyPatch(run, body);
+        if (action === "finish") return this.finish(run, body);
+        if (action === "plan") return this.savePlan(user, run, body);
+      }
+    }
+    return error(404, "not_found");
+  }
+
+  private getTask(user: MockUser, taskId: string): MockResponse {
+    const found = this.findCard(user, taskId);
+    if (!found) return error(404, "not_found");
+    const { card, board } = found;
+    if (board.encrypted) return error(409, "ENCRYPTED_BOARD", "board chiffré");
+    const repo = board.repoId ? this.repo(board.repoId) : null;
+    const plan = [...this.state.plans].reverse().find((candidate) => candidate.taskId === card.id && candidate.userId === user.id);
+    return {
+      status: 200,
+      body: {
+        task: {
+          id: card.id,
+          boardId: card.boardId,
+          title: card.title,
+          description: card.description,
+          aiPrompt: card.aiPrompt,
+          checklist: card.checklist,
+          labels: card.labels,
+          comments: card.comments,
+          updatedAt: card.updatedAt,
+          repository: repo ? { linked: true, fullName: repo.fullName, defaultBranch: repo.defaultBranch } : { linked: false },
+          brief: card.brief,
+          castorPlan: plan
+            ? { status: plan.status, planId: plan.planId, text: plan.text, questions: plan.questions }
+            : { status: "none" },
+        },
+      },
+    };
+  }
+
+  private runView(run: MockRun) {
+    const repo = this.repo(run.repoId);
+    return {
+      id: run.id,
+      taskId: run.taskId,
+      mode: run.mode,
+      status: run.status,
+      branch: run.branch,
+      baseCommit: run.baseCommit,
+      repository: { fullName: repo.fullName, defaultBranch: repo.defaultBranch },
+      planStatus: run.planStatus,
+      expiresAt: new Date(run.expiresAt).toISOString(),
+    };
+  }
+
+  private openRun(user: MockUser, body: Record<string, unknown>): MockResponse {
+    const taskId = typeof body.taskId === "string" ? body.taskId : "";
+    const mode = body.mode === "plan" ? "plan" : "code";
+    const found = this.findCard(user, taskId);
+    if (!found) return error(404, "not_found");
+    const { card, board } = found;
+    if (board.encrypted) return error(409, "ENCRYPTED_BOARD", "board chiffré");
+    if (!board.repoId) return error(404, "not_found");
+    const repo = this.repo(board.repoId);
+
+    let baseCommit = repo.head;
+    let planId: string | null = null;
+    if (mode === "code" && typeof body.planId === "string") {
+      const plan = this.state.plans.find((candidate) => candidate.planId === body.planId);
+      if (!plan || plan.userId !== user.id || plan.taskId !== taskId || plan.status !== "validated") {
+        return error(409, "PLAN_NOT_VALIDATED", "plan absent ou non validé");
+      }
+      baseCommit = plan.baseCommit;
+      planId = plan.planId;
+    }
+
+    const existing = this.state.runs.find(
+      (run) => run.userId === user.id && run.taskId === taskId && run.status === "open" && run.mode === mode && run.repoId === repo.id,
+    );
+    if (existing && !this.expireIfNeeded(existing)) return { status: 200, body: { run: this.runView(existing) } };
+
+    this.counter += 1;
+    const now = this.options.now();
+    const run: MockRun = {
+      id: `run_${this.counter}`,
+      userId: user.id,
+      taskId,
+      repoId: repo.id,
+      mode,
+      status: "open",
+      baseCommit,
+      branch: this.options.branchFor ? this.options.branchFor(card, repo) : `agent/card-${card.id}-${slug(card.title)}`,
+      files: { ...(repo.commits[baseCommit] ?? {}) },
+      planStatus: planId ? "validated" : "none",
+      planId,
+      createdAt: now,
+      expiresAt: now + this.options.runTtlMs,
+      cardUpdatedAtStart: card.updatedAt,
+      outcome: null,
+      patches: 0,
+    };
+    this.state.runs.push(run);
+    return { status: 201, body: { run: this.runView(run) } };
+  }
+
+  private tree(run: MockRun, prefix: string, depth: number): MockResponse {
+    const base = prefix ? `${prefix.replace(/\/+$/, "")}/` : "";
+    const entries = new Map<string, "file" | "dir">();
+    for (const file of Object.keys(run.files).sort()) {
+      if (!file.startsWith(base)) continue;
+      const rest = file.slice(base.length).split("/");
+      for (let level = 1; level <= Math.min(depth, rest.length); level += 1) {
+        const entry = base + rest.slice(0, level).join("/");
+        entries.set(entry, level === rest.length ? "file" : "dir");
+      }
+    }
+    if (prefix && entries.size === 0) return error(404, "not_found");
+    const list = [...entries.entries()].map(([path, type]) =>
+      type === "file" ? { path, type, size: (run.files[path] ?? "").length } : { path, type },
+    );
+    return { status: 200, body: { path: prefix, entries: list.slice(0, MAX_TREE), truncated: list.length > MAX_TREE } };
+  }
+
+  private readFile(run: MockRun, path: string, startLine: number, endLine: number): MockResponse {
+    if (BUILTIN_UNREADABLE.some((pattern) => gitignoreMatch(pattern, path))) {
+      return error(422, "PROTECTED_PATH", "fichier de secrets", { paths: [path] });
+    }
+    const content = run.files[path];
+    if (content === undefined) return error(404, "not_found");
+    const lines = content.endsWith("\n") ? content.slice(0, -1).split("\n") : content.split("\n");
+    const start = Math.max(1, startLine);
+    const end = Math.min(lines.length, Math.max(start, endLine), start + MAX_FILE_LINES - 1);
+    return {
+      status: 200,
+      body: {
+        file: {
+          path,
+          content: lines.slice(start - 1, end).join("\n"),
+          startLine: start,
+          endLine: end,
+          totalLines: lines.length,
+          truncated: end < lines.length,
+        },
+      },
+    };
+  }
+
+  private search(run: MockRun, query: string, prefix: string, limit: number): MockResponse {
+    if (!query) return error(400, "INVALID_ARGUMENT", "requête vide");
+    const matches: { path: string; line: number; text: string }[] = [];
+    let truncated = false;
+    for (const [path, content] of Object.entries(run.files).sort(([a], [b]) => a.localeCompare(b))) {
+      if (prefix && !path.startsWith(`${prefix.replace(/\/+$/, "")}/`)) continue;
+      if (BUILTIN_UNREADABLE.some((pattern) => gitignoreMatch(pattern, path))) continue;
+      const lines = content.split("\n");
+      for (const [index, text] of lines.entries()) {
+        if (!text.includes(query)) continue;
+        if (matches.length >= limit) {
+          truncated = true;
+          break;
+        }
+        matches.push({ path, line: index + 1, text: text.slice(0, 300) });
+      }
+    }
+    return { status: 200, body: { matches, truncated } };
+  }
+
+  private applyPatch(run: MockRun, body: Record<string, unknown>): MockResponse {
+    const path = typeof body.path === "string" ? body.path : "";
+    const diff = typeof body.diff === "string" ? body.diff : "";
+    if (this.expireIfNeeded(run)) return error(409, "RUN_EXPIRED", "plafond de temps du run atteint");
+    if (run.status !== "open") return error(409, "RUN_CLOSED", "run terminé");
+    if (run.mode === "plan") return error(409, "PLAN_NOT_VALIDATED", "plan non validé");
+    if (!path || path.includes("..") || path.startsWith("/")) return error(422, "PATCH_INVALID", "chemin invalide");
+    if (this.isProtected(run, path)) return error(422, "PROTECTED_PATH", "chemin protégé", { paths: [path] });
+    const result = applyUnifiedDiff(run.files[path] ?? null, path, diff);
+    if (!result.ok) {
+      return error(422, result.reason === "multiple_files" ? "PATCH_INVALID" : "PATCH_CONFLICT", result.detail);
+    }
+    if (result.content === null) delete run.files[path];
+    else run.files[path] = result.content;
+    run.patches += 1;
+    return {
+      status: 200,
+      body: { patch: { path, operation: result.operation, additions: result.additions, deletions: result.deletions } },
+    };
+  }
+
+  private finish(run: MockRun, body: Record<string, unknown>): MockResponse {
+    if (run.status !== "open") return error(409, "RUN_CLOSED", "run terminé");
+    const outcome = body.outcome;
+    if (outcome !== "succeeded" && outcome !== "partial" && outcome !== "cap_reached") {
+      return error(400, "INVALID_ARGUMENT", "issue inconnue");
+    }
+    const reason = typeof body.reason === "string" ? body.reason : "";
+    const summary = typeof body.summary === "string" ? body.summary : "";
+    run.status = "finished";
+    run.outcome = { outcome, reason, summary };
+    this.state.outcomes.push({ runId: run.id, userId: run.userId, taskId: run.taskId, outcome, reason });
+    return { status: 200, body: { outcome, recorded: true } };
+  }
+
+  private savePlan(user: MockUser, run: MockRun, body: Record<string, unknown>): MockResponse {
+    if (run.mode !== "plan") return error(409, "INVALID_STATE", "run de code");
+    if (run.status !== "open") return error(409, "RUN_CLOSED", "run terminé");
+    const text = typeof body.plan === "string" ? body.plan : "";
+    const questions = Array.isArray(body.questions) ? body.questions.filter((q): q is string => typeof q === "string") : [];
+    this.counter += 1;
+    const planId = `plan_${this.counter}`;
+    const planDigest = digest(`${text}\n${questions.join("\n")}`);
+    this.state.plans.push({
+      planId,
+      text,
+      questions,
+      digest: planDigest,
+      status: "proposed",
+      runId: run.id,
+      taskId: run.taskId,
+      userId: user.id,
+      baseCommit: run.baseCommit,
+    });
+    run.planStatus = "proposed";
+    run.planId = planId;
+    return { status: 201, body: { plan: { planId, digest: planDigest, status: "proposed" } } };
+  }
+
+  private validatePlan(user: MockUser, run: MockRun, body: Record<string, unknown>): MockResponse {
+    const plan = this.state.plans.find((candidate) => candidate.planId === body.planId && candidate.runId === run.id);
+    if (!plan) return error(404, "not_found");
+    if (plan.digest !== body.planDigest) return error(409, "PLAN_CHANGED", "le plan a changé");
+    plan.status = "validated";
+    run.planStatus = "validated";
+    const found = this.findCard(user, run.taskId);
+    found?.card.comments.push({ author: `Castor, pour ${user.name}`, text: plan.text, createdAt: new Date(this.options.now()).toISOString() });
+    return { status: 200, body: { plan: { planId: plan.planId, digest: plan.digest, status: "validated" } } };
+  }
+
+  private createPullRequest(user: MockUser, run: MockRun, body: Record<string, unknown>): MockResponse {
+    if (run.mode !== "code") return error(409, "PLAN_NOT_VALIDATED", "run de plan");
+    if (run.status !== "finished" || run.outcome?.outcome === "cap_reached") return error(409, "RUN_NOT_FINISHED", "run non terminé");
+    const repo = this.repo(run.repoId);
+    if (!/^agent\//.test(run.branch) || run.branch === repo.defaultBranch) {
+      return error(422, "BRANCH_NOT_ALLOWED", "branche hors agent/*");
+    }
+    const diff = this.runDiff(run);
+    if (diff.digest !== body.diffDigest) return error(409, "DIFF_CHANGED", "le diff a changé depuis la proposition");
+    if (diff.files.length === 0) return error(409, "EMPTY_DIFF", "diff vide");
+    const blocked = diff.files.filter((file) => this.isProtected(run, file.path)).map((file) => file.path);
+    if (blocked.length > 0) return error(422, "PROTECTED_PATH", "chemin protégé", { paths: blocked });
+    const card = this.findCard(user, run.taskId)?.card;
+    const pullRequest = {
+      number: this.state.pullRequests.length + 1,
+      runId: run.id,
+      repoId: repo.id,
+      branch: run.branch,
+      base: repo.defaultBranch,
+      baseCommit: run.baseCommit,
+      title: typeof body.title === "string" ? body.title : "",
+      body: typeof body.body === "string" ? body.body : "",
+      files: diff.files.map((file) => file.path),
+      openedBy: user.id,
+      cardChangedSinceRun: card ? card.updatedAt !== run.cardUpdatedAtStart : false,
+    };
+    this.state.pullRequests.push(pullRequest);
+    return {
+      status: 201,
+      body: {
+        pullRequest: {
+          number: pullRequest.number,
+          url: `https://github.com/${repo.fullName}/pull/${pullRequest.number}`,
+          branch: pullRequest.branch,
+          base: pullRequest.base,
+          cardChangedSinceRun: pullRequest.cardChangedSinceRun,
+        },
+      },
+    };
+  }
+
+  private getCiRun(user: MockUser, ciRunId: string): MockResponse {
+    const ci = this.state.ciRuns.find((candidate) => candidate.id === ciRunId);
+    if (!ci) return error(404, "not_found");
+    const linked = this.state.boards.some(
+      (board) => board.repoId === ci.repoId && !board.encrypted && this.canAccess(user, board),
+    );
+    if (!linked) return error(404, "not_found");
+    return { status: 200, body: { ciRun: ci } };
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // HTTP (pour tester un vrai client contre le contrat)
+
+  listen(port = 0): Promise<{ url: string; close: () => Promise<void>; server: Server }> {
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        const url = new URL(req.url ?? "/", "http://localhost");
+        const raw = Buffer.concat(chunks).toString("utf8");
+        let body: unknown = undefined;
+        try {
+          body = raw ? (JSON.parse(raw) as unknown) : undefined;
+        } catch {
+          res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: { code: "INVALID_JSON" } }));
+          return;
+        }
+        const request: MockRequest = {
+          method: req.method ?? "GET",
+          path: url.pathname,
+          query: Object.fromEntries(url.searchParams.entries()),
+          body,
+        };
+        if (req.headers.authorization) request.authorization = req.headers.authorization;
+        const response = this.handle(request);
+        res.writeHead(response.status, { "content-type": "application/json" }).end(JSON.stringify(response.body));
+      });
+    });
+    return new Promise((resolve) => {
+      server.listen(port, "127.0.0.1", () => {
+        const address = server.address();
+        const actualPort = typeof address === "object" && address ? address.port : port;
+        resolve({
+          url: `http://127.0.0.1:${actualPort}`,
+          server,
+          close: () => new Promise<void>((done) => server.close(() => done())),
+        });
+      });
+    });
+  }
+}
