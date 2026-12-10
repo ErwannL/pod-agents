@@ -9,7 +9,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "eslint .",
+    "lint": "cd ../.. && agents/maestro/node_modules/.bin/eslint --no-error-on-unmatched-pattern --config agents/maestro/eslint.config.js agents/maestro packages/tools/src/maestro evals/maestro",
     "test": "vitest run",
     "eval": "vitest run --config vitest.eval.config.ts"
   },
