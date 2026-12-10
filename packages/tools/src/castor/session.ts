@@ -28,6 +28,8 @@ export interface RunInfo {
   baseCommit: string;
   repository: { fullName: string; defaultBranch: string };
   planStatus: "none" | "proposed" | "validated";
+  /** Motifs de `.orqea/protected-paths` lus à l'ouverture du run (défense en profondeur). */
+  protectedPatterns: string[];
 }
 
 export interface SessionOutcome {

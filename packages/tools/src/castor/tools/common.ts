@@ -4,7 +4,7 @@
  */
 
 import type { ApiResult, RunView } from "../orqea-api.js";
-import { isAgentBranch } from "../paths.js";
+import { isAgentBranch, protectedRulesToGlobs } from "../paths.js";
 import type { RunInfo } from "../session.js";
 import { fail, type CastorToolDeps, type CastorToolResult, type JsonSchemaString } from "../types.js";
 
@@ -64,8 +64,9 @@ export function fromApiError(result: Extract<ApiResult<unknown>, { ok: false }>)
   }
 }
 
-function toRunInfo(run: RunView): RunInfo {
+function toRunInfo(run: RunView, protectedPatterns: string[]): RunInfo {
   return {
+    protectedPatterns,
     runId: run.id,
     taskId: run.taskId,
     mode: run.mode,
@@ -131,7 +132,9 @@ export async function ensureRun(
   if (run.status !== "open") {
     return { ok: false, result: fail("RUN_CLOSED", "Le run de cette carte est déjà terminé.") };
   }
-  session.run = toRunInfo(run);
+  // Règles du dépôt, lues une fois : elles ne font que s'ajouter aux motifs locaux.
+  const rules = await deps.api.readFile(run.id, { path: ".orqea/protected-paths", startLine: 1, endLine: 1000 });
+  session.run = toRunInfo(run, rules.ok ? protectedRulesToGlobs(rules.value.content) : []);
   session.state = "open";
   deps.log.log({ event: "castor.run.opened", mode: run.mode });
   return { ok: true, run: session.run };

@@ -526,7 +526,7 @@ export class MockOrqea {
       req.on("end", () => {
         const url = new URL(req.url ?? "/", "http://localhost");
         const raw = Buffer.concat(chunks).toString("utf8");
-        let body: unknown = undefined;
+        let body: unknown;
         try {
           body = raw ? (JSON.parse(raw) as unknown) : undefined;
         } catch {

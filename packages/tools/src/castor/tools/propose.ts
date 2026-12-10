@@ -5,7 +5,7 @@
  */
 
 import { FRONT_ROUTES } from "../orqea-api.js";
-import { isAgentBranch, isLocallyProtected, normalizeRepoPath } from "../paths.js";
+import { isAgentBranch, isProtectedPath, normalizeRepoPath } from "../paths.js";
 import { containsSecret } from "../redact.js";
 import { fail, ok, type CastorProposal, type CastorToolSpec } from "../types.js";
 import { ensureRun, fromApiError, TASK_ID_SCHEMA } from "./common.js";
@@ -63,7 +63,7 @@ export const proposePullRequestTool: CastorToolSpec = {
     if (diff.value.files.length === 0) return fail("EMPTY_DIFF", "Le run ne contient aucune modification : pas de PR à proposer.");
     for (const file of diff.value.files) {
       const path = normalizeRepoPath(file.path);
-      if (!path.ok || isLocallyProtected(path.path)) {
+      if (!path.ok || isProtectedPath(path.path, run.protectedPatterns)) {
         deps.log.log({ event: "castor.guard", guard: "protected_path", tool: "propose_pull_request" });
         return fail(
           "PROTECTED_PATH",

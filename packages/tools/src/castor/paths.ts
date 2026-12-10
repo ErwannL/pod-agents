@@ -123,6 +123,31 @@ export function isLocallyProtected(path: string): boolean {
   return matchesAny(path, LOCAL_PROTECTED_PATTERNS) !== null;
 }
 
+/**
+ * Convertit le contenu de `.orqea/protected-paths` (syntaxe façon `.gitignore`) en motifs glob.
+ * Ces règles ne peuvent que restreindre : elles s'ajoutent aux motifs locaux.
+ */
+export function protectedRulesToGlobs(rules: string): string[] {
+  const globs: string[] = [];
+  for (const rawLine of rules.split("\n")) {
+    const line = rawLine.trim();
+    if (line === "" || line.startsWith("#") || line.startsWith("!")) continue;
+    const directory = line.endsWith("/");
+    let glob = directory ? line.slice(0, -1) : line;
+    const anchored = glob.startsWith("/") || glob.includes("/");
+    if (glob.startsWith("/")) glob = glob.slice(1);
+    if (glob === "") continue;
+    const base = anchored ? `/${glob}` : `**/${glob}`;
+    globs.push(base, `${base}/**`);
+  }
+  return globs;
+}
+
+/** Vrai si le chemin est protégé localement ou par les règles du dépôt déjà lues. */
+export function isProtectedPath(path: string, repoRules: readonly string[] = []): boolean {
+  return isLocallyProtected(path) || matchesAny(path, repoRules) !== null;
+}
+
 /** Vrai si le chemin (déjà normalisé) ne doit même pas être lu (secret évident). */
 export function isLocallyUnreadable(path: string): boolean {
   return matchesAny(path, LOCAL_UNREADABLE_PATTERNS) !== null;

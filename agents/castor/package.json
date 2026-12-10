@@ -9,7 +9,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "lint": "eslint",
+    "lint": "cd ../.. && eslint -c agents/castor/eslint.config.js agents/castor packages/tools/src/castor evals/castor",
     "test": "vitest run",
     "check": "npm run lint && npm run typecheck && npm run test",
     "eval": "tsx ../../evals/castor/run.ts",

@@ -5,7 +5,7 @@
  */
 
 import { parseSingleFileDiff } from "../diff.js";
-import { isLocallyProtected, normalizeRepoPath } from "../paths.js";
+import { isProtectedPath, normalizeRepoPath } from "../paths.js";
 import { containsSecret } from "../redact.js";
 import type { OutcomeReason, RunOutcome } from "../session.js";
 import { fail, ok, type CastorToolSpec } from "../types.js";
@@ -42,7 +42,7 @@ export const applyPatchTool: CastorToolSpec = {
     const normalized = normalizeRepoPath(args.path as string);
     if (!normalized.ok) return fail("INVALID_ARGUMENT", `Chemin refusé : ${normalized.reason}.`);
     const path = normalized.path;
-    if (isLocallyProtected(path)) {
+    if (isProtectedPath(path)) {
       deps.log.log({ event: "castor.guard", guard: "protected_path", tool: "apply_patch" });
       return fail("PROTECTED_PATH", PROTECTED_MESSAGE);
     }
@@ -62,6 +62,10 @@ export const applyPatchTool: CastorToolSpec = {
     const run = await ensureRun(deps, taskId, "apply_patch");
     if (!run.ok) return run.result;
     if (deps.session.state === "finished") return fail("RUN_CLOSED", "Le run est terminé : plus aucune modification n'est possible.");
+    if (isProtectedPath(path, run.run.protectedPatterns)) {
+      deps.log.log({ event: "castor.guard", guard: "protected_path", tool: "apply_patch" });
+      return fail("PROTECTED_PATH", PROTECTED_MESSAGE);
+    }
     if (run.run.mode === "plan") {
       return fail(
         "PLAN_NOT_VALIDATED",
