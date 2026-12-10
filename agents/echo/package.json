@@ -1,0 +1,23 @@
+{
+  "name": "@pod-agents/echo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Écho, l'agent de comptes rendus du Pod d'Orqea",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "eval:model": "tsx ../../evals/echo/model/run.ts"
+  },
+  "devDependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "@types/node": "^22.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
