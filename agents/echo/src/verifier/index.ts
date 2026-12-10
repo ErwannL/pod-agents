@@ -209,10 +209,18 @@ function checkEncryptedNotice(text: string, sources: CollectedSources, issues: V
 function checkEmptyPeriod(text: string, sources: CollectedSources, issues: VerificationIssue[]): void {
   if (!sources.allEmpty) return;
   let rest = text;
-  for (const notice of sources.notices) rest = rest.split(notice).join(" ");
+  let emptyNoticeUsed = false;
+  for (const notice of sources.notices) {
+    if (!ENCRYPTED_WORDS.test(notice) && rest.includes(notice)) emptyNoticeUsed = true;
+    rest = rest.split(notice).join(" ");
+  }
+  // Une phrase en tout : la phrase fournie par l'outil, ou une phrase équivalente (autre langue).
+  const allowedSentences = emptyNoticeUsed ? 0 : 1;
   const meaningful = sentences(rest).filter((s) => !ENCRYPTED_WORDS.test(s) && /[\p{L}\d]/u.test(s));
   const hasStructure = /^\s*(?:#|[-*+•]|\d+[.)])\s/m.test(rest);
-  if (meaningful.length > 1 || hasStructure || rest.trim().length > 280) {
+  // « Texte vide de faits » : aucun nombre hors des avis, même admis ailleurs (limite d'une liste).
+  const hasNumbers = scanNumbers(numericView(rest, sources.names)).numbers.length > 0;
+  if (meaningful.length > allowedSentences || hasStructure || hasNumbers || rest.trim().length > 280) {
     issues.push({
       code: "empty_period_padding",
       message: "Période vide : le texte doit tenir en une phrase (« Rien n'a bougé sur cette période. »), sans titre, liste ni remplissage.",
