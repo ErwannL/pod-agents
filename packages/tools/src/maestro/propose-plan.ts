@@ -22,7 +22,7 @@ export async function readComplexities(ctx: MaestroToolContext): Promise<string[
   try {
     const body = await ctx.orqea.get(ROUTES.rulesCatalog());
     const list = typeof body === "object" && body !== null ? (body as { complexities?: unknown }).complexities : undefined;
-    if (Array.isArray(list) && list.every((x) => typeof x === "string") && list.length > 0) return list as string[];
+    if (Array.isArray(list) && list.every((x) => typeof x === "string") && list.length > 0) return list;
   } catch (err) {
     if (!(err instanceof OrqeaHttpError) || err.status === 401) throw err;
   }
@@ -42,7 +42,7 @@ async function completeCitedCards(ctx: MaestroToolContext, snap: BoardSnapshot, 
   for (const id of missing) {
     try {
       const body = await ctx.orqea.get(ROUTES.card(id));
-      const raw = typeof body === "object" && body !== null && "card" in body ? (body as { card: unknown }).card : body;
+      const raw = typeof body === "object" && body !== null && "card" in body ? (body).card : body;
       const card = typeof raw === "object" && raw !== null ? parseCard(raw as Record<string, unknown>) : null;
       if (card && listIds.has(card.listId)) extra.push(card);
     } catch (err) {

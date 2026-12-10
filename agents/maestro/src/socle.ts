@@ -168,7 +168,7 @@ export function toSocleTool(tool: AnyMaestroTool): SocleTool {
     description: tool.description,
     level: tool.level,
     schema: tool.schema,
-    jsonSchema: z.toJSONSchema(tool.schema, { io: "input" }) as Record<string, unknown>,
+    jsonSchema: z.toJSONSchema(tool.schema, { io: "input" }),
     async handler(rawInput, runtime) {
       const parsed = tool.schema.safeParse(rawInput);
       if (!parsed.success) {

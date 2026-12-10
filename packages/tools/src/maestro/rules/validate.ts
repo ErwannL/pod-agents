@@ -13,7 +13,7 @@ import type { CardState, LabelInfo, ListInfo, MemberInfo, PriorityInfo } from ".
 import type { ValidationIssue } from "../ports.js";
 import { toBulkOperation } from "../plan/compile.js";
 import { changeSchema, schemaIssues } from "../plan/schema.js";
-import type { BulkOperation, Change } from "../plan/types.js";
+import type { BulkOperation } from "../plan/types.js";
 import { makeChangeChecker } from "../plan/validate.js";
 import { SUPPORTED_KINDS, modelFieldName, type FieldSpec, type RulesCatalog } from "./catalog.js";
 
@@ -243,7 +243,7 @@ export function validateRule(input: RuleInput, catalog: RulesCatalog, state: Rul
       return;
     }
     checkChange(parsed.data, path);
-    actions.push(toBulkOperation(parsed.data as Change));
+    actions.push(toBulkOperation(parsed.data));
   });
 
   if (issues.length > 0 || !trigger) return { ok: false, issues };

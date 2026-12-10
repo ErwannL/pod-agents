@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { failure, failureFromError, isFailure, loadSnapshot, openBoard, type BoardSnapshot } from "./board-data.js";
+import { failure, failureFromError, isFailure, loadSnapshot, openBoard } from "./board-data.js";
 import { defineMaestroTool, OrqeaHttpError, type MaestroToolContext, type ProposeOutcome, type ToolFailure } from "./ports.js";
 import { MAESTRO_AGENT_HEADER, MAESTRO_PROPOSAL_HEADER } from "./plan/proposal.js";
 import { describeCatalog, parseCatalog, type RulesCatalog } from "./rules/catalog.js";
@@ -110,7 +110,7 @@ export const proposeRule = defineMaestroTool({
     if (isFailure(snap)) return rejected(snap);
 
     const now = ctx.now();
-    const result = validateRule(input, catalog, { ...(snap as BoardSnapshot), existingRules: rulesInfo.rules }, now);
+    const result = validateRule(input, catalog, { ...(snap), existingRules: rulesInfo.rules }, now);
     if (!result.ok) {
       return rejected({
         ...failure("invalid_rule", "Règle non proposée : corrigez les problèmes listés puis reproposez-la.", ctx),

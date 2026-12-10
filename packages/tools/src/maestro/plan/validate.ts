@@ -59,7 +59,7 @@ function normalizeChange(c: ChangeInput): Change {
     if (c.reminder_minutes !== undefined) out.reminder_minutes = c.reminder_minutes;
     return out;
   }
-  return c as Change;
+  return c;
 }
 
 export const DEFAULT_ARCHIVE_TITLE = "Archives";
