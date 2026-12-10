@@ -8,6 +8,7 @@
 
 // PROVISOIRE — à remplacer par `import { collectActivityTool } from "@pod-agents/tools"`.
 import { collectActivityTool } from "../../../packages/tools/src/collect_activity.js";
+import { echoProposalToolDefinitions } from "./proposals.js";
 import type { ToolDefinition } from "./socle.js";
 
 /** V1 — Rédaction : lecture seule, aucun outil d'écriture. */
@@ -26,3 +27,6 @@ export const SHARED_TOOLS_FROM_SOCLE = ["get_task", "list_boards", "list_lists",
 
 /** Définitions qu'Écho apporte au registre du socle, en V1. */
 export const echoV1ToolDefinitions: readonly ToolDefinition[] = [collectActivityTool];
+
+/** Définitions qu'Écho apporte en V2 (une fois le socle `proposals` en place). */
+export const echoV2ToolDefinitions: readonly ToolDefinition[] = [...echoV1ToolDefinitions, ...echoProposalToolDefinitions];

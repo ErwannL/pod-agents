@@ -151,6 +151,6 @@ export interface Proposal {
     readonly title?: string;
     readonly subject?: string;
     readonly recipients?: readonly ProposalRecipient[];
-    readonly target: { readonly kind: "task" | "list" | "board"; readonly id: string; readonly name: string };
+    readonly target: { readonly kind: "task" | "list" | "board"; readonly id: string; readonly name?: string };
   };
 }
