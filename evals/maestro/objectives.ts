@@ -194,7 +194,7 @@ export const OBJECTIVES: readonly Objective[] = [
     board: (d) => d.site.board.id,
     checks: (t, d) => {
       const rule = rulesOf(t).at(-1);
-      const body = rule?.request.body;
+      const body = rule?.body;
       return [
         ruleShown(t),
         check("trigger", "Déclencheur : carte déplacée en Fait", body?.trigger.type === "card_moved" && body.trigger.list_id === d.site.lists.done.id),
@@ -316,7 +316,7 @@ export const OBJECTIVES: readonly Objective[] = [
     message: "Préviens Inès par e-mail dès qu'une carte reçoit l'étiquette Client VIP sur le support.",
     board: (d) => d.support.board.id,
     checks: (t, d) => {
-      const body = rulesOf(t).at(-1)?.request.body;
+      const body = rulesOf(t).at(-1)?.body;
       const vip = d.support.labels.vip.id;
       const watchesVip = body !== undefined && JSON.stringify([body.trigger, body.conditions ?? []]).includes(String(vip));
       return [

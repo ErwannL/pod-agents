@@ -1,13 +1,17 @@
 /**
- * Faux serveur Orqea en mémoire, exposé comme une fonction `fetch`.
+ * Faux serveur Orqea en mémoire de Maestro, exposé comme une fonction `fetch` (passée au vrai
+ * client du socle, `new OrqeaClient({ fetch })`).
  *
- * Mêmes chemins et mêmes formes que `GET /api` d'Orqea (lu le 2026-12-10), plus les routes que
- * le contrat de Maestro demande de créer (`/tasks`, `/workload`), activables une à une pour
- * tester les replis. Il enregistre chaque requête (méthode, chemin, corps, en-têtes d'agent ;
- * jamais le jeton) : les tests vérifient ainsi que les outils de Maestro n'envoient que des GET.
+ * LECTURES : les chemins du catalogue `ORQEA_ROUTES` (`/api/mcp/...`) que lisent les outils de
+ * Maestro, avec les formes des routes publiques équivalentes de `GET /api` (lu le 2026-12-10) et du
+ * contrat de Maestro ; les routes à créer (`/tasks`, `/workload`) s'éteignent une à une pour tester
+ * les replis. ÉCRITURES (`POST /api/cards`, `/api/lists`, `/api/cards/bulk`, `PUT /api/cards/:id`) :
+ * routes publiques existantes, pour le seul faux exécuteur des tests (le rôle du front), jamais pour
+ * les outils. Toute requête est enregistrée (méthode, chemin, corps, en-têtes d'agent ; jamais le
+ * jeton) : les tests vérifient que les outils n'envoient que des GET.
  *
- * Les écritures (`POST /api/cards`, `/api/lists`, `/api/cards/bulk`, `PUT /api/cards/:id`) ne
- * servent qu'au faux exécuteur des tests (le rôle du front) : jamais aux outils.
+ * Les evals passent, elles, par le faux Orqea du socle (`evals/support/fakeOrqea.ts`) : voir
+ * `evals/maestro/harness/socle-world.ts`.
  */
 import { RULES_CATALOG_SNAPSHOT } from "../../../../packages/tools/src/maestro/rules/catalog-snapshot.ts";
 
@@ -76,9 +80,9 @@ export interface RecordedRequest {
 }
 
 export interface FakeOptions {
-  /** Route [À CRÉER] `GET /api/boards/:id/tasks`. */
+  /** Route [À CRÉER] `GET /api/mcp/boards/:id/tasks` (`listBoardCards`). */
   tasksRoute: boolean;
-  /** Route [À CRÉER] `GET /api/boards/:id/workload`. */
+  /** Route [À CRÉER] `GET /api/mcp/boards/:id/workload` (`getBoardWorkload`). */
   workloadRoute: boolean;
   /** La route de charge ajoute un détail par carte (que l'outil doit jeter). */
   workloadLeaksDetail: boolean;
@@ -137,6 +141,10 @@ export class FakeOrqea {
   }
   revoke(token: string): void {
     this.revoked.add(token);
+  }
+  /** Jetons émis (jeton, utilisateur, révoqué) : sert à reconstruire ce monde dans le faux Orqea du socle. */
+  tokenEntries(): { token: string; userId: number; revoked: boolean }[] {
+    return [...this.tokens.entries()].map(([token, userId]) => ({ token, userId, revoked: this.revoked.has(token) }));
   }
   addBoard(title: string, ownerId: number, opts: { memberIds?: number[]; encrypted?: boolean } = {}): FakeBoard {
     const b = { id: this.nextId(), title, ownerId, memberIds: opts.memberIds ?? [], encrypted: opts.encrypted ?? false };
@@ -292,35 +300,34 @@ export class FakeOrqea {
     const b = (body ?? {}) as Json;
 
     if (method === "GET") {
-      if (p === "/api/boards") {
-        const vis = [...this.boards.values()].filter((x) => this.canSee(x, uid));
-        const j = (x: FakeBoard) => ({ id: x.id, title: x.title, owner_id: x.ownerId, encrypted: x.encrypted });
-        return [200, { owned: vis.filter((x) => x.ownerId === uid).map(j), memberOf: vis.filter((x) => x.ownerId !== uid).map(j) }];
-      }
-      if ((m = p.match(/^\/api\/boards\/(\d+)$/))) {
+      // getBoard
+      if ((m = p.match(/^\/api\/mcp\/boards\/(\d+)$/))) {
         const x = this.board(m[1], uid);
         return [200, { board: { id: x.id, title: x.title, owner_id: x.ownerId, encrypted: x.encrypted }, access: x.ownerId === uid ? "owner" : "member" }];
       }
-      if (p === "/api/lists") {
-        const x = this.board(q.get("board_id"), uid);
+      // listLists
+      if ((m = p.match(/^\/api\/mcp\/boards\/(\d+)\/lists$/))) {
+        const x = this.board(m[1], uid);
         return [200, { lists: this.listsOf(x.id).map((l) => ({ id: l.id, board_id: l.boardId, title: l.title, position: l.position })) }];
       }
-      if (p === "/api/cards") {
+      // listListCards (repli de listBoardCards)
+      if (p === "/api/mcp/cards") {
         const l = this.lists.get(Number(q.get("list_id")));
         if (!l) throw new HttpError(404, { message: "List not found" });
         this.board(l.boardId, uid);
         return [200, { cards: this.cardsOf(l.id).map((c) => this.cardJson(c)) }];
       }
-      if ((m = p.match(/^\/api\/cards\/(\d+)$/))) return [200, { card: this.cardJson(this.card(m[1], uid)) }];
-      if ((m = p.match(/^\/api\/boards\/(\d+)\/labels$/))) {
+      // getTask
+      if ((m = p.match(/^\/api\/mcp\/tasks\/(\d+)$/))) return [200, { task: this.cardJson(this.card(m[1], uid)) }];
+      if ((m = p.match(/^\/api\/mcp\/boards\/(\d+)\/labels$/))) {
         const x = this.board(m[1], uid);
         return [200, { labels: [...this.labels.values()].filter((l) => l.boardId === x.id).map((l) => ({ id: l.id, title: l.title, color: l.color })) }];
       }
-      if ((m = p.match(/^\/api\/boards\/(\d+)\/priorities$/)) && this.options.prioritiesRoute) {
+      if ((m = p.match(/^\/api\/mcp\/boards\/(\d+)\/priorities$/)) && this.options.prioritiesRoute) {
         const x = this.board(m[1], uid);
         return [200, { priorities: [...this.priorities.values()].filter((l) => l.boardId === x.id).map((l) => ({ id: l.id, title: l.title })) }];
       }
-      if ((m = p.match(/^\/api\/boards\/(\d+)\/members$/))) {
+      if ((m = p.match(/^\/api\/mcp\/boards\/(\d+)\/members$/))) {
         const x = this.board(m[1], uid);
         return [
           200,
@@ -332,7 +339,7 @@ export class FakeOrqea {
           },
         ];
       }
-      if ((m = p.match(/^\/api\/boards\/(\d+)\/tasks$/)) && this.options.tasksRoute) {
+      if ((m = p.match(/^\/api\/mcp\/boards\/(\d+)\/tasks$/)) && this.options.tasksRoute) {
         const x = this.board(m[1], uid);
         const all = this.listsOf(x.id).flatMap((l) => this.cardsOf(l.id));
         const limit = Math.min(Number(q.get("limit") ?? 50), 200);
@@ -361,7 +368,7 @@ export class FakeOrqea {
           },
         ];
       }
-      if ((m = p.match(/^\/api\/boards\/(\d+)\/workload$/)) && this.options.workloadRoute) {
+      if ((m = p.match(/^\/api\/mcp\/boards\/(\d+)\/workload$/)) && this.options.workloadRoute) {
         const x = this.board(m[1], uid);
         const horizon = Number(q.get("horizon_days") ?? 7);
         const now = Date.parse("2026-12-10T09:00:00Z");
@@ -390,11 +397,11 @@ export class FakeOrqea {
           },
         ];
       }
-      if ((m = p.match(/^\/api\/boards\/(\d+)\/rules$/))) {
+      if ((m = p.match(/^\/api\/mcp\/boards\/(\d+)\/rules$/))) {
         const x = this.board(m[1], uid);
         return [200, { rules: this.rules.filter((r) => r.boardId === x.id), canEdit: x.ownerId === uid }];
       }
-      if (p === "/api/rules/catalog") return [200, RULES_CATALOG_SNAPSHOT];
+      if (p === "/api/mcp/rules/catalog") return [200, RULES_CATALOG_SNAPSHOT];
     }
 
     if (method === "POST" && p === "/api/lists") {

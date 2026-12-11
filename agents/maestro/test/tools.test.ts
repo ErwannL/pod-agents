@@ -1,7 +1,7 @@
-/** Comportement des outils de lecture et de propose_plan contre le faux Orqea. */
+/** Comportement des outils de lecture et de propose_plan, par le registre du socle, contre le faux Orqea. */
+import { MAX_PROPOSAL_BODY_BYTES, parseProposal } from "@pod/proposals";
 import { describe, expect, it } from "vitest";
-import type { PlanProposal } from "../../../packages/tools/src/maestro/index.ts";
-import { callTool, forModel, inDays, NOW, seedTwoUsers } from "./support/harness.ts";
+import { callTool, forModel, inDays, NOW, planOf, seedTwoUsers } from "./support/harness.ts";
 
 describe("list_board_cards", () => {
   it("résume les cartes sans description longue ni adresse", async () => {
@@ -41,7 +41,7 @@ describe("list_board_cards", () => {
     const a = await forModel(withRoute.fake, withRoute.tokens.alice, "list_board_cards", { boardId: withRoute.boardA.board.id });
     const b = await forModel(without.fake, without.tokens.alice, "list_board_cards", { boardId: without.boardA.board.id });
     expect(b).toEqual(a);
-    expect(without.fake.requests.some((r) => r.path === "/api/cards")).toBe(true);
+    expect(without.fake.requests.some((r) => r.path === "/api/mcp/cards")).toBe(true);
   });
 });
 
@@ -83,7 +83,7 @@ describe("get_workload", () => {
 });
 
 describe("propose_plan", () => {
-  it("chiffre la charge et les retards avant/après, ligne par ligne", async () => {
+  it("rend UNE proposition du socle : POST /api/cards/plan, opération board.plan, corps chiffré ligne par ligne", async () => {
     const seed = seedTwoUsers();
     const a = seed.boardA;
     const out = await callTool(seed.fake, seed.tokens.alice, "propose_plan", {
@@ -95,22 +95,55 @@ describe("propose_plan", () => {
         { action: "update", cardId: a.cards[1]!.id, changes: [{ type: "dates.set", end_datetime: inDays(6) }, { type: "assign", member_ids: [seed.users.alice.id] }], reason: "En retard depuis 2 jours" },
       ],
     });
-    expect(out.kind).toBe("proposal");
-    const p = (out as { proposal: PlanProposal }).proposal;
-    expect(p.metrics.before.board).toEqual({ openCards: 4, overdue: 1, dueSoon: 1, unassigned: 1, noDueDate: 1 });
-    expect(p.metrics.after.board).toEqual({ openCards: 4, overdue: 0, dueSoon: 2, unassigned: 0, noDueDate: 1 });
-    expect(p.metrics.after.members[String(seed.users.lea.id)]).toMatchObject({ openCards: 3, dueSoon: 1 });
-    expect(p.rows.map((r) => r.metricsDelta.board.overdue)).toEqual([0, -1]);
-    expect(p.names.members[String(seed.users.lea.id)]).toBe("Léa");
-    expect(p.headers).toEqual({ "X-Orqea-Agent": "maestro", "X-Orqea-Agent-Proposal": p.id });
-    expect(Date.parse(p.expiresAt) - Date.parse(p.createdAt)).toBe(15 * 60_000);
-    expect(p.context.before[String(a.cards[0]!.id)]).toMatchObject({ title: "Maquettes page d'accueil" });
-    const fm = out.forModel as { status: string; metrics: { board: { before: { overdue: number }; after: { overdue: number } } } };
-    expect(fm.status).toBe("proposed");
-    expect(fm.metrics.board.before.overdue).toBe(1);
-    expect(fm.metrics.board.after.overdue).toBe(0);
-    // Le modèle ne reçoit ni les étapes ni le plan d'annulation : seulement un résumé.
-    expect(JSON.stringify(fm)).not.toContain("/api/cards/bulk");
+    expect(out).toMatchObject({ outcome: "ok", isError: false });
+    const { proposal, body } = planOf(out);
+    // Format du socle, revalidé tel quel : un seul appel, jamais DELETE, corps borné.
+    expect(parseProposal(proposal)).toEqual(proposal);
+    expect(proposal).toMatchObject({ agentId: "maestro", tool: "propose_plan", operation: "board.plan", call: { method: "POST", path: "/api/cards/plan" } });
+    expect(Date.parse(proposal.expiresAt) - Date.parse(proposal.createdAt)).toBe(15 * 60_000);
+    expect(proposal.createdAt).toBe(NOW.toISOString());
+    expect(Buffer.byteLength(JSON.stringify(body))).toBeLessThanOrEqual(MAX_PROPOSAL_BODY_BYTES);
+
+    expect(body).toMatchObject({ format: "maestro.plan", version: 1, board: { id: a.board.id }, selectedRows: [0, 1], execution: { route: "POST /api/cards/plan" } });
+    expect(body.metrics.before.board).toEqual({ openCards: 4, overdue: 1, dueSoon: 1, unassigned: 1, noDueDate: 1 });
+    expect(body.metrics.after.board).toEqual({ openCards: 4, overdue: 0, dueSoon: 2, unassigned: 0, noDueDate: 1 });
+    expect(body.metrics.after.members[String(seed.users.lea.id)]).toMatchObject({ openCards: 3, dueSoon: 1 });
+    // Deltas creux : seuls les compteurs qui bougent.
+    expect(body.rows.map((r) => r.metricsDelta.board?.overdue ?? 0)).toEqual([0, -1]);
+    expect(body.rows[1]!.metricsDelta.board).toEqual({ overdue: -1, dueSoon: 1, unassigned: -1 });
+    expect(body.rows.map((r) => [r.cardTitle, r.reason])).toEqual([
+      ["Maquettes page d'accueil", "Alice a deux cartes ouvertes"],
+      ["Rédiger les textes", "En retard depuis 2 jours"],
+    ]);
+    expect(body.names.members[String(seed.users.lea.id)]).toBe("Léa");
+    // Libellés : seulement ce que le plan cite (la liste « En cours » n'y est pas).
+    expect(Object.values(body.names.lists)).toEqual(["À faire"]);
+    // Le corps ne porte pas l'état avant des cartes (il ne sert qu'à calculer l'annulation).
+    expect(JSON.stringify(body)).not.toContain("Description longue confidentielle");
+    expect(body).not.toHaveProperty("context");
+
+    // Le modèle reçoit le résumé chiffré de la carte de confirmation, ni étapes ni annulation.
+    const fm = JSON.parse(out.content) as { proposed: boolean; summary: string };
+    expect(fm.proposed).toBe(true);
+    expect(fm.summary).toBe(proposal.summary);
+    expect(fm.summary).toMatch(/^Plan « Équilibrer Alice et Léa » \(board « Site v2 »\) : 2 opération\(s\)/);
+    expect(fm.summary).toMatch(/en retard 1 → 0/);
+    expect(fm.summary).toMatch(/Léa 2 → 3/);
+    expect(fm.summary.length).toBeLessThanOrEqual(500);
+    expect(out.content).not.toContain("/api/cards/bulk");
+  });
+
+  it("résume en anglais pour une interface en anglais", async () => {
+    const seed = seedTwoUsers();
+    const a = seed.boardA;
+    const out = await callTool(
+      seed.fake,
+      seed.tokens.alice,
+      "propose_plan",
+      { boardId: a.board.id, title: "Tidy up", summary: "Archive an old card.", operations: [{ action: "archive", cardId: a.cards[4]!.id, reason: "Done long ago" }] },
+      { locale: "en" },
+    );
+    expect(planOf(out).proposal.summary).toMatch(/^Plan "Tidy up" \(board "Site v2"\): 1 operation\(s\) — 0 creation\(s\), 0 update\(s\), 1 archive\(s\)\./);
   });
 
   it("valide les cartes citées au-delà des 1000 premières en les lisant une à une", async () => {
@@ -124,8 +157,33 @@ describe("propose_plan", () => {
       summary: "Archive une très vieille carte.",
       operations: [{ action: "archive", cardId: late.id, reason: "Terminée depuis longtemps" }],
     });
-    expect(out.kind).toBe("proposal");
-    expect((out as { proposal: PlanProposal }).proposal.metrics.partial).toBe(true);
-    expect(seed.fake.requests.some((r) => r.path === `/api/cards/${late.id}`)).toBe(true);
+    expect(out.outcome).toBe("ok");
+    expect(planOf(out).body.metrics.partial).toBe(true);
+    expect(seed.fake.requests.some((r) => r.path === `/api/mcp/tasks/${late.id}`)).toBe(true);
+  });
+
+  it("refuse un plan trop volumineux pour une proposition et demande de le découper en deux temps", async () => {
+    const seed = seedTwoUsers();
+    const a = seed.boardA;
+    const long = "Raison détaillée ".repeat(16).trim().slice(0, 270);
+    const operations = Array.from({ length: 20 }, (_, i) => ({
+      action: "create",
+      listId: a.lists.todo.id,
+      title: `Étape ${i + 1} du lancement, avec un titre assez long pour peser dans le corps`,
+      description: "Description de la carte ".repeat(40),
+      changes: [{ type: "checklist.addItem", text: "Préparer" }, { type: "checklist.addItem", text: "Vérifier" }],
+      reason: long,
+    }));
+    const out = await callTool(seed.fake, seed.tokens.alice, "propose_plan", { boardId: a.board.id, title: "Grand découpage", summary: "Vingt cartes très détaillées.", operations });
+    expect(out).toMatchObject({ outcome: "invalid_input", isError: true });
+    expect(out.proposal).toBeUndefined();
+    const fm = JSON.parse(out.content) as { error: string; message: string };
+    expect(fm.error).toBe("plan_too_large");
+    expect(fm.message).toMatch(/au plus 20000/);
+    expect(fm.message).toMatch(/deux temps/);
+    const fit = Number(/environ (\d+) opérations/.exec(fm.message)?.[1]);
+    expect(fit).toBeGreaterThanOrEqual(1);
+    expect(fit).toBeLessThan(20);
+    expect(seed.fake.writes()).toEqual([]);
   });
 });

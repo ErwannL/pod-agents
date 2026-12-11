@@ -1,12 +1,11 @@
+import { buildProposal, defineOperation } from "@pod/proposals";
 import { z } from "zod";
-import { failure, failureFromError, isFailure, loadSnapshot, openBoard } from "./board-data.ts";
-import { defineMaestroTool, OrqeaHttpError, type MaestroToolContext, type ProposeOutcome, type ToolFailure } from "./ports.ts";
-import { MAESTRO_AGENT_HEADER, MAESTRO_PROPOSAL_HEADER } from "./plan/proposal.ts";
+import { failure, failureFromError, isFailure, loadSnapshot, openBoard, routeUnavailable } from "./board-data.ts";
+import { defineMaestroTool, type MaestroToolContext, type ProposeOutcome, type ToolFailure } from "./ports.ts";
 import { describeCatalog, parseCatalog, type RulesCatalog } from "./rules/catalog.ts";
 import { RULES_CATALOG_SNAPSHOT } from "./rules/catalog-snapshot.ts";
 import { parseRules, validateRule, type RuleBody, type RuleWarning } from "./rules/validate.ts";
-import { LIMITS } from "./limits.ts";
-import { ROUTES, WRITE_ROUTES } from "./routes.ts";
+import { WRITE_ROUTES } from "./routes.ts";
 
 const fieldValue = z.union([z.number(), z.string(), z.boolean(), z.array(z.number())]);
 const item = () => z.object({ type: z.string().min(1).max(60) }).catchall(fieldValue);
@@ -32,47 +31,68 @@ export const proposeRuleSchema = z
   })
   .strict();
 
-export interface RuleProposal {
-  readonly type: "maestro.rule";
-  readonly version: 1;
-  readonly id: string;
-  readonly agent: "maestro";
-  readonly createdAt: string;
-  /** Au-delà, le front n'ouvre plus la règle pré-remplie. */
-  readonly expiresAt: string;
-  readonly board: { readonly id: number; readonly title: string };
-  readonly explanation: string;
-  /** Requête exacte de création ; le front pré-remplit la fenêtre des règles avec `body`. */
-  readonly request: { readonly method: "POST"; readonly path: string; readonly body: RuleBody };
-  readonly warnings: readonly RuleWarning[];
-  readonly names: {
-    readonly lists: Readonly<Record<string, string>>;
-    readonly labels: Readonly<Record<string, string>>;
-    readonly priorities: Readonly<Record<string, string>>;
-    readonly members: Readonly<Record<string, string>>;
-  };
-  readonly headers: Readonly<Record<string, string>>;
-  /** La règle s'ouvre pré-remplie dans la fenêtre des règles ; l'utilisateur l'active en l'enregistrant. */
-  readonly presentation: "rules_modal_prefilled";
+/**
+ * Une règle proposée = UNE proposition `@pod/proposals` :
+ *   call = POST /api/boards/:boardId/rules   (route existante, propriétaire seulement)
+ *   operation = "rule.create"
+ *   body = la règle exacte au format d'Orqea (`RuleBody` : name, trigger, conditions, actions, enabled)
+ * Le front ouvre la fenêtre des règles pré-remplie avec `call.body` ; l'utilisateur l'active en
+ * l'enregistrant. L'explication et les avertissements sont dans `summary` (carte de confirmation).
+ */
+const ruleItem = z.looseObject({ type: z.string().min(1).max(60) });
+export const ruleBodySchema = z.strictObject({
+  name: z.string().min(1).max(100),
+  trigger: ruleItem,
+  conditions: z.array(z.array(ruleItem).max(50)).max(50).optional(),
+  actions: z
+    .array(ruleItem.refine((a) => a.type !== "delete", "delete est interdit"))
+    .min(1)
+    .max(50),
+  enabled: z.boolean(),
+});
+
+interface RuleSummaryParams extends Record<string, string | number> {
+  boardId: number;
+  board: string;
+  explanation: string;
+  warnings: string;
 }
+
+const clip = (s: string, n: number) => (s.length <= n ? s : `${s.slice(0, n - 1)}…`);
+
+export const RULE_OPERATION = defineOperation({
+  key: "rule.create",
+  method: "POST",
+  path: WRITE_ROUTES.createRuleTemplate,
+  body: ruleBodySchema,
+  summary: (p: RuleSummaryParams, body: z.output<typeof ruleBodySchema>, locale: string) => {
+    const en = locale.startsWith("en");
+    const head = en
+      ? `Rule "${clip(body.name, 100)}" for board "${clip(p.board, 60)}" (opens pre-filled in the rules window):`
+      : `Règle « ${clip(body.name, 100)} » pour le board « ${clip(p.board, 60)} » (ouverte pré-remplie dans la fenêtre des règles) :`;
+    const warn = p.warnings ? ` ${en ? "Warning" : "Attention"} : ${clip(p.warnings, 160)}` : "";
+    return clip(`${head} ${clip(p.explanation, Math.max(60, 500 - head.length - warn.length - 2))}${warn}`, 500);
+  },
+});
+
+export type RuleProposalBody = RuleBody;
 
 async function readCatalog(ctx: MaestroToolContext): Promise<{ catalog: RulesCatalog; snapshot: boolean }> {
   try {
-    const live = parseCatalog(await ctx.orqea.get(ROUTES.rulesCatalog()));
+    const live = parseCatalog(await ctx.orqea.get("getRulesCatalog"));
     if (live) return { catalog: live, snapshot: false };
   } catch (err) {
-    if (!(err instanceof OrqeaHttpError) || err.status === 401) throw err;
+    if (!routeUnavailable(err)) throw err;
   }
   return { catalog: RULES_CATALOG_SNAPSHOT, snapshot: true };
 }
 
-const record = (items: readonly { id: number; title?: string; name?: string }[]) => Object.fromEntries(items.map((i) => [String(i.id), i.title ?? i.name ?? ""]));
-
-const rejected = (f: ToolFailure): ProposeOutcome<RuleProposal> => ({ kind: "rejected", forModel: f });
+const rejected = (f: ToolFailure): ProposeOutcome => ({ kind: "rejected", failure: f });
 
 export const proposeRule = defineMaestroTool({
   name: "propose_rule",
   level: "propose",
+  activity: { fr: "prépare une règle…", en: "is drafting a rule…" },
   description: [
     "Propose une règle d'automatisation de board (#407), validée contre le catalogue d'Orqea puis ouverte pré-remplie",
     "dans la fenêtre des règles : l'utilisateur l'active en l'enregistrant. Rien n'est créé par Maestro.",
@@ -82,7 +102,7 @@ export const proposeRule = defineMaestroTool({
     describeCatalog(RULES_CATALOG_SNAPSHOT),
   ].join(" "),
   schema: proposeRuleSchema,
-  handler: async (input, ctx): Promise<ProposeOutcome<RuleProposal>> => {
+  handler: async (input, ctx): Promise<ProposeOutcome> => {
     const opened = await openBoard(ctx, input.boardId);
     if (isFailure(opened)) return rejected(opened);
 
@@ -90,22 +110,21 @@ export const proposeRule = defineMaestroTool({
     let catalog: RulesCatalog;
     let snapshotUsed: boolean;
     try {
-      rulesInfo = parseRules(await ctx.orqea.get(ROUTES.rules(input.boardId)));
+      rulesInfo = parseRules(await ctx.orqea.get("listBoardRules", { boardId: input.boardId }));
       ({ catalog, snapshot: snapshotUsed } = await readCatalog(ctx));
     } catch (err) {
-      return rejected(failureFromError(err, ctx));
+      return rejected(failureFromError(err));
     }
     if (!rulesInfo.canEdit) {
       return rejected(
         failure(
           "not_owner",
           "Seul le propriétaire du board peut créer une règle. Dites-le à l'utilisateur et proposez-lui de transmettre l'idée au propriétaire ; ne proposez pas la règle.",
-          ctx,
         ),
       );
     }
     if (rulesInfo.rules.length >= catalog.limits.maxRulesPerBoard) {
-      return rejected(failure("rules_limit", `Ce board a déjà ${rulesInfo.rules.length} règles (limite : ${catalog.limits.maxRulesPerBoard}).`, ctx));
+      return rejected(failure("rules_limit", `Ce board a déjà ${rulesInfo.rules.length} règles (limite : ${catalog.limits.maxRulesPerBoard}).`));
     }
 
     const needsCards = JSON.stringify([input.trigger, input.conditions ?? []]).includes("card_id");
@@ -116,40 +135,21 @@ export const proposeRule = defineMaestroTool({
     const result = validateRule(input, catalog, { ...(snap), existingRules: rulesInfo.rules }, now);
     if (!result.ok) {
       return rejected({
-        ...failure("invalid_rule", "Règle non proposée : corrigez les problèmes listés puis reproposez-la.", ctx),
+        ...failure("invalid_rule", "Règle non proposée : corrigez les problèmes listés puis reproposez-la."),
         issues: result.issues,
       });
     }
     const warnings: RuleWarning[] = snapshotUsed
       ? [...result.warnings, { code: "catalog_snapshot_used", message: "Catalogue d'Orqea illisible : validation faite sur sa copie du 2026-12-10 ; Orqea revalide à l'enregistrement." }]
       : [...result.warnings];
-    const id = ctx.newId();
-    const proposal: RuleProposal = {
-      type: "maestro.rule",
-      version: 1,
-      id,
-      agent: "maestro",
-      createdAt: now.toISOString(),
-      expiresAt: new Date(now.getTime() + LIMITS.proposalTtlMs).toISOString(),
-      board: opened.board,
-      explanation: input.explanation,
-      request: { method: "POST", path: WRITE_ROUTES.createRule(input.boardId), body: result.body },
-      warnings,
-      names: { lists: record(snap.lists), labels: record(snap.labels), priorities: record(snap.priorities), members: record(snap.members) },
-      headers: { [MAESTRO_AGENT_HEADER]: "maestro", [MAESTRO_PROPOSAL_HEADER]: id },
-      presentation: "rules_modal_prefilled",
-    };
-    return {
-      kind: "proposal",
-      proposal,
-      forModel: {
-        ok: true,
-        status: "proposed",
-        proposalId: id,
-        now: now.toISOString(),
-        message: "Règle valide, ouverte pré-remplie dans la fenêtre des règles : l'utilisateur l'active en l'enregistrant. Expliquez-la en une ou deux phrases.",
-        warnings: warnings.map((w) => w.message),
-      },
-    };
+    const proposal = buildProposal(RULE_OPERATION, {
+      agentId: ctx.agentId,
+      tool: "propose_rule",
+      params: { boardId: input.boardId, board: opened.board.title, explanation: input.explanation, warnings: warnings.map((w) => w.message).join(" ; ") },
+      body: result.body,
+      locale: ctx.locale,
+      now,
+    });
+    return { kind: "proposal", proposal };
   },
 });

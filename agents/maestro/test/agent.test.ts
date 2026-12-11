@@ -1,12 +1,12 @@
 import { fileURLToPath } from "node:url";
 import { DEFAULT_RUN_LIMITS, isAgentDefinition, loadAgent } from "@pod/core";
 import { DEFAULT_PROPOSAL_TTL_MS } from "@pod/proposals";
-import { ToolRegistry, createDefaultRegistry, defineTool } from "@pod/tools";
-import { z } from "zod";
+import { createDefaultRegistry, maestro } from "@pod/tools";
 import { describe, expect, it } from "vitest";
 import agent from "../agent.ts";
-import { LIMITS, SHARED_READ_TOOLS } from "../../../packages/tools/src/maestro/index.ts";
-import { maestroTools } from "../src/socle.ts";
+
+const { LIMITS, MAESTRO_TOOLS, SHARED_READ_TOOLS } = maestro;
+const OWN = MAESTRO_TOOLS.map((t) => t.name);
 
 const agentDir = fileURLToPath(new URL("..", import.meta.url));
 const loaded = await loadAgent(agent, agentDir);
@@ -30,42 +30,27 @@ describe("déclaration de Maestro", () => {
     expect(LIMITS.proposalTtlMs).toBe(DEFAULT_PROPOSAL_TTL_MS);
   });
 
-  it("les outils partagés cités existent dans le registre du socle", () => {
-    const shared = createDefaultRegistry();
-    for (const t of SHARED_READ_TOOLS) expect(shared.has(t), t).toBe(true);
-    for (const t of maestroTools.keys()) expect(shared.has(t), `${t} n'est pas encore enregistré au socle`).toBe(false);
+  it("tous les outils de Maestro sont au registre du socle (la passerelle démarre)", () => {
+    const registry = createDefaultRegistry();
+    expect(() => registry.assertKnown(agent.id, agent.tools)).not.toThrow();
+    for (const t of SHARED_READ_TOOLS) expect(registry.has(t), t).toBe(true);
+    expect([...OWN].sort()).toEqual(["get_workload", "list_board_cards", "list_members", "propose_plan", "propose_rule"]);
+    for (const name of OWN) expect(registry.get(name), name).toBe(MAESTRO_TOOLS.find((t) => t.name === name));
   });
 
-  it("les outils Maestro respectent les règles du registre du socle (nom, niveau, objet strict, schéma sûr)", () => {
-    const registry = new ToolRegistry();
-    for (const t of maestroTools.values()) {
-      expect(t.schema).toBeInstanceOf(z.ZodObject);
-      registry.register(
-        defineTool({
-          name: t.name,
-          description: t.description,
-          level: t.level,
-          input: t.schema as z.ZodObject,
-          activity: t.activity,
-          handler: () => Promise.reject(new Error("non appelé")),
-        }),
-      );
-    }
-    expect(registry.names().sort()).toEqual([...maestroTools.keys()].sort());
-  });
-
-  it("cite les outils partagés du socle par leur nom, et enregistre les siens", () => {
+  it("cite les outils partagés du socle par leur nom, puis les siens", () => {
     expect(agent.tools.slice(0, SHARED_READ_TOOLS.length)).toEqual([...SHARED_READ_TOOLS]);
-    for (const t of SHARED_READ_TOOLS) expect(maestroTools.has(t), `${t} est au socle, pas à Maestro`).toBe(false);
     const own = agent.tools.filter((t) => !(SHARED_READ_TOOLS as readonly string[]).includes(t));
-    expect(own.sort()).toEqual([...maestroTools.keys()].sort());
+    expect([...own].sort()).toEqual([...OWN].sort());
   });
 
-  it("n'a que des outils de lecture ou de proposition, et les propositions commencent par propose_", () => {
-    for (const t of maestroTools.values()) {
+  it("n'a que des outils de lecture ou de proposition, décrits, avec un libellé d'activité", () => {
+    for (const t of MAESTRO_TOOLS) {
       expect(["read", "propose"]).toContain(t.level);
       expect(t.level === "propose").toBe(t.name.startsWith("propose_"));
       expect(t.description.length).toBeGreaterThan(80);
+      expect(t.activity?.fr, t.name).toMatch(/\S/);
+      expect(t.activity?.en, t.name).toMatch(/\S/);
     }
   });
 

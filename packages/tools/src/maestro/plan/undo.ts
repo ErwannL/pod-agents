@@ -17,8 +17,6 @@ import { ARCHIVE_LIST_REF, groupBulk, groupMoves } from "./compile.ts";
 import { applyChange, sameInstant } from "./simulate.ts";
 import type { BulkOperation, CompiledStep, IdOrRef, IrreversiblePart, PlanContext, PlanRow, UndoPlan } from "./types.ts";
 
-export const UNDO_ARCHIVE_LIST_REF = "undo-archive-list";
-
 /** Ce que l'annulation ne peut pas garantir, quel que soit le plan. */
 export const UNDO_CAVEATS = [
   /** Les règles du board (#407) déclenchées par l'aller ne sont pas défaites. */
@@ -59,24 +57,26 @@ export function buildUndo(rows: readonly PlanRow[], ctx: PlanContext): UndoPlan 
     return b;
   };
 
-  // Liste d'archives : existante, créée par l'aller, ou à créer par l'annulation.
+  // Liste d'archives : existante, ou la référence `archive-list`. Sans liste existante, l'annulation
+  // déclare elle aussi sa création sous la MÊME référence : le front saute une création de liste
+  // dont la référence est déjà résolue (créée par l'aller), et la crée sinon (cases d'archivage
+  // décochées). Une sélection de lignes reste ainsi un simple filtre des étapes (`selectRows`).
   const forwardCreatesArchive = !ctx.archiveList && rows.some((r) => r.action === "archive");
   const creations = rows.filter((r): r is Extract<PlanRow, { action: "create" }> => r.action === "create");
-  let archiveTarget: IdOrRef | null = ctx.archiveList ? ctx.archiveList.id : forwardCreatesArchive ? { ref: ARCHIVE_LIST_REF } : null;
-  if (creations.length > 0 && archiveTarget === null) {
-    archiveTarget = { ref: UNDO_ARCHIVE_LIST_REF };
+  const archiveTarget: IdOrRef = ctx.archiveList ? ctx.archiveList.id : { ref: ARCHIVE_LIST_REF };
+  if (creations.length > 0 && !ctx.archiveList) {
     steps.push({
       kind: "create_list",
-      ref: UNDO_ARCHIVE_LIST_REF,
+      ref: ARCHIVE_LIST_REF,
       rows: creations.map((r) => r.index),
       request: { method: "POST", path: WRITE_ROUTES.createList, body: { title: ctx.archiveListTitle, board_id: ctx.boardId } },
     });
   }
   if (forwardCreatesArchive) {
+    // Sur CHAQUE ligne d'archivage : la liste créée reste quelle que soit la sélection de lignes.
     for (const r of rows) {
       if (r.action === "archive") {
         irreversible.push({ row: r.index, what: "archive_list_created", detail: `La liste « ${ctx.archiveListTitle} » créée par le plan reste en place.` });
-        break;
       }
     }
   }
@@ -87,7 +87,7 @@ export function buildUndo(rows: readonly PlanRow[], ctx: PlanContext): UndoPlan 
 
   for (const row of rows) {
     if (row.action === "create") {
-      moveEntries.push({ target: { ref: row.ref }, list: archiveTarget as IdOrRef, placement: "top", row: row.index });
+      moveEntries.push({ target: { ref: row.ref }, list: archiveTarget, placement: "top", row: row.index });
       irreversible.push({ row: row.index, what: "created_card_archived", detail: `La carte « ${row.title} » est archivée, pas supprimée.` });
       continue;
     }

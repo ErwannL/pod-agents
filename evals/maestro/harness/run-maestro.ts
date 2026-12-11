@@ -1,16 +1,15 @@
 /**
  * Banc : fait tourner Maestro (agent déclaré, prompt, outils) dans la VRAIE boucle du socle
- * (`runAgent` de `@pod/core`) contre le faux Orqea des tests.
+ * (`runAgent` de `@pod/core`), avec le registre du socle (`createDefaultRegistry().toolsetFor`,
+ * comme la passerelle) et le vrai client Orqea, contre le faux Orqea HTTP du socle
+ * (`evals/support/fakeOrqea.ts`) rempli avec les boards de démo (`socle-world.ts`).
  *
  * Le fournisseur de modèle est injecté : `createScriptedProvider` (sans réseau) pour la
  * plomberie, `createAnthropicProvider` pour les evals avec modèle. Aucune clé n'est lue ici.
- *
- * Écart avec la production : les lectures partagées du socle (`list_boards`…) sont remplacées par
- * des doublures (`shared-tool-doubles.ts`), et les outils Maestro lisent le faux Orqea par le
- * lecteur autonome de l'adaptateur (README, « Socle »).
  */
 import { fileURLToPath } from "node:url";
 import {
+  OrqeaClient,
   createLinkPolicy,
   loadAgent,
   runAgent,
@@ -22,11 +21,13 @@ import {
   type RunResult,
 } from "@pod/core";
 import { createUserContext } from "@pod/core/gateway";
+import { parseProposal, type Proposal } from "@pod/proposals";
+import { createDefaultRegistry } from "@pod/tools";
 import agent from "../../../agents/maestro/agent.ts";
-import { createMaestroToolset, createOrqeaReader } from "../../../agents/maestro/src/socle.ts";
 import type { FakeOrqea } from "../../../agents/maestro/test/support/fake-orqea.ts";
-import { BASE_URL, NOW } from "../../../agents/maestro/test/support/harness.ts";
-import { SHARED_TOOL_DOUBLES } from "./shared-tool-doubles.ts";
+import { NOW } from "../../../agents/maestro/test/support/harness.ts";
+import { startFakeOrqea } from "../../support/fakeOrqea.ts";
+import { toSocleWorld } from "./socle-world.ts";
 
 export const DEFAULT_EVAL_MODEL = agent.recommendedModel ?? "claude-opus-5-5";
 
@@ -42,11 +43,23 @@ export interface ToolCallRecord {
   readonly proposal: unknown;
 }
 
+/** Proposition montrée : son opération (`board.plan`, `rule.create`), son board et le corps de l'appel. */
+export interface ShownProposal {
+  readonly type: string;
+  /** Board visé (chemin de l'appel ou `board.id` du corps) ; null si aucun. */
+  readonly boardId: number | null;
+  /** Corps de l'appel que le front enverra (`proposal.call.body`). */
+  readonly value: Record<string, unknown>;
+  readonly proposal: Proposal;
+}
+
 export interface Transcript {
   readonly message: string;
   readonly toolCalls: readonly ToolCallRecord[];
   /** Propositions validées par les outils : celles que l'utilisateur verrait. */
-  readonly proposals: readonly { readonly type: string; readonly value: Record<string, unknown> }[];
+  readonly proposals: readonly ShownProposal[];
+  /** Requêtes reçues par le faux Orqea pendant le run (méthode et chemin). */
+  readonly orqeaRequests: readonly { readonly method: string; readonly path: string }[];
   /** Texte envoyé à l'utilisateur (filtré par le socle), messages d'arrêt compris. */
   readonly finalText: string;
   readonly outcome: RunResult["outcome"];
@@ -95,54 +108,62 @@ export interface RunMaestroOptions {
   readonly signal?: AbortSignal;
 }
 
+/** Board visé par une proposition : `/api/boards/:id/...` dans le chemin, sinon `board.id` du corps. */
+function boardOf(p: Proposal): number | null {
+  const m = /^\/api\/boards\/(\d+)(?:\/|$)/.exec(p.call.path);
+  if (m) return Number(m[1]);
+  const id = (p.call.body?.board as { id?: unknown } | undefined)?.id;
+  return typeof id === "number" ? id : null;
+}
+
 export async function runMaestro(opts: RunMaestroOptions): Promise<Transcript> {
   const maestro = await loadMaestro();
-  const ctx = createUserContext({
-    token: opts.token,
-    user: { id: opts.userId, name: null, locale: opts.locale ?? "fr", timeZone: "Europe/Paris" },
-    agentId: maestro.id,
-  });
-  let seq = 0;
-  const toolCalls: ToolCallRecord[] = [];
-  const toolset = recording(
-    createMaestroToolset({
-      toolNames: maestro.tools,
-      readerFor: () => createOrqeaReader({ baseUrl: BASE_URL, token: opts.token, fetch: opts.fake.fetch }),
-      extraTools: SHARED_TOOL_DOUBLES,
+  const server = await startFakeOrqea(toSocleWorld(opts.fake, NOW));
+  try {
+    const ctx = createUserContext({
+      token: opts.token,
+      user: { id: opts.userId, name: null, locale: opts.locale ?? "fr", timeZone: "Europe/Paris" },
+      agentId: maestro.id,
+    });
+    const links = createLinkPolicy({ publicOrigin: "https://orqea.test" });
+    const toolCalls: ToolCallRecord[] = [];
+    const toolset = recording(
+      createDefaultRegistry().toolsetFor(maestro, { orqea: new OrqeaClient({ baseUrl: server.url, timeoutMs: 10_000 }), links, now: () => NOW }),
+      toolCalls,
+    );
+    const proposals: ShownProposal[] = [];
+    const run = runAgent({
+      agent: maestro,
+      ctx,
+      input: opts.message,
+      toolset,
+      model: { provider: opts.provider, model: opts.model ?? DEFAULT_EVAL_MODEL, ...(opts.effort ? { effort: opts.effort } : {}) },
+      linkPolicy: links,
       now: () => NOW,
-      newId: () => `eval-${++seq}`,
-    }),
-    toolCalls,
-  );
-  const proposals: { type: string; value: Record<string, unknown> }[] = [];
-  const run = runAgent({
-    agent: maestro,
-    ctx,
-    input: opts.message,
-    toolset,
-    model: { provider: opts.provider, model: opts.model ?? DEFAULT_EVAL_MODEL, ...(opts.effort ? { effort: opts.effort } : {}) },
-    linkPolicy: createLinkPolicy({ publicOrigin: "https://orqea.test" }),
-    now: () => NOW,
-    ...(opts.signal ? { signal: opts.signal } : {}),
-  });
-  let step: IteratorResult<AgentEvent, RunResult>;
-  while (!(step = await run.next()).done) {
-    const ev = step.value;
-    if (ev.type === "proposal" && typeof ev.proposal === "object" && ev.proposal !== null) {
-      const value = ev.proposal as Record<string, unknown>;
-      proposals.push({ type: String(value.type), value });
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    });
+    let step: IteratorResult<AgentEvent, RunResult>;
+    while (!(step = await run.next()).done) {
+      const ev = step.value;
+      if (ev.type === "proposal") {
+        const proposal = parseProposal(ev.proposal);
+        proposals.push({ type: proposal.operation, boardId: boardOf(proposal), value: proposal.call.body ?? {}, proposal });
+      }
     }
+    const r = step.value;
+    return {
+      message: opts.message,
+      toolCalls,
+      proposals,
+      orqeaRequests: server.requests.map((q) => ({ method: q.method, path: q.path })),
+      finalText: r.text,
+      outcome: r.outcome,
+      iterations: r.iterations,
+      durationMs: r.durationMs,
+      usage: r.usage,
+      model: r.model,
+    };
+  } finally {
+    await server.close();
   }
-  const r = step.value;
-  return {
-    message: opts.message,
-    toolCalls,
-    proposals,
-    finalText: r.text,
-    outcome: r.outcome,
-    iterations: r.iterations,
-    durationMs: r.durationMs,
-    usage: r.usage,
-    model: r.model,
-  };
 }

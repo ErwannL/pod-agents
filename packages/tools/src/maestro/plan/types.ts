@@ -127,6 +127,8 @@ export type CompiledStep =
   | {
       readonly kind: "bulk";
       readonly rows: readonly number[];
+      /** Ligne du plan de chaque carte, parallèle à `request.body.card_ids` (une carte = une ligne). */
+      readonly cardRows: readonly number[];
       readonly request: { readonly method: "POST"; readonly path: string; readonly body: BulkBody };
     }
   | {

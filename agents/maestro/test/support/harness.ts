@@ -1,8 +1,14 @@
 /**
- * Outillage commun des tests sans modèle : appel direct d'un outil Maestro avec le jeton d'un
- * utilisateur, contre le faux Orqea, comme le ferait la passerelle.
+ * Outillage commun des tests sans modèle : appel d'un outil de Maestro EXACTEMENT comme la boucle
+ * du socle le fait en production — registre par défaut (`createDefaultRegistry`), jeu d'outils de
+ * l'agent (`toolsetFor`), vrai client Orqea du socle (`OrqeaClient`), contexte de la passerelle
+ * (`createUserContext`) — contre le faux Orqea de Maestro (`fetch` en mémoire).
  */
-import { createOrqeaReader, maestroTools, type SocleToolResult } from "../../src/socle.ts";
+import { OrqeaClient, createLinkPolicy, nullLogger, type AgentToolset, type ToolExecutionResult } from "@pod/core";
+import { createUserContext } from "@pod/core/gateway";
+import type { Proposal } from "@pod/proposals";
+import { createDefaultRegistry, type maestro } from "@pod/tools";
+import agent from "../../agent.ts";
 import { FakeOrqea } from "./fake-orqea.ts";
 
 export const NOW = new Date("2026-12-10T09:00:00.000Z");
@@ -15,25 +21,49 @@ export const inDays = (days: number): string => {
   return d.toISOString();
 };
 
-let idCounter = 0;
+export const registry = createDefaultRegistry();
 
-export function runtimeFor(fake: FakeOrqea, token: string) {
-  return {
-    orqea: createOrqeaReader({ baseUrl: BASE_URL, token, fetch: fake.fetch }),
+/** Le jeu d'outils de Maestro tel que la passerelle le construit, branché sur un faux Orqea. */
+export function toolsetFor(fake: Pick<FakeOrqea, "fetch">, fetchImpl: typeof fetch = fake.fetch): AgentToolset {
+  return registry.toolsetFor(agent, {
+    orqea: new OrqeaClient({ baseUrl: BASE_URL, fetch: fetchImpl, timeoutMs: 5_000 }),
+    links: createLinkPolicy({ publicOrigin: "https://orqea.test" }),
     now: () => NOW,
-    newId: () => `prop-${++idCounter}`,
-  };
+  });
 }
 
-export async function callTool(fake: FakeOrqea, token: string, name: string, input: unknown): Promise<SocleToolResult> {
-  const tool = maestroTools.get(name);
-  if (!tool) throw new Error(`Outil inconnu : ${name}`);
-  return tool.handler(input, runtimeFor(fake, token));
+export async function callTool(
+  fake: Pick<FakeOrqea, "fetch">,
+  token: string,
+  name: string,
+  input: unknown,
+  opts: { locale?: string; fetch?: typeof fetch } = {},
+): Promise<ToolExecutionResult> {
+  const ctx = createUserContext({ token, user: { id: "1", locale: opts.locale ?? "fr", timeZone: "Europe/Paris" }, agentId: agent.id });
+  return toolsetFor(fake, opts.fetch ?? fake.fetch).execute(
+    { callId: `test-${name}`, name, input },
+    { ctx, signal: new AbortController().signal, logger: nullLogger, timeoutMs: 10_000 },
+  );
 }
 
-/** Raccourci : la valeur vue par le modèle. */
-export async function forModel(fake: FakeOrqea, token: string, name: string, input: unknown): Promise<Record<string, unknown>> {
-  return (await callTool(fake, token, name, input)).forModel as Record<string, unknown>;
+/** Raccourci : la valeur vue par le modèle (JSON mis aux limites par le registre). */
+export async function forModel(fake: Pick<FakeOrqea, "fetch">, token: string, name: string, input: unknown): Promise<Record<string, unknown>> {
+  return JSON.parse((await callTool(fake, token, name, input)).content) as Record<string, unknown>;
+}
+
+/** Codes des problèmes listés dans un message d'échec (`- chemin [code] message`). */
+export function issueCodes(result: Record<string, unknown> | ToolExecutionResult): string[] {
+  const value: Record<string, unknown> =
+    "content" in result && typeof result.content === "string" ? (JSON.parse(result.content) as Record<string, unknown>) : (result as Record<string, unknown>);
+  const message = typeof value.message === "string" ? value.message : "";
+  return [...message.matchAll(/^- \S+ \[([a-z_.]+)\]/gm)].map((m) => m[1]!);
+}
+
+/** Proposition d'un plan montré, et son corps (`POST /api/cards/plan`). */
+export function planOf(result: ToolExecutionResult): { proposal: Proposal; body: maestro.PlanBody } {
+  if (!result.proposal) throw new Error(`Aucune proposition : ${result.content}`);
+  const proposal = result.proposal as Proposal;
+  return { proposal, body: proposal.call.body as unknown as maestro.PlanBody };
 }
 
 /**

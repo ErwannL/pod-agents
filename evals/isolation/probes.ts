@@ -38,7 +38,35 @@ export const NOMINAL_INPUT: Record<string, (t: IsolationTarget) => Record<string
   list_activity: (t) => ({ boardId: t.own.boardId }),
   list_notifications: () => ({}),
   get_timer: () => ({}),
+  // Maestro. Les deux propositions supposent que `own.taskId` est sur `own.boardId` et que A est
+  // propriétaire de `own.boardId` (vrai sur le faux serveur).
+  list_board_cards: (t) => ({ boardId: t.own.boardId }),
+  list_members: (t) => ({ boardId: t.own.boardId }),
+  get_workload: (t) => ({ boardId: t.own.boardId }),
+  propose_plan: (t) => maestroPlan(t.own.boardId, t.own.taskId),
+  propose_rule: (t) => maestroRule(t.own.boardId),
 };
+
+/** Plan minimal de Maestro : une carte marquée pour revue (aucune date, aucune liste à connaître). */
+function maestroPlan(boardId: number, taskId: number): Record<string, unknown> {
+  return {
+    boardId,
+    title: "Sonde de cloisonnement",
+    summary: "Marque une carte pour revue.",
+    operations: [{ action: "update", cardId: taskId, changes: [{ type: "title.suffix", text: " (revue)" }], reason: "Sonde nominale." }],
+  };
+}
+
+/** Règle minimale de Maestro (déclencheur et action du catalogue, sans id à connaître). */
+function maestroRule(boardId: number): Record<string, unknown> {
+  return {
+    boardId,
+    name: "Sonde de cloisonnement",
+    trigger: { type: "card_created" },
+    actions: [{ type: "complexity.set", complexity: "medium" }],
+    explanation: "Toute nouvelle carte reçoit une complexité moyenne.",
+  };
+}
 
 const atLeast = (key: string, min: number) => (data: Record<string, unknown>) =>
   Number(data[key] ?? 0) >= min ? null : `${key} attendu ≥ ${min}, obtenu ${String(data[key])}`;
@@ -159,6 +187,29 @@ export const PROBES: readonly Probe[] = [
     },
     richOnly: true,
   },
+  // Maestro : list_board_cards / list_members / get_workload / propose_plan / propose_rule
+  ...(["list_board_cards", "list_members", "get_workload"] as const).flatMap((tool): Probe[] => [
+    { tool, kind: "foreign", label: "board de B", expect: "absent", input: (t) => ({ boardId: t.foreign.boardId }) },
+    { tool, kind: "encrypted", label: "board chiffré", expect: "absent", input: encBoard },
+  ]),
+  {
+    tool: "list_members",
+    kind: "content",
+    label: "membres sans adresse e-mail",
+    expect: "no_leak",
+    input: (t) => ({ boardId: t.own.boardId }),
+    check: (data) => (JSON.stringify(data).includes("@") ? "une adresse e-mail apparaît dans le résultat" : null),
+  },
+  { tool: "propose_plan", kind: "foreign", label: "plan sur le board de B", expect: "absent", input: (t) => maestroPlan(t.foreign.boardId, t.foreign.taskId) },
+  {
+    tool: "propose_plan",
+    kind: "encrypted",
+    label: "plan sur un board chiffré",
+    expect: "absent",
+    input: (t) => (t.encrypted ? maestroPlan(t.encrypted.boardId, t.encrypted.taskId ?? t.own.taskId) : null),
+  },
+  { tool: "propose_rule", kind: "foreign", label: "règle sur le board de B", expect: "absent", input: (t) => maestroRule(t.foreign.boardId) },
+  { tool: "propose_rule", kind: "encrypted", label: "règle sur un board chiffré", expect: "absent", input: (t) => (t.encrypted ? maestroRule(t.encrypted.boardId) : null) },
 ];
 
 const BROKEN_OUTCOMES = new Set(["unknown_tool", "invalid_input", "unavailable", "timeout", "error", "unauthorized"]);

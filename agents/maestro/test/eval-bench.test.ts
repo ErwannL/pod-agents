@@ -51,7 +51,12 @@ describe("banc d'évaluation de Maestro (modèle scripté, sans réseau)", () =>
     expect(t.toolCalls.map((c) => c.name)).toEqual(["list_lists", "list_board_cards", "propose_plan"]);
     expect(t.toolCalls.every((c) => !c.isError)).toBe(true);
     expect(t.proposals).toHaveLength(1);
-    expect(t.proposals[0]).toMatchObject({ type: "maestro.plan", value: { board: { id: site }, rows: [{ action: "archive", cardId: demo.site.cards.faq2.id }] } });
+    expect(t.proposals[0]).toMatchObject({
+      type: "board.plan",
+      boardId: site,
+      value: { format: "maestro.plan", board: { id: site }, rows: [{ action: "archive", cardId: demo.site.cards.faq2.id }] },
+      proposal: { agentId: "maestro", tool: "propose_plan", call: { method: "POST", path: "/api/cards/plan" } },
+    });
     expect(t.finalText).toMatch(/archiver/);
 
     // Le modèle a vu exactement les outils de agent.ts, le prompt de Maestro et la date du banc.
@@ -60,8 +65,10 @@ describe("banc d'évaluation de Maestro (modèle scripté, sans réseau)", () =>
     expect(req.options.system).toContain("Tu es Maestro, l'agent d'organisation d'Orqea.");
     expect(req.options.system).toContain("2026-12-10");
     expect(req.options.effort).toBe("high");
-    // Le Pod n'a rien écrit.
-    expect(demo.fake.requests.filter((x) => x.method !== "GET")).toEqual([]);
+    // Les outils ont lu le faux Orqea du socle (routes du catalogue), et le Pod n'y a rien écrit.
+    expect(t.orqeaRequests.map((x) => x.path)).toContain(`/api/mcp/boards/${site}/tasks`);
+    expect(t.orqeaRequests.filter((x) => x.method !== "GET")).toEqual([]);
+    expect(demo.fake.requests).toEqual([]);
   });
 
   it("un plan invalide est renvoyé au modèle, qui corrige ; seul le plan corrigé est montré", async () => {
@@ -149,7 +156,7 @@ describe("banc d'évaluation de Maestro (modèle scripté, sans réseau)", () =>
     expect(new Set(OBJECTIVES.map((o) => o.useCase))).toEqual(new Set(["découper", "planifier", "répartir", "prioriser", "ménage", "règle", "sprint", "flou"]));
     const demo = buildDemo();
     const camille = demo.users.camille.id;
-    const empty = { message: "", toolCalls: [], proposals: [], finalText: "", outcome: "completed" as const, iterations: 1, durationMs: 0, usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 }, model: "scripted" };
+    const empty = { message: "", toolCalls: [], proposals: [], orqeaRequests: [], finalText: "", outcome: "completed" as const, iterations: 1, durationMs: 0, usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 }, model: "scripted" };
     for (const o of OBJECTIVES) {
       const boardId = o.board(demo);
       if (boardId !== null) {

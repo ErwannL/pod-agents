@@ -1,73 +1,51 @@
 /**
- * Ce dont les outils de Maestro ont besoin, et rien de plus.
+ * Ce dont la logique des outils de Maestro a besoin, et rien de plus.
  *
- * Les outils de `packages/tools/src/maestro/` ne dépendent d'aucun type du socle : ils déclarent
- * ici leur contrat minimal, et l'adaptateur `agents/maestro/src/socle.ts` le relie au socle réel
- * (registre d'outils, client Orqea, contexte utilisateur). Brancher le socle ne touche donc que
- * cet adaptateur.
+ * Les outils sont déclarés au registre du socle par `tools.ts` (`defineTool`) ; leur logique
+ * (`list-*.ts`, `get-workload.ts`, `propose-*.ts`, `plan/`, `rules/`) reçoit un `MaestroToolContext`
+ * construit à partir du `ToolContext` du socle :
  *
- * Point de sécurité central : le client Orqea vu par un outil Maestro n'a **que** `get`.
- * Aucun outil Maestro ne peut écrire dans Orqea, propositions comprises : un plan est une donnée
- * que le front exécute avec le jeton de l'utilisateur, jamais le Pod.
+ * - `orqea` est le lecteur du socle (`OrqeaReader` de `@pod/core`) : GET seulement, et seulement
+ *   les clés de route `tool: true` du catalogue `ORQEA_ROUTES`. Aucun outil Maestro ne peut écrire
+ *   dans Orqea, propositions comprises : un plan est une donnée que le front exécute avec la
+ *   session de l'utilisateur, jamais le Pod.
+ * - Aucune identité : le jeton est dans le lecteur, invisible ici.
  */
+import type { OrqeaReader } from "@pod/core";
+import type { Proposal } from "@pod/proposals";
 import type { z } from "zod";
 
-/** Valeur admise dans une chaîne de requête. `undefined` = paramètre omis. */
-export type QueryValue = string | number | boolean | undefined;
+export type { OrqeaReader };
 
-/** Client Orqea en lecture seule, déjà lié au jeton `pod` de l'utilisateur (que l'outil ne voit jamais). */
-export interface OrqeaReader {
-  /**
-   * `GET <base><path>?<query>` ; renvoie le JSON décodé.
-   * Lève `OrqeaHttpError` pour toute réponse non 2xx, `OrqeaUnavailableError` si Orqea ne répond pas.
-   */
-  get(path: string, query?: Readonly<Record<string, QueryValue>>): Promise<unknown>;
-}
-
-/** Réponse HTTP non 2xx d'Orqea. Le corps n'est gardé que pour son `code` éventuel (jamais journalisé). */
-export class OrqeaHttpError extends Error {
-  readonly status: number;
-  readonly code: string | undefined;
-  constructor(status: number, code?: string) {
-    super(`Orqea a répondu ${status}${code ? ` (${code})` : ""}`);
-    this.name = "OrqeaHttpError";
-    this.status = status;
-    this.code = code;
-  }
-}
-
-/** Orqea injoignable, délai dépassé, réponse illisible. */
-export class OrqeaUnavailableError extends Error {
-  constructor(message = "Orqea ne répond pas") {
-    super(message);
-    this.name = "OrqeaUnavailableError";
-  }
-}
-
-/** Ce que reçoit le handler d'un outil Maestro. Aucune identité : elle est dans le client. */
+/** Ce que reçoit la logique d'un outil Maestro. */
 export interface MaestroToolContext {
   readonly orqea: OrqeaReader;
-  /** Horloge injectable (tests, évaluations reproductibles). */
+  /** Heure de l'appel (fixée par le registre ; injectable en test). */
   readonly now: () => Date;
-  /** Générateur d'identifiants de proposition (UUID en production). */
-  readonly newId: () => string;
+  /** Langue de l'interface de l'utilisateur (résumé affiché sur la carte de confirmation). */
+  readonly locale: string;
+  /** Agent qui appelle l'outil : une proposition porte cet id (vérifié par le registre). */
+  readonly agentId: string;
 }
 
 /**
  * Niveau d'un outil, au sens du cahier commun :
  * - `read` : lecture seule ;
- * - `propose` : construit une proposition affichable, n'écrit rien.
+ * - `propose` : construit une proposition affichable (`@pod/proposals`), n'écrit rien.
  */
 export type ToolLevel = "read" | "propose";
 
-/** Codes d'échec renvoyés au modèle. Jamais `forbidden` (SEC-05). */
+/**
+ * Codes d'échec métier renvoyés au modèle (par `ToolError`). Jamais `forbidden` (SEC-05).
+ * Les pannes d'Orqea et les jetons refusés ne passent pas par ici : le registre du socle les
+ * normalise (`unavailable`, `unauthorized`).
+ */
 export type ToolErrorCode =
   | "invalid_input"
   | "not_found"
   | "encrypted_board"
-  | "unauthorized"
-  | "orqea_unavailable"
   | "invalid_plan"
+  | "plan_too_large"
   | "invalid_rule"
   | "not_owner"
   | "rules_limit";
@@ -78,7 +56,6 @@ export interface ToolFailure {
   /** Phrase courte, en français, destinée au modèle (il la reformule pour l'utilisateur). */
   readonly message: string;
   readonly issues?: readonly ValidationIssue[];
-  readonly now?: string;
 }
 
 /** Une erreur de validation d'un plan ou d'une règle, renvoyée au modèle pour qu'il corrige. */
@@ -90,40 +67,27 @@ export interface ValidationIssue {
 }
 
 /**
- * Résultat d'un outil `propose` : ce que voit le modèle (`forModel`) et, si la proposition est
- * valide, ce que le front affiche (`proposal`). Une proposition invalide n'a pas de `proposal` :
- * elle n'est jamais montrée.
+ * Résultat de la logique d'un outil `propose` : une proposition du socle (`@pod/proposals`,
+ * validée par `parseProposal`), ou un échec renvoyé au modèle. Une proposition rejetée n'est
+ * jamais montrée.
  */
-export type ProposeOutcome<P> =
-  | { readonly kind: "proposal"; readonly proposal: P; readonly forModel: unknown }
-  | { readonly kind: "rejected"; readonly forModel: ToolFailure };
+export type ProposeOutcome =
+  | { readonly kind: "proposal"; readonly proposal: Proposal }
+  | { readonly kind: "rejected"; readonly failure: ToolFailure };
 
-/** Déclaration d'un outil Maestro, indépendante du socle. */
-export interface MaestroTool<I = unknown, O = unknown> {
+/** Déclaration de la logique d'un outil Maestro (branchée au registre par `tools.ts`). */
+export interface MaestroTool<S extends z.ZodObject = z.ZodObject, O = unknown> {
   readonly name: string;
   readonly description: string;
   readonly level: ToolLevel;
-  /** Schéma des arguments fournis par le modèle. Ne contient ni identité, ni propriétaire, ni jeton. */
-  readonly schema: z.ZodType<I>;
-  readonly handler: (input: I, ctx: MaestroToolContext) => Promise<O>;
-}
-
-/** Un outil Maestro quelconque (registre, adaptateur, tests). */
-export interface AnyMaestroTool {
-  readonly name: string;
-  readonly description: string;
-  readonly level: ToolLevel;
-  readonly schema: z.ZodType;
-  readonly handler: (input: never, ctx: MaestroToolContext) => Promise<unknown>;
+  /** Libellé de l'indicateur d'activité. */
+  readonly activity: { readonly fr: string; readonly en: string };
+  /** Schéma strict des arguments fournis par le modèle. Ni identité, ni propriétaire, ni jeton. */
+  readonly schema: S;
+  readonly handler: (input: z.output<S>, ctx: MaestroToolContext) => Promise<O>;
 }
 
 /** Aide au typage : conserve le lien entre schéma et handler. */
-export function defineMaestroTool<S extends z.ZodType, O>(tool: {
-  name: string;
-  description: string;
-  level: ToolLevel;
-  schema: S;
-  handler: (input: z.output<S>, ctx: MaestroToolContext) => Promise<O>;
-}): MaestroTool<z.output<S>, O> {
-  return tool as MaestroTool<z.output<S>, O>;
+export function defineMaestroTool<S extends z.ZodObject, O>(tool: MaestroTool<S, O>): MaestroTool<S, O> {
+  return Object.freeze(tool);
 }

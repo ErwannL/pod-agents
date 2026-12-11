@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { failureFromError, isFailure, openBoard, parseMembers, type MemberInfo } from "./board-data.ts";
 import { defineMaestroTool, type ToolFailure } from "./ports.ts";
-import { ROUTES } from "./routes.ts";
 
 export const listMembersSchema = z
   .object({
@@ -20,6 +19,7 @@ export interface ListMembersResult {
 export const listMembers = defineMaestroTool({
   name: "list_members",
   level: "read",
+  activity: { fr: "lit les membres du board…", en: "is reading the board's members…" },
   description:
     "Membres d'un board, propriétaire compris : id et nom seulement (jamais l'adresse e-mail). " +
     "Utilisez ces ids pour assigner une carte ou désigner le destinataire d'une règle. Board hors droits : not_found.",
@@ -29,9 +29,9 @@ export const listMembers = defineMaestroTool({
     if (isFailure(opened)) return opened;
     let body: unknown;
     try {
-      body = await ctx.orqea.get(ROUTES.members(input.boardId));
+      body = await ctx.orqea.get("listBoardMembers", { boardId: input.boardId });
     } catch (err) {
-      return failureFromError(err, ctx);
+      return failureFromError(err);
     }
     return { ok: true, now: ctx.now().toISOString(), board: opened.board, members: parseMembers(body) };
   },

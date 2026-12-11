@@ -110,9 +110,9 @@ describe("compilateur de plans", () => {
   });
 
   it("ne produit jamais de delete ni d'appel hors bornes", () => {
-    const bad: CompiledStep = { kind: "bulk", rows: [0], request: { method: "POST", path: "/api/cards/bulk", body: { card_ids: [1], operations: [{ type: "delete" } as never] } } };
+    const bad: CompiledStep = { kind: "bulk", rows: [0], cardRows: [0], request: { method: "POST", path: "/api/cards/bulk", body: { card_ids: [1], operations: [{ type: "delete" } as never] } } };
     expect(() => assertBulkLimits([bad])).toThrow(/delete/);
-    const empty: CompiledStep = { kind: "bulk", rows: [0], request: { method: "POST", path: "/api/cards/bulk", body: { card_ids: [], operations: [{ type: "priority.set", priority_id: null }] } } };
+    const empty: CompiledStep = { kind: "bulk", rows: [0], cardRows: [], request: { method: "POST", path: "/api/cards/bulk", body: { card_ids: [], operations: [{ type: "priority.set", priority_id: null }] } } };
     expect(() => assertBulkLimits([empty])).toThrow();
   });
 });

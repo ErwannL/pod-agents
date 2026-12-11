@@ -1,19 +1,21 @@
 /**
  * Lecture d'un board pour Maestro : accès (introuvable, chiffré), structure, cartes.
  *
- * Tout passe par `ctx.orqea.get` (lecture seule, jeton de l'utilisateur). Les réponses d'Orqea
- * sont lues avec indulgence (tableau nu ou objet enveloppe, ids numériques ou chaînes) puis
- * réduites à des types stricts : seuls les champs listés ici entrent dans le Pod
- * (jamais l'adresse e-mail d'un membre, jamais la description longue d'une carte).
+ * Tout passe par `ctx.orqea.get(clé, paramètres)` : le lecteur GET du socle, lié au jeton de
+ * l'utilisateur et limité aux clés `tool: true` du catalogue `ORQEA_ROUTES`. Les réponses d'Orqea
+ * sont lues avec indulgence (tableau nu ou objet enveloppe, ids numériques ou chaînes, noms
+ * snake_case des routes publiques ou des routes `/api/mcp`) puis réduites à des types stricts :
+ * seuls les champs listés ici entrent dans le Pod (jamais l'adresse e-mail d'un membre, jamais la
+ * description longue d'une carte).
+ *
+ * Erreurs : une 404 (ou une 403 hors portée, que le client du socle traduit en 404) devient
+ * `not_found` ; toute autre erreur d'Orqea (jeton révoqué, portée, panne) est relancée telle quelle
+ * pour que le registre du socle la normalise (`unauthorized`, `unavailable`).
  */
+import { OrqeaError } from "@pod/core";
+import { isEncrypted } from "../normalize.ts";
 import { LIMITS } from "./limits.ts";
-import {
-  OrqeaHttpError,
-  OrqeaUnavailableError,
-  type MaestroToolContext,
-  type ToolFailure,
-} from "./ports.ts";
-import { ROUTES } from "./routes.ts";
+import type { MaestroToolContext, ToolFailure } from "./ports.ts";
 
 export interface BoardRef {
   readonly id: number;
@@ -90,30 +92,18 @@ export interface BoardSnapshot {
 
 export const NOT_FOUND_MESSAGE = "Introuvable : ce board n'existe pas ou vous n'y avez pas accès.";
 
-export function failure(
-  error: ToolFailure["error"],
-  message: string,
-  ctx?: MaestroToolContext,
-): ToolFailure {
-  return ctx ? { ok: false, error, message, now: ctx.now().toISOString() } : { ok: false, error, message };
+export function failure(error: ToolFailure["error"], message: string): ToolFailure {
+  return { ok: false, error, message };
 }
 
 /**
  * Traduit une erreur d'Orqea en échec d'outil. 403 et 404 donnent tous deux `not_found`
  * (SEC-05 : jamais `forbidden`, et aucun moyen de distinguer « n'existe pas » de « pas à vous »).
+ * Toute autre erreur est relancée : le registre du socle arrête l'exécution sur un jeton refusé
+ * (`unauthorized`) et dit « Orqea ne répond pas » sur une panne.
  */
-export function failureFromError(err: unknown, ctx: MaestroToolContext): ToolFailure {
-  if (err instanceof OrqeaHttpError) {
-    if (err.status === 401) {
-      return failure("unauthorized", "Session expirée ou révoquée : l'utilisateur doit se reconnecter.", ctx);
-    }
-    if (err.status === 403 || err.status === 404) return failure("not_found", NOT_FOUND_MESSAGE, ctx);
-    if (err.status >= 500) return failure("orqea_unavailable", "Orqea ne répond pas pour l'instant ; réessayez.", ctx);
-    return failure("orqea_unavailable", `Orqea a refusé la lecture (${err.status}).`, ctx);
-  }
-  if (err instanceof OrqeaUnavailableError) {
-    return failure("orqea_unavailable", "Orqea ne répond pas pour l'instant ; réessayez.", ctx);
-  }
+export function failureFromError(err: unknown): ToolFailure {
+  if (err instanceof OrqeaError && err.code === "not_found") return failure("not_found", NOT_FOUND_MESSAGE);
   throw err;
 }
 
@@ -121,12 +111,12 @@ export function isFailure(v: unknown): v is ToolFailure {
   return typeof v === "object" && v !== null && (v as { ok?: unknown }).ok === false;
 }
 
-/** Une route absente ou fermée à la portée `pod` (repli possible), par opposition à « hors droits ». */
-function routeUnavailable(err: unknown): boolean {
-  return (
-    err instanceof OrqeaHttpError &&
-    (err.status === 404 || err.status === 405 || err.status === 501 || (err.status === 403 && err.code === "TOKEN_SCOPE"))
-  );
+/**
+ * Une route absente d'Orqea (repli possible), par opposition à « hors droits » : à n'utiliser
+ * qu'APRÈS `openBoard`, qui a déjà établi que le board est accessible.
+ */
+export function routeUnavailable(err: unknown): boolean {
+  return err instanceof OrqeaError && (err.code === "not_found" || err.status === 405 || err.status === 501);
 }
 
 // ---------------------------------------------------------------------------
@@ -151,7 +141,6 @@ export function idOf(v: unknown): number | null {
 
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 const numOr = (v: unknown, d: number): number => (typeof v === "number" && Number.isFinite(v) ? v : d);
-const truthy = (v: unknown): boolean => v === true || v === 1 || v === "1" || v === "true";
 
 function idsOf(v: unknown): number[] {
   if (!Array.isArray(v)) return [];
@@ -235,13 +224,20 @@ function parseNamed(body: unknown, key: string): { id: number; title: string }[]
 }
 
 function parseChecklist(v: unknown): ChecklistSummary | null {
+  // Forme détaillée de `getTask` : la liste des éléments.
+  if (Array.isArray(v)) return { total: v.length, done: v.filter((i) => isRaw(i) && i.done === true).length };
   if (!isRaw(v)) return null;
   const total = numOr(v.total, NaN);
   const done = numOr(v.done, NaN);
   return Number.isFinite(total) && Number.isFinite(done) ? { total, done } : null;
 }
 
-/** Carte au format de `GET /api/cards` ou de la route `tasks` (contrat §2). */
+/**
+ * Carte au format de la route `listBoardCards` (contrat §2), de `listListCards` (forme de
+ * `GET /api/cards`) ou de `getTask` (forme MCP : `assignees`, `due_date`, `start_date`).
+ * `completed` n'est PAS lu comme « terminée » : la forme MCP le rend toujours, et Maestro
+ * préfère alors la nature de la liste (Fait, Archives).
+ */
 export function parseCard(raw: Raw, fallbackListId?: number): CardState | null {
   const id = idOf(raw.id);
   const listId = idOf(raw.list_id) ?? fallbackListId ?? null;
@@ -252,12 +248,12 @@ export function parseCard(raw: Raw, fallbackListId?: number): CardState | null {
     title: str(raw.title) ?? "",
     listId,
     position: numOr(raw.position, 0),
-    assigneeIds: raw.assignee_ids !== undefined ? idsOf(raw.assignee_ids) : idsOf(raw.members),
+    assigneeIds: idsOf(raw.assignee_ids ?? raw.members ?? raw.assignees),
     labelIds: raw.label_ids !== undefined ? idsOf(raw.label_ids) : idsOf(raw.labels),
     priorityId,
     complexity: str(raw.complexity),
-    startAt: str(raw.start_datetime),
-    dueAt: str(raw.end_datetime),
+    startAt: str(raw.start_datetime) ?? str(raw.start_date),
+    dueAt: str(raw.end_datetime) ?? str(raw.due_date),
     reminderMinutes: typeof raw.reminder_minutes === "number" ? raw.reminder_minutes : null,
     checklist: parseChecklist(raw.checklist),
     done: typeof raw.done === "boolean" ? raw.done : null,
@@ -281,18 +277,18 @@ export interface OpenBoard {
 export async function openBoard(ctx: MaestroToolContext, boardId: number): Promise<OpenBoard | ToolFailure> {
   let body: unknown;
   try {
-    body = await ctx.orqea.get(ROUTES.board(boardId));
+    body = await ctx.orqea.get("getBoard", { boardId });
   } catch (err) {
-    return failureFromError(err, ctx);
+    return failureFromError(err);
   }
   const raw = isRaw(body) && isRaw(body.board) ? body.board : isRaw(body) ? body : null;
   const id = raw ? idOf(raw.id) : null;
-  if (!raw || id !== boardId) return failure("not_found", NOT_FOUND_MESSAGE, ctx);
-  if (truthy(raw.encrypted) || truthy(raw.is_encrypted)) {
+  if (!raw || id !== boardId) return failure("not_found", NOT_FOUND_MESSAGE);
+  // Drapeau de chiffrement sous tous les noms admis par le socle (`encrypted`, `encryption_enabled`…).
+  if (isEncrypted(raw) || (isRaw(body) && isEncrypted(body))) {
     return failure(
       "encrypted_board",
       "Ce board est chiffré : Maestro ne le consulte pas (son contenu n'entre jamais dans le Pod). Ne demandez pas la phrase de passe.",
-      ctx,
     );
   }
   const accessRaw = isRaw(body) ? body.access : undefined;
@@ -315,7 +311,7 @@ async function loadCardsFromTasksRoute(ctx: MaestroToolContext, boardId: number,
   const cards: CardState[] = [];
   let cursor: string | undefined;
   for (;;) {
-    const body = await ctx.orqea.get(ROUTES.boardTasks(boardId), { limit: 200, cursor });
+    const body = await ctx.orqea.get("listBoardCards", { boardId, limit: 200, cursor });
     for (const raw of arrayOf(body, "tasks")) {
       const c = parseCard(raw);
       // Une carte d'une liste qui n'est pas celle du board est ignorée (défense en profondeur).
@@ -332,7 +328,7 @@ async function loadCardsFromTasksRoute(ctx: MaestroToolContext, boardId: number,
 async function loadCardsFallback(ctx: MaestroToolContext, lists: readonly ListInfo[]): Promise<CardsLoad> {
   const perList = await Promise.all(
     lists.map(async (l) => {
-      const body = await ctx.orqea.get(ROUTES.cards(), { list_id: l.id });
+      const body = await ctx.orqea.get("listListCards", { list_id: l.id });
       return arrayOf(body, "cards")
         .map((raw) => parseCard(raw, l.id))
         .filter((c): c is CardState => c !== null && c.listId === l.id);
@@ -382,10 +378,10 @@ export async function loadSnapshot(
   try {
     const needLists = Boolean(parts.lists || parts.cards);
     const [listsBody, labelsBody, prioritiesBody, membersBody] = await Promise.all([
-      needLists ? ctx.orqea.get(ROUTES.lists(), { board_id: boardId }) : Promise.resolve([]),
-      parts.labels ? ctx.orqea.get(ROUTES.labels(boardId)) : Promise.resolve([]),
-      parts.priorities ? getOptional(ctx, ROUTES.priorities(boardId)) : Promise.resolve([]),
-      parts.members ? ctx.orqea.get(ROUTES.members(boardId)) : Promise.resolve([]),
+      needLists ? ctx.orqea.get("listLists", { boardId }) : Promise.resolve([]),
+      parts.labels ? ctx.orqea.get("listLabels", { boardId }) : Promise.resolve([]),
+      parts.priorities ? getOptional(ctx, "listPriorities", boardId) : Promise.resolve([]),
+      parts.members ? ctx.orqea.get("listBoardMembers", { boardId }) : Promise.resolve([]),
     ]);
     const lists = parseLists(listsBody, boardId);
     const load: CardsLoad = parts.cards ? await loadCards(ctx, boardId, lists) : { cards: [], truncated: false, source: "orqea" };
@@ -401,14 +397,14 @@ export async function loadSnapshot(
       source: load.source,
     };
   } catch (err) {
-    return failureFromError(err, ctx);
+    return failureFromError(err);
   }
 }
 
 /** Une route dont l'absence n'empêche pas de travailler (priorités) : absente = liste vide. */
-async function getOptional(ctx: MaestroToolContext, path: string): Promise<unknown> {
+async function getOptional(ctx: MaestroToolContext, key: "listPriorities", boardId: number): Promise<unknown> {
   try {
-    return await ctx.orqea.get(path);
+    return await ctx.orqea.get(key, { boardId });
   } catch (err) {
     if (routeUnavailable(err)) return [];
     throw err;

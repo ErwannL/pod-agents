@@ -1,8 +1,8 @@
 /** propose_rule : catalogue, propriétaire, destinataires par id, garde-fous #407. */
+import { parseProposal } from "@pod/proposals";
 import { describe, expect, it } from "vitest";
-import type { RuleProposal } from "../../../packages/tools/src/maestro/index.ts";
 import { fires } from "../../../packages/tools/src/maestro/rules/validate.ts";
-import { callTool, forModel, seedTwoUsers } from "./support/harness.ts";
+import { callTool, forModel, issueCodes, seedTwoUsers } from "./support/harness.ts";
 
 type Seed = ReturnType<typeof seedTwoUsers>;
 
@@ -15,10 +15,8 @@ const rule = (seed: Seed, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-const issueCodes = (fm: Record<string, unknown>) => ((fm.issues ?? []) as { code: string }[]).map((i) => i.code);
-
 describe("propose_rule", () => {
-  it("rend la requête exacte de création, membres traduits en user_id, prête à pré-remplir la fenêtre des règles", async () => {
+  it("rend une proposition du socle : la requête exacte de création, membres traduits en user_id", async () => {
     const seed = seedTwoUsers();
     const a = seed.boardA;
     const out = await callTool(seed.fake, seed.tokens.alice, "propose_rule", {
@@ -34,10 +32,12 @@ describe("propose_rule", () => {
         { type: "assign", member_ids: [seed.users.alice.id] },
       ],
     });
-    expect(out.kind).toBe("proposal");
-    const p = (out as { proposal: RuleProposal }).proposal;
-    expect(p.presentation).toBe("rules_modal_prefilled");
-    expect(p.request).toEqual({
+    expect(out.outcome, out.content).toBe("ok");
+    const p = parseProposal(out.proposal);
+    expect(p).toMatchObject({ version: 1, agentId: "maestro", tool: "propose_rule", operation: "rule.create" });
+    expect(p.summary).toMatch(/^Règle « Prévenir Léa des urgences en retard » pour le board « Site v2 » \(ouverte pré-remplie dans la fenêtre des règles\)/);
+    expect(JSON.parse(out.content)).toEqual({ proposed: true, summary: p.summary, note: "En attente de confirmation par l'utilisateur." });
+    expect(p.call).toEqual({
       method: "POST",
       path: `/api/boards/${a.board.id}/rules`,
       body: {
@@ -60,7 +60,7 @@ describe("propose_rule", () => {
   it("n'est pas proposée si l'utilisateur n'est pas propriétaire (canEdit), et le dit", async () => {
     const seed = seedTwoUsers();
     const fm = await forModel(seed.fake, seed.tokens.alice, "propose_rule", { ...rule(seed), boardId: seed.sharedB.board.id, trigger: { type: "card_created" }, actions: [{ type: "complexity.set", complexity: "light" }] });
-    expect(fm).toMatchObject({ ok: false, error: "not_owner" });
+    expect(fm).toMatchObject({ error: "not_owner" });
     expect(fm.message).toMatch(/propriétaire/);
   });
 
@@ -75,7 +75,7 @@ describe("propose_rule", () => {
         { type: "notify_email", emails: ["paul@exemple.test"], template: "Écrire à paul@exemple.test" },
       ],
     });
-    expect(fm).toMatchObject({ ok: false, error: "invalid_rule" });
+    expect(fm).toMatchObject({ error: "invalid_rule" });
     expect(issueCodes(fm)).toEqual(
       expect.arrayContaining(["delete_forbidden", "outbound_destination_unsupported", "outbound_destination_unsupported", "recipients_by_member_id"]),
     );
@@ -120,14 +120,15 @@ describe("propose_rule", () => {
 
     seed.fake.addRule(a.board.id, "Urgent ⇒ priorité haute", { type: "label_added", label_id: a.labels.shipped.id }, [{ type: "priority.set", priority_id: a.priorities.high.id }]);
     const ok = await forModel(seed.fake, seed.tokens.alice, "propose_rule", rule(seed));
-    expect(ok).toMatchObject({ ok: true, status: "proposed" });
-    expect((ok.warnings as string[]).join(" ")).toMatch(/ne déclenchera pas la règle « Urgent ⇒ priorité haute »/);
+    expect(ok).toMatchObject({ proposed: true });
+    // Les avertissements arrivent au modèle et au front par le résumé de la proposition.
+    expect(ok.summary).toMatch(/Attention : .*ne déclenchera pas la règle « Urgent ⇒ priorité haute »/);
   });
 
   it("refuse au-delà de 40 règles par board", async () => {
     const seed = seedTwoUsers();
     for (let i = 0; i < 40; i++) seed.fake.addRule(seed.boardA.board.id, `R${i}`, { type: "card_created" }, [{ type: "complexity.set", complexity: "light" }], false);
-    expect(await forModel(seed.fake, seed.tokens.alice, "propose_rule", rule(seed))).toMatchObject({ ok: false, error: "rules_limit" });
+    expect(await forModel(seed.fake, seed.tokens.alice, "propose_rule", rule(seed))).toMatchObject({ error: "rules_limit" });
   });
 
   it("fires : correspondance déclencheur ↔ action", () => {

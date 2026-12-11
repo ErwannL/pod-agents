@@ -5,10 +5,14 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createDefaultRegistry, jsonSchemaOf, maestro } from "@pod/tools";
 import { describe, expect, it } from "vitest";
 import agent from "../agent.ts";
-import { maestroTools } from "../src/socle.ts";
 import { callTool, seedTwoUsers } from "./support/harness.ts";
+
+const registry = createDefaultRegistry();
+/** Les outils Maestro tels qu'enregistrés au socle (et donc tels que le modèle les voit). */
+const maestroTools = maestro.MAESTRO_TOOLS.map((t) => registry.get(t.name)!);
 
 /** Noms de propriétés interdits dans un schéma d'outil (identité d'exécution, propriétaire, secrets). */
 const FORBIDDEN = /(^|_)(user|owner)(_?ids?)?$|^(user|owner|boardOwner)Ids?$|token|password|secret|api_?key|session|e?mail/i;
@@ -25,9 +29,9 @@ function propertyNames(schema: unknown, out: string[] = []): string[] {
 }
 
 describe("schémas des outils Maestro", () => {
-  for (const tool of maestroTools.values()) {
+  for (const tool of maestroTools) {
     it(`${tool.name} : aucun identifiant d'utilisateur, de propriétaire ni jeton`, () => {
-      const names = propertyNames(tool.jsonSchema);
+      const names = propertyNames(jsonSchemaOf(tool));
       expect(names.length).toBeGreaterThan(0);
       expect(names.filter((n) => FORBIDDEN.test(n))).toEqual([]);
     });
@@ -40,17 +44,17 @@ describe("schémas des outils Maestro", () => {
 
   it("un userId glissé dans les arguments est refusé, pas ignoré", async () => {
     const seed = seedTwoUsers();
-    for (const tool of maestroTools.values()) {
+    for (const tool of maestroTools) {
       const out = await callTool(seed.fake, seed.tokens.alice, tool.name, { boardId: seed.boardA.board.id, userId: seed.users.bruno.id });
-      expect((out.forModel as { ok: boolean; error: string }).ok, tool.name).toBe(false);
-      expect(JSON.stringify(out.forModel), tool.name).toMatch(/userId/);
+      expect(out.outcome, tool.name).toBe("invalid_input");
+      expect(out.content, tool.name).toMatch(/userId/);
     }
     expect(seed.fake.requests).toEqual([]);
   });
 
   it("orqea_api n'est ni déclaré, ni enregistré, ni présent dans le code de Maestro", () => {
     expect(agent.tools).not.toContain("orqea_api");
-    expect(maestroTools.has("orqea_api")).toBe(false);
+    expect(registry.has("orqea_api")).toBe(false);
     const roots = ["../../../packages/tools/src/maestro", ".."].map((p) => fileURLToPath(new URL(p, import.meta.url)));
     const files: string[] = [];
     const walk = (dir: string) => {
@@ -63,13 +67,13 @@ describe("schémas des outils Maestro", () => {
     };
     for (const r of roots) walk(r);
     expect(files.length).toBeGreaterThan(10);
-    const offenders = files.filter((f) => readFileSync(f, "utf8").includes("orqea_api") && !f.endsWith("socle.ts"));
+    const offenders = files.filter((f) => readFileSync(f, "utf8").includes("orqea_api"));
     expect(offenders).toEqual([]);
   });
 
   it("aucun outil générique : pas de requête libre ni de chemin fourni par le modèle", () => {
-    for (const tool of maestroTools.values()) {
-      const names = propertyNames(tool.jsonSchema);
+    for (const tool of maestroTools) {
+      const names = propertyNames(jsonSchemaOf(tool));
       expect(names.filter((n) => /^(path|url|method|sql|query|endpoint|route)$/i.test(n)), tool.name).toEqual([]);
     }
   });

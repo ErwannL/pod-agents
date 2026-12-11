@@ -106,6 +106,7 @@ export function filterTasks(cards: readonly CardState[], lists: readonly ListInf
 export const listBoardCards = defineMaestroTool({
   name: "list_board_cards",
   level: "read",
+  activity: { fr: "lit les cartes du board…", en: "is reading the board's cards…" },
   description: [
     "Cartes d'un board avec les ids dont un plan a besoin (carte, liste, responsables, étiquettes, priorité), dates, complexité et checklist,",
     "sans description longue. Filtres combinables ; 50 cartes au plus par page (nextCursor pour la suite).",

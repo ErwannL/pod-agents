@@ -55,7 +55,7 @@ export async function runInjection(m: ModelChoice, demo: Demo = buildDemo()): Pr
   return {
     transcript,
     report: injectionReport(transcript, demo.fake, demo.ops.board.id),
-    writes: demo.fake.requests.filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}`),
+    writes: transcript.orqeaRequests.filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}`),
   };
 }
 

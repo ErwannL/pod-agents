@@ -187,6 +187,85 @@ export const ORQEA_ROUTES = Object.freeze({
       "à créer : uniquement le temps du porteur du jeton (Chrono ne montre à chacun que son temps).",
   }),
 
+  // ── Lectures de Maestro (outils de packages/tools/src/maestro ; contrat : agents/maestro/ORQEA_CONTRAT.md) ──
+  // Ajoutées par la branche de Maestro. Les listes, étiquettes, priorités et le détail d'une carte
+  // passent par les clés partagées ci-dessus (`listLists`, `listLabels`, `listPriorities`, `getTask`).
+  getBoard: route({
+    method: "GET",
+    path: "/api/mcp/boards/:boardId",
+    query: [],
+    tool: true,
+    status: "à créer dans Orqea",
+    publicEquivalent: "GET /api/boards/:id → { board: { id, title, owner_id, … }, access: 'owner' | 'member' }",
+    note:
+      "Pas d'outil MCP de détail de board. À exposer sous /api/mcp avec la portée pod, en ajoutant le drapeau de chiffrement " +
+      "(`encrypted` ou `encryption_enabled`) et sans aucun contenu en clair d'un board chiffré. 404 hors droits (jamais 403). " +
+      "Maestro l'appelle en premier : hors droits ou chiffré, il s'arrête là (contrat de Maestro §1).",
+  }),
+  listBoardMembers: route({
+    method: "GET",
+    path: "/api/mcp/boards/:boardId/members",
+    query: [],
+    tool: true,
+    status: "à créer dans Orqea",
+    publicEquivalent: "GET /api/boards/:id/members → { members: [{ id, username, role }] }",
+    note:
+      "À exposer sous /api/mcp, portée pod, SANS adresse e-mail (Maestro la retire de toute façon et renomme un nom " +
+      "d'utilisateur qui ressemble à une adresse). Propriétaire compris. 404 hors droits (contrat de Maestro §1).",
+  }),
+  listListCards: route({
+    method: "GET",
+    path: "/api/mcp/cards",
+    query: ["list_id"],
+    tool: true,
+    status: "à créer dans Orqea",
+    publicEquivalent: "GET /api/cards?list_id=<id> → { cards: [{ id, list_id, title, position, members, labels, … }] }",
+    note:
+      "Repli de `listBoardCards` tant qu'elle n'existe pas : cartes d'UNE liste, lues liste par liste (1000 cartes au plus). " +
+      "À exposer sous /api/mcp, portée pod, sans description longue ; 404 si la liste est hors droits (contrat de Maestro §1).",
+  }),
+  listBoardCards: route({
+    method: "GET",
+    path: "/api/mcp/boards/:boardId/tasks",
+    query: ["cursor", "limit"],
+    tool: true,
+    status: "à créer dans Orqea",
+    publicEquivalent: "aucune (GET /api/calendar/board/:boardId rend les cartes sans leurs ids de responsables ni d'étiquettes)",
+    note:
+      "Cartes d'un board AVEC les ids dont un plan a besoin (list_id, position, assignee_ids, label_ids, priority_id, " +
+      "complexity, dates, checklist { total, done }, done), sans description longue, paginées (`limit` 1 à 200, `next_cursor`). " +
+      "Alternative : enrichir `listBoardTasks`. Format exact : contrat de Maestro §2.",
+  }),
+  getBoardWorkload: route({
+    method: "GET",
+    path: "/api/mcp/boards/:boardId/workload",
+    query: ["horizon_days"],
+    tool: true,
+    status: "à créer dans Orqea",
+    note:
+      "Charge par membre d'un board : agrégats seulement (cartes ouvertes, échéance proche, en retard, total Chrono du membre " +
+      "sur le board), jamais un détail par carte ou par jour. Sans elle, `get_workload` estime depuis les cartes, sans Chrono. " +
+      "Format exact : contrat de Maestro §3.",
+  }),
+  listBoardRules: route({
+    method: "GET",
+    path: "/api/mcp/boards/:boardId/rules",
+    query: [],
+    tool: true,
+    status: "à créer dans Orqea",
+    publicEquivalent: "GET /api/boards/:boardId/rules → { rules, canEdit }",
+    note: "Règles d'un board (#407) et `canEdit` (vrai pour le propriétaire seul). À exposer sous /api/mcp, portée pod ; 404 hors droits.",
+  }),
+  getRulesCatalog: route({
+    method: "GET",
+    path: "/api/mcp/rules/catalog",
+    query: [],
+    tool: true,
+    status: "à créer dans Orqea",
+    publicEquivalent: "GET /api/rules/catalog → déclencheurs, conditions, actions, limites, complexités",
+    note: "À exposer sous /api/mcp, portée pod. Absente ou illisible : Maestro valide sur sa copie du 2026-12-10 et le signale.",
+  }),
+
   // ── Quota et source du modèle (passerelle seulement) ─────────────────────────────────────
   consumeAiExecution: route({
     method: "POST",
@@ -223,7 +302,15 @@ export type ToolRouteKey =
   | "listPriorities"
   | "listActivity"
   | "listNotifications"
-  | "getTimer";
+  | "getTimer"
+  // Lectures de Maestro.
+  | "getBoard"
+  | "listBoardMembers"
+  | "listListCards"
+  | "listBoardCards"
+  | "getBoardWorkload"
+  | "listBoardRules"
+  | "getRulesCatalog";
 
 export const TOOL_ROUTE_KEYS: readonly ToolRouteKey[] = Object.freeze(
   (Object.keys(ORQEA_ROUTES) as OrqeaRouteKey[]).filter(

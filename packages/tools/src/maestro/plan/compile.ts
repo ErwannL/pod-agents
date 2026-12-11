@@ -11,6 +11,10 @@
  *      par un déplacement voit la carte déjà à jour.
  *
  * Chaque appel bulk respecte 200 cartes et 20 opérations au plus (`POST /api/cards/bulk`).
+ *
+ * Chaque étape dit quelles lignes elle sert (`rows`) et, pour un appel bulk, la ligne de chaque
+ * carte (`cardRows`, parallèle à `card_ids`) : une case décochée se retire ainsi mécaniquement
+ * des étapes, sans recompiler (`selectRows`, `proposal.ts`).
  */
 import { LIMITS } from "../limits.ts";
 import { WRITE_ROUTES } from "../routes.ts";
@@ -70,6 +74,8 @@ export function chunk<T>(items: readonly T[], n: number): T[][] {
 interface Group {
   readonly operations: readonly BulkOperation[];
   readonly targets: IdOrRef[];
+  /** Ligne de chaque cible, parallèle à `targets`. */
+  readonly targetRows: number[];
   readonly rows: number[];
 }
 
@@ -86,19 +92,26 @@ export function groupBulk(entries: readonly { target: IdOrRef; operations: reado
     }
     const key = JSON.stringify(e.operations);
     let g = groups.get(key);
-    if (!g) groups.set(key, (g = { operations: e.operations, targets: [], rows: [] }));
+    if (!g) groups.set(key, (g = { operations: e.operations, targets: [], targetRows: [], rows: [] }));
     g.targets.push(e.target);
+    g.targetRows.push(e.row);
     if (!g.rows.includes(e.row)) g.rows.push(e.row);
   }
-  return [...groups.values()].flatMap((g) => bulkSteps(g.targets, g.operations, g.rows));
+  return [...groups.values()].flatMap((g) => bulkSteps(g.targets, g.targetRows, g.operations));
 }
 
-function bulkSteps(targets: readonly IdOrRef[], operations: readonly BulkOperation[], rows: readonly number[]): CompiledStep[] {
-  return chunk(targets, LIMITS.bulkMaxCards).map((ids) => ({
-    kind: "bulk" as const,
-    rows,
-    request: { method: "POST" as const, path: WRITE_ROUTES.bulk, body: { card_ids: ids, operations } },
-  }));
+/** Appels bulk de 200 cartes au plus ; `rows` et `cardRows` suivent le découpage. */
+function bulkSteps(targets: readonly IdOrRef[], targetRows: readonly number[], operations: readonly BulkOperation[]): CompiledStep[] {
+  const rowChunks = chunk(targetRows, LIMITS.bulkMaxCards);
+  return chunk(targets, LIMITS.bulkMaxCards).map((ids, k) => {
+    const cardRows = rowChunks[k] ?? [];
+    return {
+      kind: "bulk" as const,
+      rows: [...new Set(cardRows)].sort((a, b) => a - b),
+      cardRows,
+      request: { method: "POST" as const, path: WRITE_ROUTES.bulk, body: { card_ids: ids, operations } },
+    };
+  });
 }
 
 /**
@@ -107,17 +120,19 @@ function bulkSteps(targets: readonly IdOrRef[], operations: readonly BulkOperati
  * Orqea traite `card_ids` dans l'ordre (garantie demandée dans le contrat, §5).
  */
 export function groupMoves(entries: readonly { target: IdOrRef; list: IdOrRef; placement: "top" | "bottom"; row: number }[]): CompiledStep[] {
-  const groups = new Map<string, { list: IdOrRef; placement: "top" | "bottom"; targets: IdOrRef[]; rows: number[] }>();
+  const groups = new Map<string, { list: IdOrRef; placement: "top" | "bottom"; targets: IdOrRef[]; targetRows: number[] }>();
   for (const e of entries) {
     const key = `${refKey(e.list)}|${e.placement}`;
     let g = groups.get(key);
-    if (!g) groups.set(key, (g = { list: e.list, placement: e.placement, targets: [], rows: [] }));
+    if (!g) groups.set(key, (g = { list: e.list, placement: e.placement, targets: [], targetRows: [] }));
     g.targets.push(e.target);
-    if (!g.rows.includes(e.row)) g.rows.push(e.row);
+    g.targetRows.push(e.row);
   }
   return [...groups.values()].flatMap((g) => {
-    const ordered = g.placement === "top" ? [...g.targets].reverse() : g.targets;
-    return bulkSteps(ordered, [{ type: "move", list_id: g.list, placement: g.placement }], g.rows);
+    const top = g.placement === "top";
+    const ordered = top ? [...g.targets].reverse() : g.targets;
+    const orderedRows = top ? [...g.targetRows].reverse() : g.targetRows;
+    return bulkSteps(ordered, orderedRows, [{ type: "move", list_id: g.list, placement: g.placement }]);
   });
 }
 
@@ -178,6 +193,7 @@ export function assertBulkLimits(steps: readonly CompiledStep[]): void {
     if (s.kind !== "bulk") continue;
     const { card_ids, operations } = s.request.body;
     if (card_ids.length < 1 || card_ids.length > LIMITS.bulkMaxCards) throw new Error(`Appel bulk de ${card_ids.length} cartes`);
+    if (s.cardRows.length !== card_ids.length) throw new Error("Appel bulk : une ligne par carte attendue (cardRows)");
     if (operations.length < 1 || operations.length > LIMITS.bulkMaxOperations) throw new Error(`Appel bulk de ${operations.length} opérations`);
     if (operations.some((o) => (o as { type: string }).type === "delete")) throw new Error("delete dans un appel bulk");
   }

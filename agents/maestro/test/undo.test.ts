@@ -1,13 +1,15 @@
 /**
- * Annulation : un faux exécuteur (le rôle du front) applique les étapes d'un plan à un board en
- * mémoire, puis son plan d'annulation. Le board doit redevenir identique, hors cartes créées
- * (archivées) et liste d'archives créée.
+ * Annulation : un faux exécuteur (le rôle du front, comportement par défaut tant que
+ * `POST /api/cards/plan` n'existe pas) rejoue une à une les étapes du corps de la proposition sur un
+ * board en mémoire, puis son plan d'annulation. Le board doit redevenir identique, hors cartes
+ * créées (archivées) et liste d'archives créée.
  */
+import type { Proposal } from "@pod/proposals";
+import { maestro } from "@pod/tools";
 import { describe, expect, it } from "vitest";
-import { compileSelection, type PlanProposal } from "../../../packages/tools/src/maestro/index.ts";
 import type { FakeCard, FakeOrqea } from "./support/fake-orqea.ts";
 import { executeSteps } from "./support/front-executor.ts";
-import { callTool, inDays, seedTwoUsers } from "./support/harness.ts";
+import { callTool, inDays, planOf, seedTwoUsers } from "./support/harness.ts";
 
 type Seed = ReturnType<typeof seedTwoUsers>;
 
@@ -21,15 +23,17 @@ function originalState(fake: FakeOrqea, boardId: number, originalIds: ReadonlySe
   return { lists, cards: cards.filter((c) => originalIds.has(c.id)).map(visible) };
 }
 
-async function propose(seed: Seed, operations: unknown[]): Promise<PlanProposal> {
+async function propose(seed: Seed, operations: unknown[]): Promise<maestro.PlanBody & { proposal: Proposal; headers: Record<string, string> }> {
   const out = await callTool(seed.fake, seed.tokens.alice, "propose_plan", {
     boardId: seed.boardA.board.id,
     title: "Réorganisation",
     summary: "Plan de test de l'annulation.",
     operations,
   });
-  if (out.kind !== "proposal") throw new Error(`Plan rejeté : ${JSON.stringify(out.forModel)}`);
-  return out.proposal as PlanProposal;
+  const { proposal, body } = planOf(out);
+  // SEC-15 : en-têtes que le front joint à chaque requête, tirés de l'enveloppe de la proposition.
+  const headers = { [maestro.MAESTRO_AGENT_HEADER]: proposal.agentId, [maestro.MAESTRO_PROPOSAL_HEADER]: proposal.id };
+  return { ...body, proposal, headers };
 }
 
 function mixedPlan(seed: Seed) {
@@ -126,7 +130,7 @@ describe("annulation d'un plan appliqué", () => {
     expect(writes.length).toBe(proposal.steps.length);
     for (const w of writes) {
       expect(w.agentHeader).toBe("maestro");
-      expect(w.proposalHeader).toBe(proposal.id);
+      expect(w.proposalHeader).toBe(proposal.proposal.id);
     }
   });
 
@@ -167,23 +171,43 @@ describe("annulation d'un plan appliqué", () => {
     expect(originalState(fake, boardA.board.id, ids).cards).toEqual(before.cards);
   });
 
-  it("une sélection partielle (cases décochées) s'applique et s'annule aussi", async () => {
+  it("une sélection partielle (cases décochées) est un simple filtre des étapes, et s'annule aussi", async () => {
     const seed = seedTwoUsers();
     const { fake, boardA } = seed;
     const ids = new Set(boardA.cards.map((c) => c.id));
     const before = originalState(fake, boardA.board.id, ids);
     const proposal = await propose(seed, mixedPlan(seed));
-    const selection = compileSelection(proposal, [1, 2, 4]); // une création, deux modifications ; ni archivage ni recette
+    const selection = maestro.selectRows(proposal, [1, 2, 4]); // une création, deux modifications ; ni archivage ni recette
     expect(selection.steps.some((s) => s.kind === "create_list")).toBe(false);
     expect(selection.steps.filter((s) => s.kind === "create_card")).toHaveLength(1);
+    for (const s of selection.steps) if (s.kind === "bulk") expect(s.cardRows.every((r) => [1, 2, 4].includes(r))).toBe(true);
+    // Chiffres de la sélection : avant + deltas des lignes cochées.
+    expect(selection.metricsAfter).toEqual(maestro.addDeltas(proposal.metrics.before, proposal.rows.filter((r) => [1, 2, 4].includes(r.index)).map((r) => r.metricsDelta)));
 
     const run = await executeSteps(selection.steps, { fetch: fake.fetch, token: seed.tokens.alice });
     expect(run.failedAt).toBeNull();
     expect(fake.cards.get(boardA.cards[4]!.id)!.listId).toBe(boardA.lists.done.id);
     expect(fake.cards.get(boardA.cards[1]!.id)!.priorityId).toBeNull();
+    expect(fake.listsOf(boardA.board.id).some((l) => /^archiv/i.test(l.title))).toBe(false);
 
     const back = await executeSteps(selection.undo.steps, { fetch: fake.fetch, token: seed.tokens.alice, refs: run.refs, skipUnresolved: true });
     expect(back.failedAt).toBeNull();
     expect(originalState(fake, boardA.board.id, ids).cards).toEqual(before.cards);
+    // L'aller n'a pas créé la liste d'archives : l'annulation la crée pour y ranger la carte créée.
+    const archive = fake.listsOf(boardA.board.id).find((l) => /^archiv/i.test(l.title));
+    expect(archive).toBeDefined();
+    expect(fake.cards.get(run.refs["new-2"]!)!.listId).toBe(archive!.id);
+  });
+
+  it("toutes les cases cochées : la sélection rend exactement les étapes du corps", async () => {
+    const seed = seedTwoUsers();
+    const proposal = await propose(seed, mixedPlan(seed));
+    const all = maestro.selectRows(proposal, proposal.selectedRows);
+    expect(all.steps).toEqual(proposal.steps);
+    expect(all.undo).toEqual(proposal.undo);
+    expect(all.metricsAfter).toEqual(proposal.metrics.after);
+    // L'annulation déclare la liste d'archives sous la même référence que l'aller : jamais deux listes.
+    expect(proposal.undo.steps.filter((s) => s.kind === "create_list").map((s) => (s.kind === "create_list" ? s.ref : ""))).toEqual(["archive-list"]);
+    expect(proposal.steps.filter((s) => s.kind === "create_list").map((s) => (s.kind === "create_list" ? s.ref : ""))).toEqual(["archive-list"]);
   });
 });

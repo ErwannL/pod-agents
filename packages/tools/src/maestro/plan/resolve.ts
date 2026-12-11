@@ -28,8 +28,12 @@ export type RefMap = Readonly<Record<string, number>>;
  * Remplace chaque `{ ref }` par l'id créé. Sans `skipUnresolved`, une référence inconnue lève
  * une erreur (l'aller ne doit jamais en rencontrer). Avec, les cartes non créées sont retirées
  * de l'appel (annulation après un aller partiel) et l'étape devient `null` si plus rien n'y reste.
+ *
+ * Une création de liste dont la référence est déjà résolue est sautée (`null`) : l'annulation
+ * réutilise la liste d'archives créée par l'aller au lieu d'en créer une seconde.
  */
 export function resolveStep(step: CompiledStep, refs: RefMap, opts: { skipUnresolved?: boolean } = {}): ResolvedRequest | null {
+  if (step.kind === "create_list" && refs[step.ref] !== undefined) return null;
   const lookup = (t: IdOrRef): number | null => {
     if (typeof t === "number") return t;
     const v = refs[t.ref];

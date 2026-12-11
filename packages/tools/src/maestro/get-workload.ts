@@ -10,12 +10,12 @@ import {
   loadSnapshot,
   openBoard,
   parseMembers,
+  routeUnavailable,
   type BoardSnapshot,
   type MemberInfo,
 } from "./board-data.ts";
 import { LIMITS } from "./limits.ts";
-import { OrqeaHttpError, defineMaestroTool, type MaestroToolContext, type ToolFailure } from "./ports.ts";
-import { ROUTES } from "./routes.ts";
+import { defineMaestroTool, type MaestroToolContext, type ToolFailure } from "./ports.ts";
 
 export const getWorkloadSchema = z
   .object({
@@ -115,12 +115,10 @@ export function estimateWorkload(snap: BoardSnapshot, now: Date, horizonDays: nu
 
 async function readWorkloadRoute(ctx: MaestroToolContext, boardId: number, horizonDays: number): Promise<unknown> {
   try {
-    return await ctx.orqea.get(ROUTES.workload(boardId), { horizon_days: horizonDays });
+    return await ctx.orqea.get("getBoardWorkload", { boardId, horizon_days: horizonDays });
   } catch (err) {
     // Le board vient d'être ouvert : un 404 ici veut dire « route absente » (repli), pas « hors droits ».
-    if (err instanceof OrqeaHttpError && (err.status === 404 || err.status === 405 || err.status === 501 || (err.status === 403 && err.code === "TOKEN_SCOPE"))) {
-      return undefined;
-    }
+    if (routeUnavailable(err)) return undefined;
     throw err;
   }
 }
@@ -128,6 +126,7 @@ async function readWorkloadRoute(ctx: MaestroToolContext, boardId: number, horiz
 export const getWorkload = defineMaestroTool({
   name: "get_workload",
   level: "read",
+  activity: { fr: "mesure la charge de l'équipe…", en: "is measuring the team's workload…" },
   description:
     "Charge par membre d'un board : cartes ouvertes, échéances proches, cartes en retard, et temps Chrono agrégé " +
     "(un total par membre, jamais le détail). Si Orqea n'a pas encore la route de charge, l'outil fait une estimation " +
@@ -140,7 +139,7 @@ export const getWorkload = defineMaestroTool({
     try {
       const [routeBody, membersBody] = await Promise.all([
         readWorkloadRoute(ctx, input.boardId, input.horizonDays),
-        ctx.orqea.get(ROUTES.members(input.boardId)),
+        ctx.orqea.get("listBoardMembers", { boardId: input.boardId }),
       ]);
       const members = parseMembers(membersBody);
       if (routeBody !== undefined) {
@@ -154,7 +153,7 @@ export const getWorkload = defineMaestroTool({
         };
       }
     } catch (err) {
-      return failureFromError(err, ctx);
+      return failureFromError(err);
     }
     const snap = await loadSnapshot(ctx, opened, { lists: true, members: true, cards: true });
     if (isFailure(snap)) return snap;
