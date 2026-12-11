@@ -1,0 +1,166 @@
+// Déclaration d'un agent en une configuration (cahier, « Socle commun »).
+//
+//   export default defineAgent({
+//     id: "kea", name: "Kéa", model: "auto", systemPrompt: "./prompt.md",
+//     tools: ["list_my_tasks", "get_task"], maxIterations: 8, triggers: ["chat"],
+//   });
+//
+// `defineAgent` valide la configuration et la gèle ; `loadAgentsFromDirectory` lit les prompts et
+// vérifie que chaque dossier `agents/<id>/` déclare bien l'agent `<id>`.
+
+import { readdir, readFile, stat } from "node:fs/promises";
+import { join, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+import { TRIGGERS, deepFreeze, type Trigger } from "./context.ts";
+import { ConfigError } from "./errors.ts";
+import type { ResultLimits } from "./guardrails.ts";
+import { DEFAULT_RUN_LIMITS, type RunLimits } from "./limits.ts";
+import type { Effort } from "./model/types.ts";
+
+/** Outils jamais enregistrables (SEC-04) : passe-plat du connecteur MCP, requêtes libres. */
+export const FORBIDDEN_TOOL_NAMES: ReadonlySet<string> = new Set(["orqea_api", "http_request", "fetch_url", "sql_query", "run_sql"]);
+
+export interface AgentConfig {
+  /** Identifiant minuscule sans accent (`kea`), aussi nom du dossier. */
+  id: string;
+  /** Nom affiché, avec accents (`Kéa`). */
+  name: string;
+  /** `auto` (résolu comme dans Orqea) ou un modèle imposé si le cahier le justifie. */
+  model: "auto" | (string & {});
+  /** Chemin du prompt relatif au dossier de l'agent (`./prompt.md`), ou le texte lui-même. */
+  systemPrompt: string;
+  /** Noms des outils de `@pod/tools` (snake_case, verbe d'abord). */
+  tools: readonly string[];
+  /** Tours du modèle au plus, 8 par défaut. */
+  maxIterations?: number;
+  /** `chat` (interactif), `schedule` et `event` (différés, sous délégation SEC-14). */
+  triggers: readonly Trigger[];
+  /** Phrase affichée dans `GET /agents`. */
+  description?: string;
+  /** Modèle recommandé quand une clé Anthropic est disponible. */
+  recommendedModel?: string;
+  /** Effort du modèle (Anthropic), `medium` par défaut. */
+  effort?: Effort;
+  /** Version semver de l'agent (`kea@1.0.0`). */
+  version?: string;
+  /** Messages par utilisateur et par jour pour cet agent (plafond du Pod, en plus du quota du plan). */
+  dailyLimit?: number;
+  /** Plans Orqea qui ont accès à l'agent ; absent = tous. */
+  plans?: readonly string[];
+  /** Autres plafonds de l'exécution (SEC-16). */
+  limits?: Partial<Omit<RunLimits, "maxIterations">>;
+  /** Garde-fous des résultats d'outils. */
+  resultLimits?: Partial<ResultLimits>;
+}
+
+const BRAND: unique symbol = Symbol.for("pod.agentDefinition");
+
+export interface AgentDefinition extends Readonly<Omit<AgentConfig, "limits" | "maxIterations" | "effort" | "dailyLimit">> {
+  readonly maxIterations: number;
+  readonly effort: Effort;
+  readonly dailyLimit: number;
+  readonly limits: Readonly<RunLimits>;
+  readonly [BRAND]: true;
+}
+
+export interface LoadedAgent extends AgentDefinition {
+  /** Texte du prompt système, lu depuis le fichier. */
+  readonly systemPromptText: string;
+}
+
+const ID = /^[a-z][a-z0-9-]{1,31}$/;
+const TOOL_NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/;
+export const DEFAULT_DAILY_LIMIT = 30;
+
+export function defineAgent(config: AgentConfig): AgentDefinition {
+  if (!ID.test(config.id)) throw new ConfigError(`Identifiant d'agent invalide : « ${config.id} » (minuscules sans accent).`);
+  if (!config.name?.trim()) throw new ConfigError(`Agent ${config.id} : nom affiché manquant.`);
+  if (!config.systemPrompt?.trim()) throw new ConfigError(`Agent ${config.id} : prompt système manquant.`);
+  if (typeof config.model !== "string" || !config.model.trim()) throw new ConfigError(`Agent ${config.id} : modèle manquant.`);
+  if (!Array.isArray(config.tools) || config.tools.length === 0) {
+    throw new ConfigError(`Agent ${config.id} : au moins un outil est requis.`);
+  }
+  const seen = new Set<string>();
+  for (const tool of config.tools) {
+    if (FORBIDDEN_TOOL_NAMES.has(tool)) throw new ConfigError(`Agent ${config.id} : l'outil « ${tool} » est interdit (SEC-04).`);
+    if (!TOOL_NAME.test(tool)) throw new ConfigError(`Agent ${config.id} : nom d'outil invalide « ${tool} » (snake_case, verbe d'abord).`);
+    if (seen.has(tool)) throw new ConfigError(`Agent ${config.id} : outil « ${tool} » déclaré deux fois.`);
+    seen.add(tool);
+  }
+  if (!Array.isArray(config.triggers) || config.triggers.length === 0) {
+    throw new ConfigError(`Agent ${config.id} : au moins un déclencheur est requis.`);
+  }
+  for (const t of config.triggers) {
+    if (!TRIGGERS.includes(t)) throw new ConfigError(`Agent ${config.id} : déclencheur inconnu « ${String(t)} ».`);
+  }
+  const maxIterations = config.maxIterations ?? DEFAULT_RUN_LIMITS.maxIterations;
+  if (!Number.isInteger(maxIterations) || maxIterations < 1 || maxIterations > 20) {
+    throw new ConfigError(`Agent ${config.id} : maxIterations doit être un entier entre 1 et 20.`);
+  }
+  const dailyLimit = config.dailyLimit ?? DEFAULT_DAILY_LIMIT;
+  if (!Number.isInteger(dailyLimit) || dailyLimit < 1) throw new ConfigError(`Agent ${config.id} : dailyLimit invalide.`);
+  const limits: RunLimits = { ...DEFAULT_RUN_LIMITS, ...(config.limits ?? {}), maxIterations };
+  const { limits: _l, ...rest } = config;
+  return deepFreeze({
+    ...rest,
+    tools: [...config.tools],
+    triggers: [...config.triggers],
+    maxIterations,
+    effort: config.effort ?? "medium",
+    dailyLimit,
+    limits,
+    [BRAND]: true as const,
+  });
+}
+
+export function isAgentDefinition(value: unknown): value is AgentDefinition {
+  return typeof value === "object" && value !== null && (value as Record<symbol, unknown>)[BRAND] === true;
+}
+
+/** Lit le prompt d'un agent (chemin relatif à son dossier) et renvoie l'agent chargé. */
+export async function loadAgent(definition: AgentDefinition, agentDir: string): Promise<LoadedAgent> {
+  const ref = definition.systemPrompt;
+  let text = ref;
+  if (/^\.{1,2}\//.test(ref) || /\.md$/.test(ref)) {
+    const path = resolve(agentDir, ref);
+    if (!path.startsWith(resolve(agentDir) + sep)) throw new ConfigError(`Agent ${definition.id} : prompt hors de son dossier.`);
+    text = await readFile(path, "utf8");
+  }
+  if (!text.trim()) throw new ConfigError(`Agent ${definition.id} : prompt système vide.`);
+  return deepFreeze({ ...definition, systemPromptText: text.trim() }) as LoadedAgent;
+}
+
+/**
+ * Charge tous les agents d'un dossier : chaque sous-dossier qui contient `agent.ts` (ou `agent.js`)
+ * doit exporter par défaut un `defineAgent(...)` dont l'id est le nom du dossier.
+ */
+export async function loadAgentsFromDirectory(dir: string): Promise<LoadedAgent[]> {
+  const entries = await readdir(dir, { withFileTypes: true });
+  const agents: LoadedAgent[] = [];
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name === "node_modules") continue;
+    const agentDir = join(dir, entry.name);
+    const file = await firstExisting([join(agentDir, "agent.ts"), join(agentDir, "agent.js")]);
+    if (!file) continue;
+    const mod = (await import(pathToFileURL(file).href)) as { default?: unknown };
+    if (!isAgentDefinition(mod.default)) {
+      throw new ConfigError(`${file} doit exporter par défaut defineAgent({...}).`);
+    }
+    if (mod.default.id !== entry.name) {
+      throw new ConfigError(`${file} déclare l'agent « ${mod.default.id} » au lieu de « ${entry.name} ».`);
+    }
+    agents.push(await loadAgent(mod.default, agentDir));
+  }
+  return agents;
+}
+
+async function firstExisting(paths: string[]): Promise<string | null> {
+  for (const p of paths) {
+    try {
+      if ((await stat(p)).isFile()) return p;
+    } catch {
+      // absent
+    }
+  }
+  return null;
+}

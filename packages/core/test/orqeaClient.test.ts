@@ -1,0 +1,108 @@
+import { describe, expect, it } from "vitest";
+import { OrqeaClient, OrqeaError, createMemoryLogger } from "../src/index.ts";
+import { ctx } from "./helpers.ts";
+
+type Call = { url: string; init: RequestInit };
+
+function client(respond: (call: Call) => Response | Promise<Response>, extra: { timeoutMs?: number; maxBodyBytes?: number } = {}) {
+  const calls: Call[] = [];
+  const logger = createMemoryLogger();
+  const orqea = new OrqeaClient({
+    baseUrl: "http://orqea.internal:3000/",
+    logger,
+    fetch: (async (url: string, init: RequestInit) => {
+      const call = { url: String(url), init };
+      calls.push(call);
+      return respond(call);
+    }) as typeof fetch,
+    ...extra,
+  });
+  return { orqea, calls, logger };
+}
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+describe("client Orqea", () => {
+  it("porte le jeton du contexte en Bearer, et la corrélation", async () => {
+    const { orqea, calls } = client(() => json(200, { boards: [] }));
+    const c = ctx();
+    await orqea.reader(c).get("listBoards");
+    const headers = calls[0]!.init.headers as Record<string, string>;
+    expect(headers.authorization).toBe("Bearer pod_test_token_0123456789");
+    expect(headers["x-correlation-id"]).toBe(c.correlationId);
+    expect(calls[0]!.url).toBe("http://orqea.internal:3000/api/mcp/boards");
+    expect(calls[0]!.init.redirect).toBe("error");
+  });
+
+  it("n'admet que les paramètres déclarés de la route, et des segments sains", async () => {
+    const { orqea, calls } = client(() => json(200, {}));
+    await orqea.reader(ctx()).get("listMyTasks", { board_id: 4 });
+    expect(calls[0]!.url).toBe("http://orqea.internal:3000/api/mcp/tasks?board_id=4");
+    await expect(orqea.reader(ctx()).get("listMyTasks", { user_id: 2 })).rejects.toThrow(/non admis/);
+    await expect(orqea.reader(ctx()).get("getTask", { taskId: "../admin" })).rejects.toMatchObject({ code: "invalid_request" });
+    await expect(orqea.reader(ctx()).get("getTask", { taskId: "1?x=2" })).rejects.toBeInstanceOf(OrqeaError);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("refuse aux outils une route hors catalogue des lectures", () => {
+    const { orqea } = client(() => json(200, {}));
+    expect(() => orqea.reader(ctx()).get("consumeAiExecution" as never)).toThrow(/non lisible/);
+  });
+
+  it.each([
+    [401, { code: "TOKEN_REVOKED" }, "token_revoked"],
+    [401, { code: "UNAUTHORIZED" }, "unauthorized"],
+    [410, { code: "ACCOUNT_ERASED" }, "unauthorized"],
+    [403, { code: "TOKEN_SCOPE" }, "token_scope"],
+    [403, { code: "FORBIDDEN" }, "not_found"],
+    [404, { code: "NOT_FOUND" }, "not_found"],
+    [402, { code: "AI_QUOTA_EXCEEDED", upgradeUrl: "https://orqea.test/pricing" }, "quota_exceeded"],
+    [429, { code: "AI_QUOTA_EXCEEDED" }, "quota_exceeded"],
+    [429, { code: "RATE_LIMITED" }, "rate_limited"],
+    [400, { code: "BAD_REQUEST" }, "invalid_request"],
+    [500, {}, "unavailable"],
+    [503, {}, "unavailable"],
+  ])("HTTP %i %j → %s", async (status, body, code) => {
+    const { orqea } = client(() => json(status, body));
+    const err = await orqea.reader(ctx()).get("listBoards").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(OrqeaError);
+    expect((err as OrqeaError).code).toBe(code);
+    if (status === 403 && code === "not_found") expect((err as OrqeaError).status).toBe(404);
+    if (status === 402) expect((err as OrqeaError).upgradeUrl).toBe("https://orqea.test/pricing");
+  });
+
+  it("transforme une panne réseau ou un délai dépassé en « indisponible »", async () => {
+    const { orqea } = client(() => {
+      throw new TypeError("fetch failed");
+    });
+    await expect(orqea.reader(ctx()).get("listBoards")).rejects.toMatchObject({ code: "unavailable" });
+    const slow = client(
+      (call) =>
+        new Promise<Response>((_resolve, reject) => {
+          call.init.signal?.addEventListener("abort", () => reject(new DOMException("timeout", "TimeoutError")));
+        }),
+      { timeoutMs: 30 },
+    );
+    await expect(slow.orqea.reader(ctx()).get("listBoards")).rejects.toMatchObject({ code: "unavailable" });
+  });
+
+  it("plafonne la taille d'une réponse", async () => {
+    const { orqea } = client(() => json(200, { big: "x".repeat(5_000) }), { maxBodyBytes: 1_000 });
+    await expect(orqea.reader(ctx()).get("listBoards")).rejects.toMatchObject({ code: "bad_response" });
+  });
+
+  it("ne journalise ni le jeton ni les paramètres", async () => {
+    const { orqea, logger } = client(() => json(404, { code: "NOT_FOUND" }));
+    await orqea.reader(ctx()).get("searchTasks", { q: "salaire confidentiel" }).catch(() => undefined);
+    const all = logger.lines.join("\n");
+    expect(all).toContain("orqea.call");
+    expect(all).not.toContain("pod_test_token");
+    expect(all).not.toContain("confidentiel");
+  });
+
+  it("identify n'appelle que /api/me", async () => {
+    const { orqea, calls } = client(() => json(200, { id: 1 }));
+    await orqea.identify("pod_test_token_0123456789", "corr-0123456789");
+    expect(new URL(calls[0]!.url).pathname).toBe("/api/me");
+  });
+});
