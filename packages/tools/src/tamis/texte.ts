@@ -18,10 +18,19 @@ const INVISIBLES = new RegExp(`[${classe(PLAGES_INVISIBLES)}]`, "g");
 /** Caractères à échapper dans le bloc de données : ils pourraient fermer la balise ou couper une ligne. */
 const A_ECHAPPER = new RegExp(`[<>&${classe([[0x2028, 0x2029]])}]`, "g");
 
-const URL_AVEC_SCHEMA = /\b[a-z][a-z0-9+.-]*:\/\/\S+/gi;
-const URL_WWW = /\bwww\.\S+/gi;
-const SCHEMAS_DANGEREUX = /\b(?:javascript|data|vbscript|file|mailto|tel)\s*:\S*/gi;
-const DOMAINE_NU = /\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|fr|dev|app|co|ru|xyz|info|biz|me|ly|gl|link|site|online|top|eu|de|uk|us)\b(?:\/\S*)?/gi;
+/**
+ * Fin d'un lien : la ponctuation qui le suit reste au texte, pour ne pas avaler la
+ * fin de phrase (« voir https://x.test/a. Puis… » garde son point).
+ */
+const FIN_LIEN = String.raw`(?=[.,;:!?…)]*(?:\s|$))`;
+const URL_AVEC_SCHEMA = new RegExp(String.raw`\b[a-z][a-z0-9+.-]*:\/\/\S*?` + FIN_LIEN, "gi");
+const URL_WWW = new RegExp(String.raw`\bwww\.\S*?` + FIN_LIEN, "gi");
+const SCHEMAS_DANGEREUX = new RegExp(String.raw`\b(?:javascript|data|vbscript|file|mailto|tel)\s*:\S*?` + FIN_LIEN, "gi");
+const DOMAINE_NU = new RegExp(
+  String.raw`\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|fr|dev|app|co|ru|xyz|info|biz|me|ly|gl|link|site|online|top|eu|de|uk|us)\b(?:\/\S*?)?` +
+    FIN_LIEN,
+  "gi",
+);
 const IMAGE_MARKDOWN = /!\[[^\]]*\]\([^)]*\)/g;
 const LIEN_MARKDOWN = /\[([^\]]*)\]\([^)]*\)/g;
 const BALISE_HTML = /<\/?[a-z!][^>]*>/gi;

@@ -298,15 +298,7 @@ async function trierCarteReservee(
     return reporter(t, politique, evenement, "quota", options.tentative, cle);
   }
 
-  // 3. Plafond journalier par board : au-delà, file d'attente.
-  const jour = jourLocal(debut, politique.fuseau);
-  const compteur = await t.stockage.compteurs.incrementerSiSous(
-    `plafond:${politique.boardId}:${jour}`,
-    t.config.plafondJournalier,
-  );
-  if (!compteur.accepte) return reporter(t, politique, evenement, "plafond", options.tentative, cle);
-
-  // 4. Chargement déterministe par les outils de lecture, appelés par le code.
+  // 3. Chargement déterministe par les outils de lecture, appelés par le code.
   const env: ToolEnv = { ctx, orqea: t.orqea };
   const lue = await lireAvecOutil(t, outilGetTask(portee.data), { taskId: evenement.cardId }, env);
   if (!lue.ok) {
@@ -323,6 +315,14 @@ async function trierCarteReservee(
     await terminer();
     return { statut: "ignore", motif: "deja_range" };
   }
+
+  // 4. Plafond journalier par board, compté sur les cartes réellement à trier : au-delà, file d'attente.
+  const jour = jourLocal(debut, politique.fuseau);
+  const compteur = await t.stockage.compteurs.incrementerSiSous(
+    `plafond:${politique.boardId}:${jour}`,
+    t.config.plafondJournalier,
+  );
+  if (!compteur.accepte) return reporter(t, politique, evenement, "plafond", options.tentative, cle);
 
   const boardArgs = { boardId: politique.boardId };
   const [listes, etiquettes, priorites] = await Promise.all([

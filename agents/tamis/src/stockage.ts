@@ -86,6 +86,12 @@ export interface EtatDelegation {
   readonly dernierSignalement?: string;
   /** Jour local du dernier résumé envoyé. */
   readonly dernierResume?: string;
+  /**
+   * Curseur du rattrapage horaire : dernière carte de la liste examinée (date de
+   * création, puis id). Sans lui, des cartes exclues (créées à la main) ou déjà
+   * triées en tête de liste occuperaient chaque lot et cacheraient les suivantes.
+   */
+  readonly rattrapage?: { readonly creeeLe: string; readonly id: number };
 }
 
 export interface EtatsDelegations {

@@ -16,7 +16,11 @@ export interface ConfigTamis {
   readonly candidatsDoublonsMax: number;
   /** Longueur maximale de la description remise au modèle (coût borné, SEC-16). */
   readonly descriptionMax: number;
-  /** Jetons de sortie maximum par appel au modèle (SEC-16). */
+  /**
+   * Jetons de sortie maximum par appel au modèle (SEC-16). Le raisonnement des
+   * modèles récents compte dans ce plafond : l'appel d'outil seul tient en
+   * ~200 jetons, la marge sert à ne pas couper un raisonnement court.
+   */
   readonly maxTokensSortie: number;
   /** Tentatives avant de laisser une carte « à votre attention ». */
   readonly tentativesMax: number;
@@ -41,7 +45,7 @@ export const CONFIG_TAMIS: ConfigTamis = Object.freeze({
   essaiJours: 7,
   candidatsDoublonsMax: 8,
   descriptionMax: 4_000,
-  maxTokensSortie: 1_024,
+  maxTokensSortie: 4_096,
   tentativesMax: 3,
   lotTaille: 50,
   heureResume: 8,

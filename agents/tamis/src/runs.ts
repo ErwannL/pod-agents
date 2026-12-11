@@ -3,6 +3,7 @@
  * - `traiterEvenement` : `POST /agents/tamis/runs`, appelé par Orqea via `relais_outbox` ;
  * - `lotHoraire` : une fois par heure et par délégation (rattrapage, file, résumé).
  */
+import type { CarteDeListe } from "../../../packages/tools/src/tamis/index.js";
 import { lireCartesDeListe, verifierBoard } from "../../../packages/tools/src/tamis/index.js";
 import { heureLocale, jourLocal, veille } from "./config.js";
 import type { MotifIgnore } from "./declencheurs.js";
@@ -95,29 +96,30 @@ export async function lotHoraire(t: ContexteTamis, ctx: UserContext): Promise<Bi
   let rattrapees = 0;
   if (!arret && budget > 0) {
     const etat = await chargerEtat(t, politique);
-    const depuis = politique.creeeLe ?? etat.premiereVue;
-    const cartes = await lireCartesDeListe(t.orqea, ctx, politique.listeId, depuis, budget);
-    for (const carte of cartes.ok ? cartes.data : []) {
+    const curseur = etat.rattrapage;
+    const depuis = curseur?.creeeLe ?? politique.creeeLe ?? etat.premiereVue;
+    // Lecture plus large que le budget : les cartes déjà triées ou exclues ne coûtent rien.
+    const cartes = await lireCartesDeListe(t.orqea, ctx, politique.listeId, depuis, Math.min(200, budget * 4));
+    let dernier = curseur;
+    for (const carte of [...(cartes.ok ? cartes.data : [])].sort(comparerPosition)) {
+      if (curseur && comparerPosition(carte, curseur) <= 0) continue;
       if (budget <= 0) break;
-      if (carte.boardId !== politique.boardId || carte.listId !== politique.listeId) continue;
-      if (causeParTamis(carte.auteur)) continue;
-      if (await t.stockage.idempotence.carteTriee(carte.id)) continue;
-      if (await t.stockage.idempotence.estRevisionProduite(carte.id, carte.revision)) continue;
-      if (await t.stockage.file.contient(cleIdempotence(carte.id, carte.revision))) continue;
-      const evenement: AgentEvent = {
-        type: "card.created",
-        boardId: carte.boardId,
-        listId: carte.listId,
-        cardId: carte.id,
-        revision: carte.revision,
-        actor: carte.auteur ?? { type: "system" },
-        source: carte.source,
-      };
-      if (!filtrerEvenement(evenement, politique).ok) continue;
+      const position = { creeeLe: carte.creeeLe, id: carte.id };
+      const evenement = await evenementManque(t, politique, carte);
+      if (!evenement) {
+        dernier = position;
+        continue;
+      }
       const issue = await trierCarte(t, ctx, politique, evenement, { tentative: 1 });
       budget -= 1;
+      // La carte est triée, ignorée ou mise en file : le curseur peut la dépasser.
+      dernier = position;
       if (issue.statut === "trie" || issue.statut === "a_votre_attention") rattrapees += 1;
       if (issue.statut === "en_attente" && (issue.motif === "plafond" || issue.motif === "quota")) break;
+    }
+    if (dernier && dernier !== curseur) {
+      const aJour = await chargerEtat(t, politique);
+      await t.stockage.delegations.enregistrer({ ...aJour, rattrapage: dernier });
     }
   }
 
@@ -128,6 +130,37 @@ export async function lotHoraire(t: ContexteTamis, ctx: UserContext): Promise<Bi
     enAttente: await t.stockage.file.taille(politique.delegationId),
     resumeEnvoye,
   };
+}
+
+/** Ordre de la liste d'Orqea : date de création, puis id. */
+function comparerPosition(a: { creeeLe: string; id: number }, b: { creeeLe: string; id: number }): number {
+  return a.creeeLe < b.creeeLe ? -1 : a.creeeLe > b.creeeLe ? 1 : a.id - b.id;
+}
+
+/**
+ * Événement `card.created` reconstitué pour une carte manquée (jamais triée, ni en
+ * file, ni produite par Tamis, et triable selon la délégation), sinon `undefined`.
+ */
+async function evenementManque(
+  t: ContexteTamis,
+  politique: PolitiqueTamis,
+  carte: CarteDeListe,
+): Promise<AgentEvent | undefined> {
+  if (carte.boardId !== politique.boardId || carte.listId !== politique.listeId) return undefined;
+  if (causeParTamis(carte.auteur)) return undefined;
+  if (await t.stockage.idempotence.carteTriee(carte.id)) return undefined;
+  if (await t.stockage.idempotence.estRevisionProduite(carte.id, carte.revision)) return undefined;
+  if (await t.stockage.file.contient(cleIdempotence(carte.id, carte.revision))) return undefined;
+  const evenement: AgentEvent = {
+    type: "card.created",
+    boardId: carte.boardId,
+    listId: carte.listId,
+    cardId: carte.id,
+    revision: carte.revision,
+    actor: carte.auteur ?? { type: "system" },
+    source: carte.source,
+  };
+  return filtrerEvenement(evenement, politique).ok ? evenement : undefined;
 }
 
 async function reprendreSiSuspendu(t: ContexteTamis, ctx: UserContext, politique: PolitiqueTamis): Promise<void> {
@@ -151,9 +184,10 @@ async function envoyerResumeSiPrevu(t: ContexteTamis, ctx: UserContext, politiqu
   const etat = await chargerEtat(t, politique);
   if (etat.dernierResume === aujourdhui) return false;
   await t.stockage.delegations.enregistrer({ ...etat, dernierResume: aujourdhui });
+  // Le résumé ne compte que les tris faits sous cette délégation (une liste peut en avoir plusieurs).
   const resume = construireResume(
-    await t.stockage.journal.parListe(politique.listeId),
-    await t.stockage.suggestions.parListe(politique.listeId),
+    (await t.stockage.journal.parListe(politique.listeId)).filter((e) => e.delegationId === politique.delegationId),
+    (await t.stockage.suggestions.parListe(politique.listeId)).filter((s) => s.delegationId === politique.delegationId),
     veille(maintenant, politique.fuseau),
     politique.fuseau,
   );

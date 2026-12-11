@@ -174,6 +174,12 @@ export const outilListPriorities = outilVocabulaire<Priorite>(
 );
 
 export const DOUBLONS_MAX = 8;
+/**
+ * La carte triée est elle-même dans le board et sort souvent en tête de la
+ * recherche : on demande une place de plus pour garder `DOUBLONS_MAX` candidats
+ * une fois la carte écartée par le pipeline.
+ */
+export const RECHERCHE_MAX = DOUBLONS_MAX + 1;
 
 /**
  * Recherche de doublons, bornée au board de la carte : `boardId` est obligatoire et
@@ -203,7 +209,7 @@ export function outilSearchTasks(portee: PorteeLecture): ToolDeclaration<CarteTr
         return fail("invalid_arguments", "boardId (entier) et query (texte) sont obligatoires.");
       }
       if (boardId !== portee.boardId) return ok([]);
-      const trouvees = await rechercherDansBoard(env.orqea, env.ctx, portee.boardId, query, DOUBLONS_MAX);
+      const trouvees = await rechercherDansBoard(env.orqea, env.ctx, portee.boardId, query, RECHERCHE_MAX);
       if (!trouvees.ok) return fail(versErreurOutil(trouvees.error));
       return ok(trouvees.data.cartes.filter((carte) => carte.boardId === portee.boardId));
     },
