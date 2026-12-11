@@ -103,6 +103,7 @@ describe("propose_plan", () => {
     expect(p.rows.map((r) => r.metricsDelta.board.overdue)).toEqual([0, -1]);
     expect(p.names.members[String(seed.users.lea.id)]).toBe("Léa");
     expect(p.headers).toEqual({ "X-Orqea-Agent": "maestro", "X-Orqea-Agent-Proposal": p.id });
+    expect(Date.parse(p.expiresAt) - Date.parse(p.createdAt)).toBe(15 * 60_000);
     expect(p.context.before[String(a.cards[0]!.id)]).toMatchObject({ title: "Maquettes page d'accueil" });
     const fm = out.forModel as { status: string; metrics: { board: { before: { overdue: number }; after: { overdue: number } } } };
     expect(fm.status).toBe("proposed");

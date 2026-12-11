@@ -35,6 +35,8 @@ export interface PlanProposal {
   readonly id: string;
   readonly agent: "maestro";
   readonly createdAt: string;
+  /** Au-delà, le front n'applique plus le plan (une absence de réponse n'exécute rien). */
+  readonly expiresAt: string;
   readonly board: { readonly id: number; readonly title: string };
   readonly title: string;
   readonly summary: string;
@@ -110,6 +112,7 @@ export function buildPlanProposal(args: {
     id: args.id,
     agent: "maestro",
     createdAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + LIMITS.proposalTtlMs).toISOString(),
     board: snapshot.board,
     title: plan.title,
     summary: plan.summary,

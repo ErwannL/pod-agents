@@ -5,6 +5,7 @@ import { MAESTRO_AGENT_HEADER, MAESTRO_PROPOSAL_HEADER } from "./plan/proposal.t
 import { describeCatalog, parseCatalog, type RulesCatalog } from "./rules/catalog.ts";
 import { RULES_CATALOG_SNAPSHOT } from "./rules/catalog-snapshot.ts";
 import { parseRules, validateRule, type RuleBody, type RuleWarning } from "./rules/validate.ts";
+import { LIMITS } from "./limits.ts";
 import { ROUTES, WRITE_ROUTES } from "./routes.ts";
 
 const fieldValue = z.union([z.number(), z.string(), z.boolean(), z.array(z.number())]);
@@ -37,6 +38,8 @@ export interface RuleProposal {
   readonly id: string;
   readonly agent: "maestro";
   readonly createdAt: string;
+  /** Au-delà, le front n'ouvre plus la règle pré-remplie. */
+  readonly expiresAt: string;
   readonly board: { readonly id: number; readonly title: string };
   readonly explanation: string;
   /** Requête exacte de création ; le front pré-remplit la fenêtre des règles avec `body`. */
@@ -127,6 +130,7 @@ export const proposeRule = defineMaestroTool({
       id,
       agent: "maestro",
       createdAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + LIMITS.proposalTtlMs).toISOString(),
       board: opened.board,
       explanation: input.explanation,
       request: { method: "POST", path: WRITE_ROUTES.createRule(input.boardId), body: result.body },
