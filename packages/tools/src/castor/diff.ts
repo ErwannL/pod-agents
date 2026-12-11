@@ -3,7 +3,7 @@
  * pas de binaire, pas de lien symbolique. L'application réelle se fait dans Orqea.
  */
 
-import { normalizeRepoPath } from "./paths.js";
+import { normalizeRepoPath } from "./paths.ts";
 
 export interface ParsedHunkLine {
   kind: " " | "+" | "-";

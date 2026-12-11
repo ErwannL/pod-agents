@@ -1,89 +1,80 @@
 /**
  * Issue du run enregistrée (réussi, partiel, plafond atteint) et visible par l'administrateur
- * (`agent_run_outcomes` côté Orqea).
+ * (`agent_run_outcomes` côté Orqea). `finish_run` l'enregistre ; un run jamais terminé est clos par
+ * Orqea à son échéance (« plafond atteint », raison `expired`), sans rappel du Pod.
  */
 
 import { describe, expect, it } from "vitest";
-import { bench, createFileDiff, data, expectError } from "./helpers.js";
+import { bench, createFileDiff, data, expectError, openRun } from "./helpers.ts";
 
-const patch = { taskId: "101", path: "src/csv.js", diff: createFileDiff("src/csv.js", ["export const csv = 1;"]) };
+const patch = (runId: string) => ({ runId, path: "src/csv.js", diff: createFileDiff("src/csv.js", ["export const csv = 1;"]) });
 
 describe("issue du run", () => {
-  it("réussi : finish « complete »", async () => {
+  it("réussi : finish_run « complete »", async () => {
     const b = bench();
-    data(await b.call("apply_patch", patch));
-    const result = data(await b.call("finish", { taskId: "101", summary: "Fait.", status: "complete" }));
-    expect(result).toMatchObject({ finished: true, outcome: "succeeded" });
-    expect(b.mock.state.outcomes).toEqual([
-      { runId: "run_1", userId: "u-alice", taskId: "101", outcome: "succeeded", reason: "finished" },
-    ]);
-    expect(b.exec.deps.session.outcome).toEqual({ outcome: "succeeded", reason: "finished", recorded: true });
-    expect(b.logger.events).toContainEqual(expect.objectContaining({ event: "castor.run.outcome", outcome: "succeeded", patches: 1 }));
-    // finalize ne réécrit pas l'issue.
-    expect(await b.exec.finalize("completed")).toEqual({ outcome: "succeeded", reason: "finished", recorded: true });
-    expect(b.mock.state.outcomes).toHaveLength(1);
+    const runId = await openRun(b, 101);
+    data(await b.call("apply_patch", patch(runId)));
+    const result = data(await b.call("finish_run", { runId, summary: "Fait.", status: "complete" }));
+    expect(result).toMatchObject({ finished: true, outcome: "succeeded", recorded: true });
+    expect(b.mock.state.outcomes).toEqual([{ runId: "run_1", userId: "u-alice", taskId: "101", outcome: "succeeded", reason: "finished" }]);
+    // L'état du run, relu chez Orqea, porte l'issue.
+    expect(b.mock.state.runs[0]).toMatchObject({ status: "finished", outcome: { outcome: "succeeded", reason: "finished" } });
   });
 
-  it("partiel : finish « partial »", async () => {
+  it("partiel : finish_run « partial »", async () => {
     const b = bench();
-    data(await b.call("apply_patch", patch));
-    data(await b.call("finish", { taskId: "101", summary: "Moitié faite.", status: "partial" }));
+    const runId = await openRun(b, 101);
+    data(await b.call("apply_patch", patch(runId)));
+    data(await b.call("finish_run", { runId, summary: "Moitié faite.", status: "partial" }));
     expect(b.mock.state.outcomes[0]).toMatchObject({ outcome: "partial", reason: "finished_partial" });
   });
 
-  it("partiel : la boucle s'arrête sans finish", async () => {
-    const b = bench();
-    data(await b.call("apply_patch", patch));
-    expect(await b.exec.finalize("completed")).toEqual({ outcome: "partial", reason: "ended_without_finish", recorded: true });
-    expect(b.mock.state.outcomes[0]).toMatchObject({ outcome: "partial", reason: "ended_without_finish" });
+  it("plafond atteint : un run jamais terminé est clos par Orqea à son échéance", async () => {
+    const b = bench({ mockOptions: { runTtlMs: 30_000 } });
+    const runId = await openRun(b, 101);
+    data(await b.call("apply_patch", patch(runId)));
+    b.clock.now += 31_000;
+    // Le Pod ne rappelle rien : la tâche d'Orqea suffit.
+    expect(b.mock.sweep()).toBe(1);
+    expect(b.mock.state.outcomes).toEqual([{ runId: "run_1", userId: "u-alice", taskId: "101", outcome: "cap_reached", reason: "expired" }]);
+    expect(b.mock.sweep()).toBe(0);
   });
 
-  it("plafond atteint : itérations", async () => {
-    const b = bench();
-    data(await b.call("read_file", { taskId: "101", path: "src/orders.js" }));
-    expect(await b.exec.finalize("max_iterations")).toMatchObject({ outcome: "cap_reached", reason: "iterations" });
-    expect(b.mock.state.outcomes[0]).toMatchObject({ outcome: "cap_reached", reason: "iterations" });
-    expect(b.mock.state.runs[0]?.status).toBe("finished");
+  it("plafond atteint : plus aucun outil n'écrit, ne termine ni ne propose", async () => {
+    const b = bench({ mockOptions: { runTtlMs: 30_000 } });
+    const runId = await openRun(b, 101);
+    data(await b.call("apply_patch", patch(runId)));
+    b.clock.now += 31_000;
+    expectError(await b.call("apply_patch", { runId, path: "src/more.js", diff: createFileDiff("src/more.js", ["x"]) }), "CAP_REACHED");
+    expectError(await b.call("finish_run", { runId, summary: "Trop tard.", status: "complete" }), "CAP_REACHED");
+    expectError(await b.call("propose_pull_request", { runId, title: "Export CSV", body: "Corps" }), "CAP_REACHED");
+    expect(b.mock.state.runs[0]?.files["src/more.js"]).toBeUndefined();
+    expect(b.mock.state.outcomes).toEqual([expect.objectContaining({ outcome: "cap_reached", reason: "expired" })]);
+    expect(b.proposals).toHaveLength(0);
   });
 
-  it("plafond atteint : temps du run (côté Pod), plus aucun outil n'agit", async () => {
-    const b = bench({ env: { CASTOR_RUN_TIMEOUT_MS: "60000" } });
-    data(await b.call("read_file", { taskId: "101", path: "src/orders.js" }));
-    b.clock.now += 61_000;
-    expectError(await b.call("apply_patch", patch), "CAP_REACHED");
-    expectError(await b.call("read_file", { taskId: "101", path: "src/orders.js" }), "CAP_REACHED");
-    expect(b.mock.state.runs[0]?.files["src/csv.js"]).toBeUndefined();
-    expect(b.mock.state.outcomes).toEqual([
-      { runId: "run_1", userId: "u-alice", taskId: "101", outcome: "cap_reached", reason: "time" },
-    ]);
-    expect(await b.exec.finalize("timeout")).toMatchObject({ outcome: "cap_reached", reason: "time" });
+  it("une nouvelle ouverture après l'échéance donne un nouveau run", async () => {
+    const b = bench({ mockOptions: { runTtlMs: 30_000 } });
+    const first = await openRun(b, 101);
+    b.clock.now += 31_000;
+    const second = await openRun(b, 101);
+    expect(second).not.toBe(first);
+    expect(b.mock.state.outcomes).toEqual([expect.objectContaining({ runId: first, outcome: "cap_reached" })]);
+  });
+
+  it("après finish_run, plus aucune modification n'est possible", async () => {
+    const b = bench();
+    const runId = await openRun(b, 101);
+    data(await b.call("apply_patch", patch(runId)));
+    data(await b.call("finish_run", { runId, summary: "Fait.", status: "complete" }));
+    expectError(await b.call("apply_patch", { runId, path: "src/more.js", diff: createFileDiff("src/more.js", ["x"]) }), "RUN_CLOSED");
+    expectError(await b.call("finish_run", { runId, summary: "Encore.", status: "complete" }), "RUN_CLOSED");
     expect(b.mock.state.outcomes).toHaveLength(1);
   });
 
-  it("plafond atteint : expiration du run côté Orqea", async () => {
-    const b = bench({ mockOptions: { runTtlMs: 30_000 } });
-    data(await b.call("read_file", { taskId: "101", path: "src/orders.js" }));
-    b.clock.now += 31_000;
-    expectError(await b.call("apply_patch", patch), "CAP_REACHED");
-    expect(b.mock.state.outcomes[0]).toMatchObject({ outcome: "cap_reached", reason: "time" });
-  });
-
-  it("aucun run ouvert : rien à enregistrer", async () => {
+  it("un run inconnu ou d'un autre utilisateur : introuvable, rien n'est enregistré", async () => {
     const b = bench();
-    data(await b.call("get_task", { taskId: "101" }));
-    expect(await b.exec.finalize("completed")).toBeNull();
-    expect(data(await b.call("finish", { taskId: "101", summary: "Rien.", status: "partial" }))).toMatchObject({ recorded: false });
+    expectError(await b.call("finish_run", { runId: "run_404", summary: "Rien.", status: "partial" }), "not_found");
     expect(b.mock.state.outcomes).toHaveLength(0);
-  });
-
-  it("après finish, plus aucune modification n'est possible", async () => {
-    const b = bench();
-    data(await b.call("apply_patch", patch));
-    data(await b.call("finish", { taskId: "101", summary: "Fait.", status: "complete" }));
-    expectError(
-      await b.call("apply_patch", { taskId: "101", path: "src/more.js", diff: createFileDiff("src/more.js", ["x"]) }),
-      "RUN_CLOSED",
-    );
-    expectError(await b.call("finish", { taskId: "101", summary: "Encore.", status: "complete" }), "RUN_CLOSED");
   });
 });

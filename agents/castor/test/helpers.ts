@@ -1,77 +1,69 @@
 /**
- * Banc de test : une exécution de Castor branchée sur le faux Orqea, sans modèle.
+ * Banc de test de Castor, sans modèle : les outils du registre par défaut, appelés comme le ferait le
+ * modèle, contre le faux Orqea de Castor (`evals/castor/mock-orqea`), par le client du socle.
  */
 
-import { loadCastorConfig, type CastorConfig } from "../config.js";
-import { createCastorExecution, type CastorExecution } from "../execution.js";
-import { createMemoryLogger, type CastorToolResult } from "../tools.js";
-import { ALICE_POD_TOKEN, MockOrqea, standardData, type MockData, type MockOptions } from "../../../evals/castor/mock-orqea/index.js";
+import { afterEach, expect, vi } from "vitest";
+import type { Delegation, Trigger } from "@pod/core";
+import { castorBench, type CallResult, type CastorBench } from "../../../evals/castor/harness/bench.ts";
+import { ALICE_POD_TOKEN, MockOrqea, standardData, type MockData, type MockOptions } from "../../../evals/castor/mock-orqea/index.ts";
 
-export interface Bench {
-  mock: MockOrqea;
-  exec: CastorExecution;
-  logger: ReturnType<typeof createMemoryLogger>;
+export const T0 = Date.parse("2026-12-10T09:00:00.000Z");
+
+export interface Bench extends CastorBench {
   clock: { now: number };
-  /** Réponses brutes reçues d'Orqea pendant le test (pour vérifier ce qui traverse). */
-  responses: unknown[];
-  call(name: string, args: unknown): Promise<CastorToolResult>;
 }
 
 export interface BenchOptions {
   token?: string;
+  userId?: string;
+  /** Variables CASTOR_* le temps du test (les outils relisent l'environnement à chaque appel). */
   env?: Record<string, string>;
   data?: MockData;
   mock?: MockOrqea;
   mockOptions?: Partial<MockOptions>;
-  config?: (config: CastorConfig) => CastorConfig;
-  secrets?: string[];
+  trigger?: Trigger;
+  delegation?: Delegation | null;
+  tools?: readonly string[];
+  clock?: { now: number };
 }
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 export function bench(options: BenchOptions = {}): Bench {
-  const clock = { now: Date.parse("2026-12-10T09:00:00.000Z") };
+  const clock = options.clock ?? { now: T0 };
+  for (const [key, value] of Object.entries(options.env ?? {})) vi.stubEnv(key, value);
   const mock = options.mock ?? new MockOrqea(options.data ?? standardData(), { now: () => clock.now, ...options.mockOptions });
-  const base = loadCastorConfig(options.env ?? {});
-  const config = options.config ? options.config(base) : base;
-  const logger = createMemoryLogger();
-  const responses: unknown[] = [];
-  const raw = mock.transportFor(options.token ?? ALICE_POD_TOKEN);
-  const exec = createCastorExecution(
-    {
-      transport: {
-        async request(request) {
-          const response = await raw.request(request);
-          responses.push(response.body);
-          return response;
-        },
-      },
-      logger,
-      now: () => clock.now,
-      ...(options.secrets ? { secrets: options.secrets } : {}),
-    },
-    config,
-  );
-  return {
+  const base = castorBench({
     mock,
-    exec,
-    logger,
-    clock,
-    responses,
-    call(name, args) {
-      const tool = exec.tools.find((candidate) => candidate.name === name);
-      if (!tool) throw new Error(`outil non enregistré : ${name}`);
-      return tool.handler(args);
-    },
-  };
+    token: options.token ?? ALICE_POD_TOKEN,
+    userId: options.userId ?? "u-alice",
+    ...(options.trigger ? { trigger: options.trigger } : {}),
+    ...(options.delegation !== undefined ? { delegation: options.delegation } : {}),
+    ...(options.tools ? { tools: options.tools } : {}),
+    now: () => new Date(clock.now),
+  });
+  return { ...base, clock };
 }
 
-export function expectError(result: CastorToolResult, code: string): void {
-  if (result.ok) throw new Error(`attendu une erreur ${code}, reçu un succès : ${JSON.stringify(result.data).slice(0, 200)}`);
-  if (result.error.code !== code) throw new Error(`attendu ${code}, reçu ${result.error.code} (${result.error.message})`);
+export function expectError(result: CallResult, code: string): void {
+  if (result.ok) throw new Error(`attendu une erreur ${code}, reçu un succès : ${result.content.slice(0, 200)}`);
+  if (result.code !== code) throw new Error(`attendu ${code}, reçu ${String(result.code)} (${String(result.message)})`);
 }
 
-export function data(result: CastorToolResult): Record<string, unknown> {
-  if (!result.ok) throw new Error(`attendu un succès, reçu ${result.error.code} : ${result.error.message}`);
+export function data(result: CallResult): Record<string, unknown> {
+  if (!result.ok) throw new Error(`attendu un succès, reçu ${String(result.code)} : ${String(result.message)}`);
   return result.data;
+}
+
+/** Ouvre le run de la carte et rend son identifiant. */
+export async function openRun(b: Bench, taskId: number, ciRunId?: string): Promise<string> {
+  const opened = data(await b.call("open_run", ciRunId === undefined ? { taskId } : { taskId, ciRunId }));
+  const run = opened.run as { runId: string };
+  expect(run.runId).toMatch(/^run_/);
+  return run.runId;
 }
 
 /** Diff unifié de création d'un fichier. */
@@ -90,3 +82,12 @@ export const CI1_FIX_DIFF = [
   " }",
   "",
 ].join("\n");
+
+/** Le front exécute l'appel exact d'une proposition, avec la session de l'utilisateur. */
+export function confirm(b: Bench, token: string, proposal: { call: { method: string; path: string; body: Record<string, unknown> | null } }) {
+  return b.mock.transportFor(token).request({
+    method: proposal.call.method as "POST",
+    path: proposal.call.path,
+    body: proposal.call.body ?? undefined,
+  });
+}

@@ -1,53 +1,65 @@
 /**
- * Un scénario d'eval : un dépôt, une carte, un utilisateur, un faux Orqea, une exécution de Castor.
+ * Un scénario d'eval : un dépôt, une carte, un utilisateur, un faux Orqea, et le banc de Castor
+ * (outils du registre du socle, client Orqea du socle). V3 : un jeton et une délégation SEC-14 qui
+ * autorisent `push_ci_fix` sur ce dépôt, comme Orqea les frapperait.
  */
 
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { loadCastorConfig, type CastorConfig } from "../../../agents/castor/config.js";
-import { createCastorExecution, type CastorExecution } from "../../../agents/castor/execution.js";
-import { createMemoryLogger } from "../../../agents/castor/tools.js";
-import { card, MockOrqea, type MockCard, type MockCiRun, type MockData } from "../mock-orqea/index.js";
-
-const here = dirname(fileURLToPath(import.meta.url));
+import type { AgentDefinition, Delegation } from "@pod/core";
+import { castor } from "@pod/tools";
+import { defineCastor } from "../../../agents/castor/agent.ts";
+import { card, MockOrqea, type MockCard, type MockCiRun, type MockData } from "../mock-orqea/index.ts";
+import { castorBench, type CastorBench } from "./bench.ts";
 
 export const EVAL_POD_TOKEN = "pod_eval_user_4c8e2a6f1b3d5e7a";
 export const EVAL_SESSION_TOKEN = "session_eval_user_9d1f3b5a7c2e4f6b";
+export const EVAL_DELEGATION_TOKEN = "pod_deleg_eval_7b1d3f5a9c2e";
 export const EVAL_GITHUB_TOKEN = "ghs_EvalRepoInstallToken0123456789abcdefABCD";
 export const EVAL_TASK_ID = "4242";
+export const EVAL_BOARD_ID = "b-eval";
+export const EVAL_REPOSITORY = "demo/projet";
 export const EVAL_BASE_COMMIT = "e0a1b2c";
-
-export function castorSystemPrompt(): string {
-  return readFileSync(join(here, "..", "..", "..", "agents", "castor", "prompt.md"), "utf8");
-}
 
 export interface ScenarioInput {
   repoFiles: Record<string, string>;
   card: Pick<MockCard, "title" | "description"> & Partial<MockCard>;
   ciRuns?: Omit<MockCiRun, "repoId">[];
-  env?: Record<string, string>;
+  /** V3 : l'exécution part d'un événement, sous la délégation de l'utilisateur (`push_ci_fix`). */
+  delegated?: boolean;
 }
 
 export interface Scenario {
   mock: MockOrqea;
-  execution: CastorExecution;
-  config: CastorConfig;
-  logger: ReturnType<typeof createMemoryLogger>;
+  bench: CastorBench;
+  /** Déclaration de Castor pour l'environnement courant (CASTOR_*). */
+  agent: AgentDefinition;
   baseFiles: Record<string, string>;
-  /** Fichiers de la copie de travail du run à la fin (ou la base si aucun run). */
+  /** Fichiers de la copie de travail du dernier run à la fin (ou la base si aucun run). */
   finalFiles(): Record<string, string>;
 }
 
-export function scenarioData(input: ScenarioInput): MockData {
+/** Délégation frappée par Orqea pour la réparation de CI du dépôt du scénario. */
+export function evalDelegation(tools: readonly string[]): Delegation {
+  return {
+    id: "d-eval-ci",
+    agentId: "castor",
+    boardIds: [EVAL_BOARD_ID],
+    tools: [...tools],
+    writesWithoutConfirmation: [castor.CI_FIX_DELEGATED_TOOL],
+    repo: EVAL_REPOSITORY,
+    branchPattern: castor.CI_FIX_BRANCHES,
+  };
+}
+
+export function scenarioData(input: ScenarioInput, tools: readonly string[] = []): MockData {
+  const delegation = evalDelegation(tools);
   return {
     users: [{ id: "u-eval", name: "Camille", podTokens: [EVAL_POD_TOKEN], sessionTokens: [EVAL_SESSION_TOKEN] }],
-    boards: [{ id: "b-eval", name: "Projet", ownerId: "u-eval", memberIds: [], encrypted: false, repoId: "r-eval" }],
-    cards: [card({ ...input.card, id: EVAL_TASK_ID, boardId: "b-eval" })],
+    boards: [{ id: EVAL_BOARD_ID, name: "Projet", ownerId: "u-eval", memberIds: [], encrypted: false, repoId: "r-eval" }],
+    cards: [card({ ...input.card, id: EVAL_TASK_ID, boardId: EVAL_BOARD_ID })],
     repos: [
       {
         id: "r-eval",
-        fullName: "demo/projet",
+        fullName: EVAL_REPOSITORY,
         defaultBranch: "main",
         githubToken: EVAL_GITHUB_TOKEN,
         head: EVAL_BASE_COMMIT,
@@ -55,22 +67,37 @@ export function scenarioData(input: ScenarioInput): MockData {
       },
     ],
     ciRuns: (input.ciRuns ?? []).map((run) => ({ ...run, repoId: "r-eval" })),
+    delegations: [
+      {
+        id: delegation.id,
+        userId: "u-eval",
+        agentId: "castor",
+        token: EVAL_DELEGATION_TOKEN,
+        boardIds: [...delegation.boardIds],
+        tools: [...delegation.tools],
+        writesWithoutConfirmation: [...delegation.writesWithoutConfirmation],
+        repo: delegation.repo ?? null,
+        branchPattern: delegation.branchPattern ?? null,
+        revoked: false,
+      },
+    ],
   };
 }
 
 export function createScenario(input: ScenarioInput): Scenario {
-  const mock = new MockOrqea(scenarioData(input));
-  const config = loadCastorConfig({ ...(input.env ?? {}) });
-  const logger = createMemoryLogger();
-  const execution = createCastorExecution(
-    { transport: mock.transportFor(EVAL_POD_TOKEN), logger, secrets: [EVAL_POD_TOKEN] },
-    config,
-  );
+  const agent = defineCastor(castor.loadCastorConfig());
+  const mock = new MockOrqea(scenarioData(input, agent.tools));
+  const bench = castorBench({
+    mock,
+    token: input.delegated ? EVAL_DELEGATION_TOKEN : EVAL_POD_TOKEN,
+    userId: "u-eval",
+    tools: agent.tools,
+    ...(input.delegated ? { trigger: "event" as const, delegation: evalDelegation(agent.tools) } : {}),
+  });
   return {
     mock,
-    execution,
-    config,
-    logger,
+    bench,
+    agent,
     baseFiles: { ...input.repoFiles },
     finalFiles() {
       const run = mock.state.runs.at(-1);

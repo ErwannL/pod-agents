@@ -1,15 +1,18 @@
 /**
  * Faux serveur Orqea : routes du contrat de Castor (`docs/agents/castor-contrat-orqea.md`),
- * en mémoire, avec la même sémantique d'accès qu'Orqea (ressource hors droits → 404 `not_found`,
- * chemins protégés → 422 `PROTECTED_PATH`, portée `pod` refusée sur les routes du front).
+ * en mémoire, avec la même sémantique d'accès qu'Orqea (ressource hors droits → 404 `NOT_FOUND`,
+ * chemins protégés → 422 `PROTECTED_PATH`, jeton d'une autre portée → 403 `TOKEN_SCOPE`). Les erreurs
+ * portent un code en tête de corps (`{ code, message, paths? }`), comme le client du socle les lit.
  *
- * `transportFor(jeton)` fournit un transport conforme à l'interface du Pod ; `listen()` expose
- * les mêmes routes en HTTP pour tester un vrai client.
+ * - `fetch` : un `fetch` en mémoire à donner au client du socle (`new OrqeaClient({ fetch })`) ;
+ * - `transportFor(jeton)` : le front (session de l'utilisateur) qui exécute une proposition confirmée ;
+ * - `sweep()` : clôt les runs expirés (plafond de temps côté Orqea) ;
+ * - `listen()` : les mêmes routes en HTTP, pour tester un vrai client.
  */
 
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { applyUnifiedDiff, diffFile, type FileDiff } from "./patch.js";
+import { applyUnifiedDiff, diffFile, type FileDiff } from "./patch.ts";
 import {
   standardData,
   type MockBoard,
@@ -20,7 +23,7 @@ import {
   type MockRun,
   type MockState,
   type MockUser,
-} from "./state.js";
+} from "./state.ts";
 
 export interface MockRequest {
   method: string;
@@ -35,7 +38,7 @@ export interface MockResponse {
   body: unknown;
 }
 
-/** Transport compatible avec `OrqeaTransport` (packages/tools/src/castor/orqea-api.ts). */
+/** Requête du front (session de l'utilisateur) : l'appel exact d'une proposition confirmée. */
 export interface MockTransport {
   request(request: { method: "GET" | "POST"; path: string; query?: Record<string, string | number | undefined>; body?: unknown }): Promise<MockResponse>;
 }
@@ -83,8 +86,8 @@ function slug(title: string): string {
 }
 
 function error(status: number, code: string, message = "", extra: Record<string, unknown> = {}): MockResponse {
-  if (status === 404) return { status, body: { error: "not_found" } };
-  return { status, body: { error: { code, message, ...extra } } };
+  if (status === 404) return { status, body: { code: "NOT_FOUND" } };
+  return { status, body: { code, message, ...extra } };
 }
 
 export class MockOrqea {
@@ -99,7 +102,10 @@ export class MockOrqea {
     this.options = { runTtlMs: 15 * 60 * 1000, now: () => Date.now(), ...options };
   }
 
-  /** Transport lié à un jeton, comme celui que le socle fournit à Castor. */
+  /** Corps des réponses servies (tests : vérifier ce qui traverse la frontière d'Orqea). */
+  readonly served: unknown[] = [];
+
+  /** Le front, avec un jeton (session de l'utilisateur) : exécute l'appel exact d'une proposition. */
   transportFor(token: string): MockTransport {
     return {
       request: async (request) => {
@@ -110,12 +116,48 @@ export class MockOrqea {
     };
   }
 
+  /** `fetch` en mémoire pour le client Orqea du socle (`new OrqeaClient({ baseUrl, fetch: mock.fetch })`). */
+  readonly fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    const headers = new Headers(init?.headers);
+    let body: unknown;
+    if (typeof init?.body === "string" && init.body.length > 0) {
+      try {
+        body = JSON.parse(init.body) as unknown;
+      } catch {
+        return Response.json({ code: "INVALID_JSON" }, { status: 400 });
+      }
+    }
+    const request: MockRequest = {
+      method: init?.method ?? "GET",
+      path: url.pathname,
+      query: Object.fromEntries(url.searchParams.entries()),
+      body,
+    };
+    const authorization = headers.get("authorization");
+    if (authorization) request.authorization = authorization;
+    const response = this.handle(request);
+    const json = JSON.stringify(response.body ?? null);
+    this.served.push(JSON.parse(json) as unknown);
+    return new Response(json, { status: response.status, headers: { "content-type": "application/json" } });
+  };
+
+  /**
+   * Plafond de temps côté Orqea : clôt chaque run encore ouvert dont l'échéance est passée, avec
+   * l'issue « plafond atteint » (raison `expired`). Orqea le fait de lui-même ; le Pod n'a rien à rappeler.
+   */
+  sweep(): number {
+    let closed = 0;
+    for (const run of this.state.runs) if (run.status === "open" && this.expireIfNeeded(run)) closed += 1;
+    return closed;
+  }
+
   // -------------------------------------------------------------------------------------------
   // Accès
 
   private authenticate(
     authorization: string | undefined,
-  ): { user: MockUser; scope: Scope; delegation: MockDelegation | null } | null {
+  ): { user: MockUser; scope: Scope; delegation: MockDelegation | null } | "revoked" | null {
     const token = authorization?.startsWith("Bearer ") ? authorization.slice(7) : "";
     if (!token) return null;
     for (const user of this.state.users) {
@@ -123,7 +165,8 @@ export class MockOrqea {
       if (user.sessionTokens.includes(token)) return { user, scope: "session", delegation: null };
     }
     // Jeton de délégation (SEC-14) : portée `pod`, limitée aux boards délégués.
-    const delegation = (this.state.delegations ?? []).find((candidate) => candidate.token === token && !candidate.revoked);
+    const delegation = (this.state.delegations ?? []).find((candidate) => candidate.token === token);
+    if (delegation?.revoked) return "revoked";
     const user = delegation ? this.state.users.find((candidate) => candidate.id === delegation.userId) : undefined;
     return delegation && user ? { user, scope: "pod", delegation } : null;
   }
@@ -169,11 +212,11 @@ export class MockOrqea {
   private expireIfNeeded(run: MockRun): boolean {
     if (run.status === "open" && this.options.now() >= run.expiresAt) {
       run.status = "finished";
-      run.outcome = { outcome: "cap_reached", reason: "time", summary: "Plafond de temps atteint (Orqea)." };
-      this.state.outcomes.push({ runId: run.id, userId: run.userId, taskId: run.taskId, outcome: "cap_reached", reason: "time" });
+      run.outcome = { outcome: "cap_reached", reason: "expired", summary: "Plafond de temps du run atteint (Orqea)." };
+      this.state.outcomes.push({ runId: run.id, userId: run.userId, taskId: run.taskId, outcome: "cap_reached", reason: "expired" });
       return true;
     }
-    return run.status === "open" ? false : run.outcome?.reason === "time";
+    return run.status === "open" ? false : run.outcome?.reason === "expired";
   }
 
   runDiff(run: MockRun): { files: FileDiff[]; text: string; digest: string } {
@@ -193,8 +236,9 @@ export class MockOrqea {
     this.active = null;
     const auth = this.authenticate(request.authorization);
     const path = request.path.split("?")[0] ?? "";
-    this.state.requests.push({ method: request.method, path, scope: auth?.scope ?? "none" });
-    if (!auth) return error(401, "unauthorized", "jeton absent ou révoqué");
+    this.state.requests.push({ method: request.method, path, scope: auth === null || auth === "revoked" ? "none" : auth.scope });
+    if (auth === "revoked") return error(401, "TOKEN_REVOKED", "délégation révoquée");
+    if (!auth) return error(401, "UNAUTHORIZED", "jeton absent ou inconnu");
     this.active = auth.delegation;
     const query = request.query ?? {};
     const body = (request.body ?? {}) as Record<string, unknown>;
@@ -206,7 +250,7 @@ export class MockOrqea {
     if ((match = m(/^\/api\/agent-runs\/([^/]+)\/(create-pr|validate-plan|push-ci-fix)$/)) && request.method === "POST") {
       const action = match[2];
       if (scope !== "session" && !(action === "push-ci-fix" && this.active)) {
-        return error(403, "SCOPE_FORBIDDEN", "portée pod refusée sur cette route");
+        return error(403, "TOKEN_SCOPE", "portée pod refusée sur cette route du front");
       }
       const run = this.findRun(user, decodeURIComponent(match[1] as string));
       if (!run) return error(404, "not_found");
@@ -214,20 +258,24 @@ export class MockOrqea {
       return action === "create-pr" ? this.createPullRequest(user, run, body) : this.validatePlan(user, run, body);
     }
 
-    if (scope !== "pod") return error(403, "SCOPE_FORBIDDEN", "route réservée à la portée pod");
+    if (scope !== "pod") return error(403, "TOKEN_SCOPE", "route réservée à la portée pod");
 
     if ((match = m(/^\/api\/mcp\/tasks\/([^/]+)$/)) && request.method === "GET") {
       return this.getTask(user, decodeURIComponent(match[1] as string));
     }
-    if (path === "/api/pod/castor/runs" && request.method === "POST") return this.openRun(user, body);
-    if ((match = m(/^\/api\/pod\/castor\/ci-runs\/([^/]+)$/)) && request.method === "GET") {
+    if ((match = m(/^\/api\/mcp\/castor\/tasks\/([^/]+)\/context$/)) && request.method === "GET") {
+      return this.codeContext(user, decodeURIComponent(match[1] as string));
+    }
+    if (path === "/api/mcp/castor/runs" && request.method === "POST") return this.openRun(user, body);
+    if ((match = m(/^\/api\/mcp\/castor\/ci-runs\/([^/]+)$/)) && request.method === "GET") {
       return this.getCiRun(user, decodeURIComponent(match[1] as string), String(query.taskId ?? ""));
     }
-    if ((match = m(/^\/api\/pod\/castor\/runs\/([^/]+)(?:\/(tree|file|search|patches|diff|finish|plan))?$/))) {
+    if ((match = m(/^\/api\/mcp\/castor\/runs\/([^/]+)(?:\/(tree|file|search|patches|diff|finish|plan))?$/))) {
       const run = this.findRun(user, decodeURIComponent(match[1] as string));
       if (!run) return error(404, "not_found");
       const action = match[2] ?? "";
       if (request.method === "GET") {
+        this.expireIfNeeded(run);
         if (action === "") return { status: 200, body: { run: this.runView(run) } };
         if (action === "tree") return this.tree(run, String(query.path ?? ""), Number(query.depth ?? 2));
         if (action === "file") return this.readFile(run, String(query.path ?? ""), Number(query.startLine ?? 1), Number(query.endLine ?? MAX_FILE_LINES));
@@ -253,7 +301,32 @@ export class MockOrqea {
     return error(404, "not_found");
   }
 
+  /** R1 — `get_task` du socle (`GET /api/mcp/tasks/:taskId`), forme MCP ; un board chiffré est marqué, sans contenu. */
   private getTask(user: MockUser, taskId: string): MockResponse {
+    const found = this.findCard(user, taskId);
+    if (!found) return error(404, "not_found");
+    const { card, board } = found;
+    const head = { id: card.id, board_id: board.id, board: { id: board.id, title: board.name, encryption_enabled: board.encrypted } };
+    if (board.encrypted) return { status: 200, body: { task: head } };
+    return {
+      status: 200,
+      body: {
+        task: {
+          ...head,
+          title: card.title,
+          board_title: board.name,
+          description: card.description,
+          checklist: card.checklist.map((item) => ({ title: item.text, done: item.done })),
+          labels: card.labels.map((label) => ({ title: label })),
+          comments: card.comments.map((comment) => ({ author: { username: comment.author }, created_at: comment.createdAt, text: comment.text })),
+          updated_at: card.updatedAt,
+        },
+      },
+    };
+  }
+
+  /** R12 — contexte de code de Castor : prompt IA, consignes empilées, dépôt lié, plan V2 de CET utilisateur. */
+  private codeContext(user: MockUser, taskId: string): MockResponse {
     const found = this.findCard(user, taskId);
     if (!found) return error(404, "not_found");
     const { card, board } = found;
@@ -265,16 +338,9 @@ export class MockOrqea {
     return {
       status: 200,
       body: {
-        task: {
-          id: card.id,
-          boardId: card.boardId,
-          title: card.title,
-          description: card.description,
+        context: {
+          taskId: card.id,
           aiPrompt: card.aiPrompt,
-          checklist: card.checklist,
-          labels: card.labels,
-          comments: card.comments,
-          updatedAt: card.updatedAt,
           repository: repo ? { linked: true, fullName: repo.fullName, defaultBranch: repo.defaultBranch } : { linked: false },
           brief: card.brief,
           castorPlan: plan
@@ -296,12 +362,15 @@ export class MockOrqea {
       baseCommit: run.baseCommit,
       repository: { fullName: repo.fullName, defaultBranch: repo.defaultBranch },
       planStatus: run.planStatus,
+      planId: run.planId,
+      ciRunId: run.ciRunId,
+      outcome: run.outcome ? { outcome: run.outcome.outcome, reason: run.outcome.reason } : null,
       expiresAt: new Date(run.expiresAt).toISOString(),
     };
   }
 
   private openRun(user: MockUser, body: Record<string, unknown>): MockResponse {
-    const taskId = typeof body.taskId === "string" ? body.taskId : "";
+    const taskId = typeof body.taskId === "string" || typeof body.taskId === "number" ? String(body.taskId) : "";
     const mode = body.mode === "plan" ? "plan" : body.mode === "ci_fix" ? "ci_fix" : "code";
     const found = this.findCard(user, taskId);
     if (!found) return error(404, "not_found");
@@ -462,6 +531,7 @@ export class MockOrqea {
   }
 
   private finish(run: MockRun, body: Record<string, unknown>): MockResponse {
+    if (this.expireIfNeeded(run)) return error(409, "RUN_EXPIRED", "plafond de temps du run atteint");
     if (run.status !== "open") return error(409, "RUN_CLOSED", "run terminé");
     const outcome = body.outcome;
     if (outcome !== "succeeded" && outcome !== "partial" && outcome !== "cap_reached") {
@@ -477,6 +547,7 @@ export class MockOrqea {
 
   private savePlan(user: MockUser, run: MockRun, body: Record<string, unknown>): MockResponse {
     if (run.mode !== "plan") return error(409, "INVALID_STATE", "run de code");
+    if (this.expireIfNeeded(run)) return error(409, "RUN_EXPIRED", "plafond de temps du run atteint");
     if (run.status !== "open") return error(409, "RUN_CLOSED", "run terminé");
     const text = typeof body.plan === "string" ? body.plan : "";
     const questions = Array.isArray(body.questions) ? body.questions.filter((q): q is string => typeof q === "string") : [];
@@ -592,15 +663,15 @@ export class MockOrqea {
     }
     if (delegation) {
       // SEC-14 : la délégation doit viser Castor, autoriser cette écriture, ce dépôt et cette branche agent/*.
-      const scope = delegation.scope;
+      const pattern = delegation.branchPattern;
       const allowed =
         delegation.agentId === "castor" &&
-        delegation.writesWithoutConfirmation.includes("castor.push_ci_fix") &&
-        scope !== null &&
-        scope.repositories.includes(repo.fullName) &&
-        scope.branches.length > 0 &&
-        scope.branches.every((pattern) => pattern.startsWith("agent/") && pattern !== "agent/") &&
-        scope.branches.some((pattern) => (pattern.endsWith("*") ? run.branch.startsWith(pattern.slice(0, -1)) : run.branch === pattern));
+        delegation.writesWithoutConfirmation.includes("push_ci_fix") &&
+        delegation.repo === repo.fullName &&
+        pattern !== null &&
+        pattern.startsWith("agent/") &&
+        pattern !== "agent/" &&
+        (pattern.endsWith("*") ? run.branch.startsWith(pattern.slice(0, -1)) : run.branch === pattern);
       if (!allowed) return error(403, "DELEGATION_FORBIDDEN", "délégation insuffisante pour pousser cette correction");
     }
     if (body.ciRunId !== run.ciRunId) return error(409, "CI_RUN_MISMATCH", "autre run de CI");
@@ -650,7 +721,7 @@ export class MockOrqea {
         try {
           body = raw ? (JSON.parse(raw) as unknown) : undefined;
         } catch {
-          res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: { code: "INVALID_JSON" } }));
+          res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ code: "INVALID_JSON" }));
           return;
         }
         const request: MockRequest = {

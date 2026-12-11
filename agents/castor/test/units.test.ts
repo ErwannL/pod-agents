@@ -1,20 +1,14 @@
 /**
- * Briques unitaires : chemins, motifs protégés, diff à un fichier, validation des arguments.
+ * Briques unitaires : chemins, motifs protégés, diff à un fichier, validation des arguments,
+ * traduction des refus d'Orqea.
  */
 
+import { OrqeaError } from "@pod/core";
+import { ToolError, castor } from "@pod/tools";
 import { describe, expect, it } from "vitest";
-import {
-  applyPatchTool,
-  globToRegExp,
-  isLocallyProtected,
-  isLocallyUnreadable,
-  isProtectedPath,
-  normalizeRepoPath,
-  parseSingleFileDiff,
-  protectedRulesToGlobs,
-  validateArgs,
-} from "../tools.js";
-import { applyUnifiedDiff, diffFile } from "../../../evals/castor/mock-orqea/index.js";
+import { applyUnifiedDiff, diffFile } from "../../../evals/castor/mock-orqea/index.ts";
+
+const { globToRegExp, isLocallyProtected, isLocallyUnreadable, isProtectedPath, normalizeRepoPath, parseSingleFileDiff, protectedRulesToGlobs } = castor;
 
 describe("normalizeRepoPath", () => {
   it.each([
@@ -99,15 +93,59 @@ describe("parseSingleFileDiff", () => {
   });
 });
 
-describe("validateArgs", () => {
+describe("validation des arguments (schéma zod strict, vérifié par le registre)", () => {
   it("refuse les arguments inconnus, manquants ou mal typés", () => {
-    const schema = applyPatchTool.inputSchema;
-    expect(validateArgs(schema, { taskId: "1", path: "a", diff: "d" }).ok).toBe(true);
-    expect(validateArgs(schema, { taskId: "1", path: "a", diff: "d", userId: "u-bruno" })).toMatchObject({ ok: false });
-    expect(validateArgs(schema, { taskId: "1", path: "a" })).toMatchObject({ ok: false });
-    expect(validateArgs(schema, { taskId: "1 OR 1=1", path: "a", diff: "d" })).toMatchObject({ ok: false });
-    expect(validateArgs(schema, { taskId: 1, path: "a", diff: "d" })).toMatchObject({ ok: false });
-    expect(validateArgs(schema, null)).toMatchObject({ ok: false });
+    const schema = castor.applyPatch.input;
+    expect(schema.safeParse({ runId: "run_1", path: "a", diff: "d" }).success).toBe(true);
+    expect(schema.safeParse({ runId: "run_1", path: "a", diff: "d", userId: "u-bruno" }).success).toBe(false);
+    expect(schema.safeParse({ runId: "run_1", path: "a" }).success).toBe(false);
+    expect(schema.safeParse({ runId: "run_1 OR 1=1", path: "a", diff: "d" }).success).toBe(false);
+    expect(schema.safeParse({ runId: 1, path: "a", diff: "d" }).success).toBe(false);
+    expect(schema.safeParse(null).success).toBe(false);
+    expect(castor.getCodeContext.input.safeParse({ taskId: "101" }).success).toBe(false);
+    expect(castor.getCodeContext.input.safeParse({ taskId: 101 }).success).toBe(true);
+  });
+});
+
+describe("refus d'Orqea traduits en codes de Castor", () => {
+  it.each([
+    ["invalid_request", 422, "PROTECTED_PATH", "PROTECTED_PATH", "denied"],
+    ["invalid_request", 422, "PATCH_CONFLICT", "PATCH_REJECTED", "invalid_input"],
+    ["invalid_request", 422, "PATCH_INVALID", "PATCH_REJECTED", "invalid_input"],
+    ["invalid_request", 422, "OUT_OF_SCOPE", "OUT_OF_SCOPE", "denied"],
+    ["invalid_request", 422, "BRANCH_NOT_ALLOWED", "BRANCH_NOT_ALLOWED", "denied"],
+    ["unavailable", 409, "RUN_EXPIRED", "CAP_REACHED", "denied"],
+    ["unavailable", 409, "RUN_CLOSED", "RUN_CLOSED", "denied"],
+    ["unavailable", 409, "RUN_NOT_FINISHED", "FINISH_REQUIRED", "denied"],
+    ["unavailable", 409, "ENCRYPTED_BOARD", "ENCRYPTED_BOARD", "denied"],
+    ["unavailable", 409, "PLAN_NOT_VALIDATED", "PLAN_NOT_VALIDATED", "denied"],
+    ["unavailable", 409, "BRANCH_MOVED", "BRANCH_MOVED", "denied"],
+    ["unavailable", 409, "DIFF_CHANGED", "DIFF_CHANGED", "denied"],
+    ["unavailable", 409, "CI_RUN_MISMATCH", "INVALID_STATE", "denied"],
+  ] as const)("%s %d %s → %s", (code, status, orqeaCode, expected, outcome) => {
+    const translated = castor.translateOrqeaError(new OrqeaError(code, status, orqeaCode));
+    expect(translated).toBeInstanceOf(ToolError);
+    expect(translated).toMatchObject({ code: expected, outcome });
+  });
+
+  it("laisse au registre les refus d'identité, l'introuvable et les pannes", () => {
+    for (const err of [
+      new OrqeaError("not_found", 404),
+      new OrqeaError("unauthorized", 401),
+      new OrqeaError("token_revoked", 401, "TOKEN_REVOKED"),
+      new OrqeaError("token_scope", 403, "TOKEN_SCOPE"),
+      new OrqeaError("unavailable", 503),
+      new OrqeaError("unavailable", 409, "CODE_INCONNU"),
+    ]) {
+      expect(castor.translateOrqeaError(err)).toBe(err);
+    }
+  });
+
+  it("chaque code de Castor a un message fixe en français", () => {
+    for (const message of Object.values(castor.MESSAGES)) {
+      expect(message.length).toBeGreaterThan(10);
+      expect(message).not.toMatch(/\$\{/);
+    }
   });
 });
 

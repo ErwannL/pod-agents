@@ -1,16 +1,18 @@
 /**
- * Contrat avec Orqea (`docs/agents/castor-contrat-orqea.md`) : le tableau des routes du document,
- * les appels réels du client (`orqea-api.ts`) et les routes servies par le faux Orqea doivent
- * correspondre exactement. Un écart fait échouer ce test.
+ * Contrat avec Orqea (`docs/agents/castor-contrat-orqea.md`) : le tableau des routes du document, le
+ * catalogue du socle (`ORQEA_ROUTES`, clés `castor*`), les appels réels des outils et les routes
+ * servies par le faux Orqea doivent correspondre exactement. Un écart fait échouer ce test.
  */
 
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ORQEA_ROUTES, type OrqeaRoute } from "@pod/core";
+import type { Delegation } from "@pod/core";
+import { castor } from "@pod/tools";
 import { describe, expect, it } from "vitest";
-import { CastorOrqeaApi, FRONT_ROUTES, type OrqeaRequest, type OrqeaTransport } from "../tools.js";
-import { ALICE_POD_TOKEN, ALICE_SESSION_TOKEN, MockOrqea, standardData } from "../../../evals/castor/mock-orqea/index.js";
-import { bench, CI1_FIX_DIFF, createFileDiff, data } from "./helpers.js";
+import { ALICE_CI_DELEGATION_TOKEN, ALICE_SESSION_TOKEN, MockOrqea, standardData } from "../../../evals/castor/mock-orqea/index.ts";
+import { CI1_FIX_DIFF, bench, confirm, createFileDiff, data, openRun } from "./helpers.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..", "..");
@@ -22,7 +24,8 @@ interface DocRoute {
   path: string;
   query: string[];
   body: string[];
-  scope: "pod" | "session";
+  scope: string;
+  key: string | null;
 }
 
 function codes(cell: string): string[] {
@@ -31,7 +34,7 @@ function codes(cell: string): string[] {
 
 const ROUTES: DocRoute[] = doc
   .split("\n")
-  .map((line) => /^\| ([RF]\d+) \| (GET|POST) \| `([^`]+)` \| ([^|]*) \| ([^|]*) \| (pod|session) \|/.exec(line))
+  .map((line) => /^\| ([RF]\d+) \| (GET|POST) \| `([^`]+)` \| ([^|]*) \| ([^|]*) \| ([^|]+) \| ([^|]*) \|/.exec(line))
   .filter((match): match is RegExpExecArray => match !== null)
   .map((match) => ({
     id: match[1] as string,
@@ -39,177 +42,190 @@ const ROUTES: DocRoute[] = doc
     path: match[3] as string,
     query: codes(match[4] as string),
     body: codes(match[5] as string),
-    scope: match[6] as "pod" | "session",
+    scope: (match[6] as string).trim(),
+    key: codes(match[7] as string)[0] ?? null,
   }));
 
-const SENTINELS: [string, string][] = [
-  ["XTASKX", ":taskId"],
-  ["XRUNX", ":runId"],
-  ["XCIX", ":ciRunId"],
-];
+const CATALOG = ORQEA_ROUTES as Readonly<Record<string, OrqeaRoute>>;
+const CASTOR_KEYS = Object.keys(CATALOG).filter((key) => key.startsWith("castor"));
 
-function normalize(path: string): string {
-  return SENTINELS.reduce((value, [sentinel, name]) => value.split(sentinel).join(name), path);
+/** Chemin d'une requête ramené à la forme du document (`:taskId`, `:runId`, `:ciRunId`). */
+function templateOf(path: string): string {
+  return path
+    .replace(/^\/api\/mcp\/tasks\/[^/]+$/, "/api/mcp/tasks/:taskId")
+    .replace(/^\/api\/mcp\/castor\/tasks\/[^/]+\/context$/, "/api/mcp/castor/tasks/:taskId/context")
+    .replace(/^\/api\/mcp\/castor\/runs\/[^/]+/, "/api/mcp/castor/runs/:runId")
+    .replace(/^\/api\/mcp\/castor\/ci-runs\/[^/]+$/, "/api/mcp/castor/ci-runs/:ciRunId")
+    .replace(/^\/api\/agent-runs\/[^/]+\//, "/api/agent-runs/:runId/");
 }
 
-/** Tous les appels du client, avec des identifiants sentinelles. */
-async function clientCalls(): Promise<OrqeaRequest[]> {
-  const calls: OrqeaRequest[] = [];
-  const transport: OrqeaTransport = {
-    async request(request) {
-      calls.push(request);
-      return { status: 500, body: null };
-    },
+interface Recorded {
+  method: string;
+  path: string;
+  query: string[];
+  body: string[];
+}
+
+/** Faux Orqea dont chaque appel du client du socle est enregistré (méthode, chemin, noms des paramètres). */
+function recordingMock(): { mock: MockOrqea; calls: Recorded[] } {
+  const mock = new MockOrqea(standardData());
+  const calls: Recorded[] = [];
+  const inner = mock.fetch;
+  const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    const body = typeof init?.body === "string" && init.body ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+    calls.push({ method: init?.method ?? "GET", path: templateOf(url.pathname), query: [...url.searchParams.keys()].sort(), body: Object.keys(body).sort() });
+    return inner(input, init);
   };
-  const api = new CastorOrqeaApi(transport);
-  await api.getTask("XTASKX");
-  await api.openRun({ taskId: "XTASKX", mode: "code", planId: "plan" });
-  await api.openRun({ taskId: "XTASKX", mode: "ci_fix", ciRunId: "XCIX" });
-  await api.getRun("XRUNX");
-  await api.listTree("XRUNX", { path: "", depth: 2 });
-  await api.readFile("XRUNX", { path: "a", startLine: 1, endLine: 2 });
-  await api.searchRepo("XRUNX", { query: "q", path: "", limit: 5 });
-  await api.applyPatch("XRUNX", { path: "a", diff: "d" });
-  await api.getDiff("XRUNX");
-  await api.finishRun("XRUNX", { outcome: "succeeded", reason: "finished", summary: "s" });
-  await api.savePlan("XRUNX", { plan: "p", questions: [] });
-  await api.getCiRun("XTASKX", "XCIX");
-  return calls;
+  Object.defineProperty(mock, "fetch", { value: fetch });
+  return { mock, calls };
+}
+
+const DELEGATION: Delegation = {
+  id: "d-alice-ci",
+  agentId: "castor",
+  boardIds: ["b-shop"],
+  tools: castor.castorToolNames({ planFirst: true, ciRepair: true }),
+  writesWithoutConfirmation: ["push_ci_fix"],
+  repo: "acme/shop",
+  branchPattern: "agent/*",
+};
+
+/** Parcours complet (V1, V2, V3, poussée déléguée) par les outils : toutes les routes du contrat. */
+async function fullTour() {
+  const { mock, calls } = recordingMock();
+  const env = { CASTOR_PLAN_FIRST: "on", CASTOR_CI_REPAIR: "on" };
+  const b = bench({ mock, env });
+
+  // V2 puis V1 : plan proposé, validé par le front, puis code et PR.
+  data(await b.call("get_task", { taskId: 101 }));
+  data(await b.call("get_code_context", { taskId: 101 }));
+  const planRun = await openRun(b, 101);
+  const plan = await b.call("propose_code_plan", { runId: planRun, plan: "1. Ajouter l'export.", questions: ["Virgule ?"] });
+  data(await b.call("finish_run", { runId: planRun, summary: "Plan.", status: "complete" }));
+  if (!plan.proposal) throw new Error("plan absent");
+  expect((await confirm(b, ALICE_SESSION_TOKEN, plan.proposal)).status).toBe(200);
+  const codeRun = await openRun(b, 101);
+  data(await b.call("list_tree", { runId: codeRun }));
+  data(await b.call("read_file", { runId: codeRun, path: "src/orders.js", startLine: 1, endLine: 10 }));
+  data(await b.call("search_repo", { runId: codeRun, query: "listOrders", path: "src" }));
+  data(await b.call("apply_patch", { runId: codeRun, path: "src/a.js", diff: createFileDiff("src/a.js", ["export const a = 1;"]) }));
+  data(await b.call("finish_run", { runId: codeRun, summary: "Fait.", status: "complete" }));
+  const pr = await b.call("propose_pull_request", { runId: codeRun, title: "Ajoute a", body: "Ajoute a." });
+  if (!pr.proposal) throw new Error("PR absente");
+  expect((await confirm(b, ALICE_SESSION_TOKEN, pr.proposal)).status).toBe(201);
+
+  // V3 confirmée : correction proposée, poussée par le front.
+  data(await b.call("get_ci_run", { taskId: 101, ciRunId: "ci-1" }));
+  const fixRun = await openRun(b, 101, "ci-1");
+  data(await b.call("apply_patch", { runId: fixRun, path: "src/orders.js", diff: CI1_FIX_DIFF }));
+  data(await b.call("finish_run", { runId: fixRun, summary: "Lint.", status: "complete" }));
+  const fix = await b.call("propose_ci_fix", { runId: fixRun, commitMessage: "fix(lint): espaces en fin de ligne" });
+  if (!fix.proposal) throw new Error("correction absente");
+
+  // V3 déléguée : la même correction, poussée par l'outil délégué.
+  const delegated = bench({ mock, env, token: ALICE_CI_DELEGATION_TOKEN, trigger: "event", delegation: DELEGATION });
+  data(await delegated.call("push_ci_fix", { runId: fixRun, commitMessage: "fix(lint): espaces en fin de ligne" }));
+
+  return { mock, calls, proposals: [pr.proposal, plan.proposal, fix.proposal] };
 }
 
 describe("contrat avec Orqea", () => {
   it("le document décrit chaque route une seule fois", () => {
-    expect(ROUTES.length).toBeGreaterThanOrEqual(14);
+    expect(ROUTES.length).toBe(15);
     expect(new Set(ROUTES.map((route) => route.id)).size).toBe(ROUTES.length);
     expect(new Set(ROUTES.map((route) => `${route.method} ${route.path}`)).size).toBe(ROUTES.length);
   });
 
-  it("les routes `pod` du document sont exactement celles qu'appelle le client, avec les mêmes paramètres", async () => {
-    // Un même chemin peut être appelé avec plusieurs corps (R2 : code, plan, ci_fix) : on réunit leurs champs.
-    const merged = new Map<string, { method: string; path: string; query: Set<string>; body: Set<string> }>();
-    for (const call of await clientCalls()) {
-      const path = normalize(call.path);
-      const key = `${call.method} ${path}`;
-      const entry = merged.get(key) ?? { method: call.method, path, query: new Set<string>(), body: new Set<string>() };
-      for (const name of Object.keys(call.query ?? {})) entry.query.add(name);
-      if (call.body !== null && typeof call.body === "object") for (const name of Object.keys(call.body)) entry.body.add(name);
+  it("chaque clé `castor*` du catalogue du socle est au document, avec la même méthode, le même chemin et les mêmes paramètres", () => {
+    const documented = ROUTES.filter((route) => route.key?.startsWith("castor")).map((route) => route.key);
+    expect([...documented].sort()).toEqual([...CASTOR_KEYS].sort());
+    for (const route of ROUTES.filter((candidate) => candidate.key !== null)) {
+      const entry = CATALOG[route.key as string];
+      if (!entry) throw new Error(`${route.id} : clé ${String(route.key)} absente du catalogue`);
+      expect({ method: entry.method, path: entry.path, query: [...entry.query].sort() }, route.id).toEqual({
+        method: route.method,
+        path: route.path,
+        query: route.query,
+      });
+    }
+  });
+
+  it("drapeaux du catalogue : lectures `tool`, copie de travail `workspaceWrite`, F3 seule `delegatedWrite`", () => {
+    for (const key of CASTOR_KEYS) {
+      const entry = CATALOG[key] as OrqeaRoute;
+      if (entry.method === "GET") expect({ key, tool: entry.tool, workspace: entry.workspaceWrite, delegated: entry.delegatedWrite }).toEqual({ key, tool: true, workspace: undefined, delegated: undefined });
+      else if (key === "castorPushCiFix") expect({ tool: entry.tool, workspace: entry.workspaceWrite, delegated: entry.delegatedWrite }).toEqual({ tool: false, workspace: undefined, delegated: true });
+      else expect({ key, tool: entry.tool, workspace: entry.workspaceWrite, delegated: entry.delegatedWrite }).toEqual({ key, tool: false, workspace: true, delegated: undefined });
+    }
+    // F1 et F2 ne sont jamais appelées par le Pod : elles ne sont pas au catalogue.
+    for (const route of ROUTES.filter((candidate) => candidate.id === "F1" || candidate.id === "F2")) {
+      expect(route.key).toBeNull();
+      expect(Object.values(CATALOG).some((entry) => entry.path === route.path)).toBe(false);
+    }
+  });
+
+  it("les appels réels des outils suivent le document (paramètres de requête et champs du corps)", async () => {
+    const { calls } = await fullTour();
+    const merged = new Map<string, { query: Set<string>; body: Set<string> }>();
+    for (const call of calls) {
+      const key = `${call.method} ${call.path}`;
+      const entry = merged.get(key) ?? { query: new Set<string>(), body: new Set<string>() };
+      for (const name of call.query) entry.query.add(name);
+      for (const name of call.body) entry.body.add(name);
       merged.set(key, entry);
     }
-    const fromClient = [...merged.values()]
-      .map(({ method, path, query, body }) => ({ method, path, query: [...query].sort(), body: [...body].sort() }))
-      .sort((a, b) => `${a.method} ${a.path}`.localeCompare(`${b.method} ${b.path}`));
-    const fromDoc = ROUTES.filter((route) => route.scope === "pod")
-      .map(({ method, path, query, body }) => ({ method, path, query, body }))
-      .sort((a, b) => `${a.method} ${a.path}`.localeCompare(`${b.method} ${b.path}`));
-    expect(fromClient).toEqual(fromDoc);
+    const pod = ROUTES.filter((route) => route.key !== null);
+    expect([...merged.keys()].sort()).toEqual(pod.map((route) => `${route.method} ${route.path}`).sort());
+    for (const route of pod) {
+      const seen = merged.get(`${route.method} ${route.path}`);
+      // Les paramètres facultatifs (R2 : planId, ciRunId) sont réunis sur tout le parcours.
+      expect({ id: route.id, query: [...(seen?.query ?? [])].sort(), body: [...(seen?.body ?? [])].sort() }).toEqual({
+        id: route.id,
+        query: route.query,
+        body: route.body,
+      });
+    }
   });
 
   it("les routes `session` du document sont celles des propositions, avec les mêmes corps", async () => {
-    const frontPaths = [FRONT_ROUTES.createPullRequest("XRUNX"), FRONT_ROUTES.validatePlan("XRUNX"), FRONT_ROUTES.pushCiFix("XRUNX")]
-      .map(normalize)
-      .sort();
-    const sessionRoutes = ROUTES.filter((route) => route.scope === "session");
-    expect(sessionRoutes.map((route) => route.path).sort()).toEqual(frontPaths);
-    for (const route of sessionRoutes) expect(route.method).toBe("POST");
-
-    // Corps réels des propositions : PR (V1), plan (V2) et correction de CI (V3).
-    const pr = bench();
-    data(await pr.call("apply_patch", { taskId: "101", path: "src/a.js", diff: createFileDiff("src/a.js", ["a"]) }));
-    data(await pr.call("finish", { taskId: "101", summary: "a", status: "complete" }));
-    const proposedPr = await pr.call("propose_pull_request", { taskId: "101", title: "Ajoute a", body: "a" });
-    const plan = bench({ env: { CASTOR_PLAN_FIRST: "on" } });
-    const proposedPlan = await plan.call("propose_code_plan", { taskId: "101", plan: "Plan" });
-    const fix = bench({ env: { CASTOR_CI_REPAIR: "on" } });
-    data(await fix.call("get_ci_run", { taskId: "101", ciRunId: "ci-1" }));
-    data(await fix.call("apply_patch", { taskId: "101", path: "src/orders.js", diff: CI1_FIX_DIFF }));
-    data(await fix.call("finish", { taskId: "101", summary: "Lint réparé.", status: "complete" }));
-    const proposedFix = await fix.call("propose_ci_fix", { taskId: "101", commitMessage: "fix(lint): espaces en fin de ligne" });
-    const proposals = [proposedPr, proposedPlan, proposedFix].map((result) => {
-      if (!result.ok || !result.proposal) throw new Error(`proposition absente : ${JSON.stringify(result)}`);
-      return result.proposal;
-    });
-    const bodies = new Map(
-      proposals.map((proposal) => [normalize(proposal.call.path.replace(/run_\d+/, "XRUNX")), Object.keys(proposal.call.body).sort()]),
-    );
-    for (const route of sessionRoutes) expect(bodies.get(route.path), route.id).toEqual(route.body);
+    const { proposals } = await fullTour();
+    const bodies = new Map(proposals.map((proposal) => [templateOf(proposal.call.path), Object.keys(proposal.call.body ?? {}).sort()]));
+    const session = ROUTES.filter((route) => route.scope.startsWith("session"));
+    expect(session.map((route) => route.id)).toEqual(["F1", "F2", "F3"]);
+    expect([...bodies.keys()].sort()).toEqual(session.map((route) => route.path).sort());
+    for (const route of session) {
+      expect(route.method).toBe("POST");
+      expect(bodies.get(route.path), route.id).toEqual(route.body);
+    }
+    const operations = [castor.OPEN_PULL_REQUEST, castor.VALIDATE_PLAN, castor.PUSH_CI_FIX];
+    expect(operations.map((operation) => operation.path).sort()).toEqual(session.map((route) => route.path).sort());
   });
 
-  it("le faux Orqea sert chaque route du document avec un succès, et rien d'autre", async () => {
-    const mock = new MockOrqea(standardData());
-    const pod = new CastorOrqeaApi(mock.transportFor(ALICE_POD_TOKEN));
-    const front = mock.transportFor(ALICE_SESSION_TOKEN);
-    const statuses: number[] = [];
-    const expectOk = <T extends { ok: boolean; status: number }>(result: T): T => {
-      expect(result.ok, JSON.stringify(result)).toBe(true);
-      statuses.push(result.status);
-      return result;
-    };
-
-    expectOk(await pod.getTask("101"));
-    const opened = expectOk(await pod.openRun({ taskId: "101", mode: "code" }));
-    if (!opened.ok) throw new Error("run absent");
-    const runId = opened.value.id;
-    expectOk(await pod.getRun(runId));
-    expectOk(await pod.listTree(runId, { path: "", depth: 2 }));
-    expectOk(await pod.readFile(runId, { path: "src/orders.js", startLine: 1, endLine: 10 }));
-    expectOk(await pod.searchRepo(runId, { query: "listOrders", path: "", limit: 5 }));
-    expectOk(await pod.applyPatch(runId, { path: "src/a.js", diff: createFileDiff("src/a.js", ["a"]) }));
-    const diff = expectOk(await pod.getDiff(runId));
-    expectOk(await pod.finishRun(runId, { outcome: "succeeded", reason: "finished", summary: "s" }));
-    expectOk(await pod.getCiRun("101", "ci-1"));
-    const created = await front.request({
-      method: "POST",
-      path: FRONT_ROUTES.createPullRequest(runId),
-      body: { title: "t", body: "b", diffDigest: diff.ok ? diff.value.digest : "" },
-    });
-    expect(created.status).toBe(201);
-
-    const planRun = expectOk(await pod.openRun({ taskId: "103", mode: "plan" }));
-    if (!planRun.ok) throw new Error("run de plan absent");
-    const saved = expectOk(await pod.savePlan(planRun.value.id, { plan: "p", questions: [] }));
-    if (!saved.ok) throw new Error("plan absent");
-    const validated = await front.request({
-      method: "POST",
-      path: FRONT_ROUTES.validatePlan(planRun.value.id),
-      body: { planId: saved.value.planId, planDigest: saved.value.digest },
-    });
-    expect(validated.status).toBe(200);
-
-    const fixRun = expectOk(await pod.openRun({ taskId: "101", mode: "ci_fix", ciRunId: "ci-1" }));
-    if (!fixRun.ok) throw new Error("run de réparation absent");
-    expectOk(await pod.applyPatch(fixRun.value.id, { path: "src/orders.js", diff: CI1_FIX_DIFF }));
-    const fixDiff = expectOk(await pod.getDiff(fixRun.value.id));
-    expectOk(await pod.finishRun(fixRun.value.id, { outcome: "succeeded", reason: "finished", summary: "s" }));
-    const pushed = await front.request({
-      method: "POST",
-      path: FRONT_ROUTES.pushCiFix(fixRun.value.id),
-      body: { ciRunId: "ci-1", diffDigest: fixDiff.ok ? fixDiff.value.digest : "", commitMessage: "fix(lint): espaces" },
-    });
-    expect(pushed.status).toBe(201);
-
-    const served = new Set(
-      mock.state.requests.map((request) => {
-        const path = request.path
-          .replace(/\/runs\/run_\d+/, "/runs/:runId")
-          .replace(/\/agent-runs\/run_\d+/, "/agent-runs/:runId")
-          .replace(/\/tasks\/\d+$/, "/tasks/:taskId")
-          .replace(/\/ci-runs\/[^/]+$/, "/ci-runs/:ciRunId");
-        return `${request.method} ${path}`;
-      }),
-    );
+  it("le faux Orqea sert chaque route du document, et rien d'autre", async () => {
+    const { mock } = await fullTour();
+    const served = new Set(mock.state.requests.map((request) => `${request.method} ${templateOf(request.path)}`));
     expect([...served].sort()).toEqual(ROUTES.map((route) => `${route.method} ${route.path}`).sort());
-    for (const status of statuses) expect(status === 200 || status === 201).toBe(true);
+    expect(mock.state.pullRequests).toHaveLength(1);
+    expect(mock.state.pushes).toEqual([expect.objectContaining({ via: "delegation" })]);
   });
 
-  it("chaque code d'erreur du faux Orqea et du client est documenté", () => {
+  it("chaque code d'erreur du faux Orqea et chaque code traduit par Castor est documenté", () => {
     const server = readFileSync(join(root, "evals", "castor", "mock-orqea", "server.ts"), "utf8");
-    const served = [...server.matchAll(/error\((\d{3}), "([A-Za-z_]+)"/g)].map((match) => `${match[1]} ${match[2]}`);
+    const served = [...server.matchAll(/error\((\d{3}), "([A-Za-z_]+)"/g)]
+      .map((match) => `${match[1]} ${match[2]}`)
+      .filter((code) => !code.startsWith("404"));
     expect(served.length).toBeGreaterThan(10);
     for (const code of new Set(served)) expect(doc, code).toContain(code);
 
-    const common = readFileSync(join(root, "packages", "tools", "src", "castor", "tools", "common.ts"), "utf8");
-    const handled = [...common.matchAll(/case "([A-Z_]+)":/g)].map((match) => match[1] as string).filter((code) => !code.startsWith("HTTP_"));
-    for (const code of handled) expect(doc, code).toContain(code);
+    const errors = readFileSync(join(root, "packages", "tools", "src", "castor", "errors.ts"), "utf8");
+    const translated = /const ORQEA_CODES[\s\S]*?\n\};/.exec(errors)?.[0] ?? "";
+    const orqeaCodes = [...translated.matchAll(/^ {2}([A-Z_]+): \{ code: "([A-Z_]+)"/gm)];
+    expect(orqeaCodes.length).toBeGreaterThan(10);
+    for (const [, from, to] of orqeaCodes) {
+      expect(doc, from).toContain(`\`${from as string}\``);
+      expect(doc, to).toContain(`\`${to as string}\``);
+    }
   });
 
   it("aucune route ne prend d'identifiant d'utilisateur, de propriétaire ou de jeton", () => {

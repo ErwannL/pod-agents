@@ -20,6 +20,7 @@
     "test": "vitest run",
     "test:isolation": "vitest run --project isolation",
     "eval:kea": "vitest run --config vitest.eval.config.ts evals/kea",
+    "eval:castor": "vitest run --config vitest.eval.config.ts evals/castor",
     "start": "node --disable-warning=ExperimentalWarning gateway/src/main.ts",
     "check": "npm run lint && npm run typecheck && npm test"
   },

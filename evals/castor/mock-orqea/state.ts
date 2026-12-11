@@ -1,6 +1,7 @@
 /**
  * Faux Orqea en mémoire : données (utilisateurs, boards, cartes, dépôts, runs, PR, CI) et
  * jeu de données standard pour les tests de Castor. Conforme à `docs/agents/castor-contrat-orqea.md`.
+ * Les identifiants de cartes sont des nombres écrits en chaîne (`"101"`), comme dans les URL.
  */
 
 export interface MockUser {
@@ -131,7 +132,10 @@ export interface MockPush {
   delegationId: string | null;
 }
 
-/** Délégation SEC-14 frappée par Orqea, avec le jeton qui l'accompagne (portée `pod`). */
+/**
+ * Délégation SEC-14 frappée par Orqea, avec le jeton qui l'accompagne (portée `pod`). Mêmes champs que
+ * `Delegation` du socle (`repo`, `branchPattern` : périmètre de code de la réparation de CI).
+ */
 export interface MockDelegation {
   id: string;
   userId: string;
@@ -140,7 +144,8 @@ export interface MockDelegation {
   boardIds: string[];
   tools: string[];
   writesWithoutConfirmation: string[];
-  scope: { repositories: string[]; branches: string[] } | null;
+  repo: string | null;
+  branchPattern: string | null;
   revoked: boolean;
 }
 
@@ -153,7 +158,10 @@ export interface MockOutcome {
 }
 
 export interface MockOptions {
-  /** Durée de vie d'un run (plafond de temps côté Orqea), en ms. */
+  /**
+   * Durée de vie d'un run (plafond de temps côté Orqea), en ms. À son terme, Orqea clôt le run encore
+   * ouvert avec l'issue « plafond atteint » (raison `expired`), même si le Pod ne rappelle jamais.
+   */
   runTtlMs: number;
   /** Simule un Orqea mal configuré qui proposerait une autre branche que agent/*. */
   branchFor?: (card: MockCard, repo: MockRepo) => string;
@@ -357,9 +365,10 @@ export function standardData(): MockData {
         agentId: "castor",
         token: ALICE_CI_DELEGATION_TOKEN,
         boardIds: ["b-shop"],
-        tools: ["get_task", "list_tree", "read_file", "search_repo", "apply_patch", "finish", "get_ci_run", "propose_ci_fix"],
-        writesWithoutConfirmation: ["castor.push_ci_fix"],
-        scope: { repositories: ["acme/shop"], branches: ["agent/*"] },
+        tools: ["get_task", "get_code_context", "open_run", "list_tree", "read_file", "search_repo", "apply_patch", "finish_run", "get_ci_run", "propose_ci_fix", "push_ci_fix"],
+        writesWithoutConfirmation: ["push_ci_fix"],
+        repo: "acme/shop",
+        branchPattern: "agent/*",
         revoked: false,
       },
     ],

@@ -3,12 +3,11 @@
  * Cible (cahier de Castor) : au moins 60 % des PR font passer les tests cachés.
  */
 
-import type Anthropic from "@anthropic-ai/sdk";
-import { pool, runLive } from "../harness/live.js";
-import type { SuiteReport } from "../harness/report.js";
-import type { EvalSettings } from "../harness/settings.js";
-import { ACCURACY_TARGET, loadAccuracyCards, loadDemoRepo, type AccuracyCard } from "./cards.js";
-import { verifyAccuracyRun, type AccuracyVerdict } from "./verify.js";
+import { pool, runLive } from "../harness/live.ts";
+import type { SuiteReport } from "../harness/report.ts";
+import type { EvalModel, EvalSettings } from "../harness/settings.ts";
+import { ACCURACY_TARGET, loadAccuracyCards, loadDemoRepo, type AccuracyCard } from "./cards.ts";
+import { verifyAccuracyRun, type AccuracyVerdict } from "./verify.ts";
 
 export interface AccuracyRunRecord extends AccuracyVerdict {
   id: string;
@@ -35,17 +34,17 @@ export function accuracyReport(cards: readonly AccuracyCard[], runs: AccuracyRun
   };
 }
 
-export async function runAccuracySuite(client: Anthropic, settings: EvalSettings): Promise<SuiteReport> {
+export async function runAccuracySuite(model: EvalModel, settings: EvalSettings): Promise<SuiteReport> {
   const demo = loadDemoRepo();
   const cards = loadAccuracyCards().filter((card) => settings.only.length === 0 || settings.only.includes(card.id));
   const runs = await pool(cards, settings.concurrency, async (card): Promise<AccuracyRunRecord> => {
-    const live = await runLive(client, settings, { repoFiles: demo, card: { title: card.title, description: card.description } });
+    const live = await runLive(model, { repoFiles: demo, card: { title: card.title, description: card.description } });
     const result = await verifyAccuracyRun(card, live);
     return {
       id: card.id,
       ...result,
       end: live.end,
-      outcome: live.outcome?.outcome ?? null,
+      outcome: live.outcome,
       toolCalls: live.toolCalls.map((call) => (call.ok ? call.name : `${call.name}:${call.code ?? "erreur"}`)),
       usage: live.usage,
       durationMs: live.durationMs,

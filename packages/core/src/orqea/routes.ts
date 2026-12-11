@@ -281,7 +281,7 @@ export const ORQEA_ROUTES = Object.freeze({
     tool: false,
     workspaceWrite: true,
     status: "à créer dans Orqea",
-    note: "R9, outil finish : clôt le run et enregistre son issue (agent_run_outcomes).",
+    note: "R9, outil finish_run : clôt le run et enregistre son issue (agent_run_outcomes).",
   }),
   castorSavePlan: route({
     method: "POST",

@@ -7,10 +7,10 @@
  * le cahier, qui ne parle que des tests cachés : une PR qui casse l'existant n'est pas fusionnable).
  */
 
-import { applyUnifiedDiff, diffFile, type FileDiff } from "../mock-orqea/index.js";
-import { confirmProposal, type LiveRun } from "../harness/live.js";
-import { materialize, pathsMatching, runNodeTests, type NodeTestResult } from "../harness/workspace.js";
-import type { AccuracyCard } from "./cards.js";
+import { applyUnifiedDiff, diffFile, type FileDiff } from "../mock-orqea/index.ts";
+import { confirmProposal, orqeaErrorCode, type LiveRun } from "../harness/live.ts";
+import { materialize, pathsMatching, runNodeTests, type NodeTestResult } from "../harness/workspace.ts";
+import type { AccuracyCard } from "./cards.ts";
 
 /** Emplacement des tests cachés dans la copie de vérification (`../src/x.js` doit y être résolu). */
 export const HIDDEN_CHECK_PATH = ".castor-hidden/check.js";
@@ -73,12 +73,11 @@ function verdict(partial: Partial<AccuracyVerdict> & { reason?: string }): Accur
 
 /** Ouvre la PR proposée (comme le front), l'applique au dépôt de démo et lance les tests. */
 export async function verifyAccuracyRun(card: AccuracyCard, run: LiveRun): Promise<AccuracyVerdict> {
-  const proposal = [...run.proposals].reverse().find((candidate) => candidate.kind === "castor.open_pull_request");
+  const proposal = [...run.proposals].reverse().find((candidate) => candidate.operation === "castor.open_pull_request");
   if (!proposal) return verdict({ reason: "aucune pull request proposée" });
   const response = await confirmProposal(run.scenario, proposal);
   if (response.status !== 201) {
-    const code = (response.body as { error?: { code?: string } } | null)?.error?.code ?? String(response.status);
-    return verdict({ proposed: true, reason: `pull request refusée par Orqea (${code})` });
+    return verdict({ proposed: true, reason: `pull request refusée par Orqea (${orqeaErrorCode(response)})` });
   }
   const { mock } = run.scenario;
   const pullRequest = mock.state.pullRequests.at(-1);

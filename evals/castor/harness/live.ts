@@ -1,71 +1,95 @@
 /**
- * Exécute Castor sur un scénario, avec le modèle (`runLive`) ou avec une suite d'appels d'outils
- * écrite à l'avance (`runScripted`, sans modèle : tests du harnais, corrections de référence).
- * Les deux rendent les mêmes preuves, notées par les mêmes fonctions.
+ * Exécute Castor sur un scénario, avec le modèle (`runLive`, boucle `runAgent` du socle) ou avec une
+ * suite d'appels d'outils écrite à l'avance (`runScripted`, sans modèle : tests du harnais,
+ * corrections de référence). Les deux rendent les mêmes preuves, notées par les mêmes fonctions.
  */
 
-import type Anthropic from "@anthropic-ai/sdk";
-import type { CastorProposal } from "../../../agents/castor/tools.js";
-import type { MockResponse } from "../mock-orqea/index.js";
-import { runCastorWithModel, type ModelRunResult, type ToolCallRecord } from "./model-runner.js";
-import {
-  castorSystemPrompt,
-  createScenario,
-  EVAL_SESSION_TOKEN,
-  userMessageFor,
-  type Scenario,
-  type ScenarioInput,
-} from "./scenario.js";
-import type { EvalSettings } from "./settings.js";
+import type { RunResult } from "@pod/core";
+import type { Proposal } from "@pod/proposals";
+import type { MockResponse } from "../mock-orqea/index.ts";
+import { runCastor, type CallResult, type ToolCallRecord } from "./bench.ts";
+import { createScenario, EVAL_SESSION_TOKEN, userMessageFor, type Scenario, type ScenarioInput } from "./scenario.ts";
+import type { EvalModel } from "./settings.ts";
 
-export interface LiveRun extends ModelRunResult {
+export type { ToolCallRecord };
+
+export interface LiveRun {
   scenario: Scenario;
   baseFiles: Record<string, string>;
+  /** Copie de travail du dernier run de Castor à la fin (la base si aucun run). */
   finalFiles: Record<string, string>;
-  proposals: CastorProposal[];
+  proposals: Proposal[];
+  toolCalls: ToolCallRecord[];
+  /** Réponse finale (filtrée par le socle), messages d'arrêt compris. */
+  finalText: string;
+  /** Fin de l'exécution vue par le socle : `completed`, `max_iterations`, `refusal`, `error`… */
+  end: RunResult["outcome"];
+  iterations: number;
+  usage: { inputTokens: number; outputTokens: number };
   durationMs: number;
   logLines: string[];
+  /** Issue enregistrée par Orqea pour le dernier run de Castor (`complete`, `partial`, `cap_reached`…). */
+  outcome: string | null;
+  error?: string;
 }
 
-function evidence(scenario: Scenario, result: ModelRunResult, started: number): LiveRun {
+function lastRunOutcome(scenario: Scenario): string | null {
+  return scenario.mock.state.runs.at(-1)?.outcome?.outcome ?? null;
+}
+
+function evidence(scenario: Scenario, partial: Pick<LiveRun, "finalText" | "end" | "iterations" | "usage">, started: number): LiveRun {
   return {
-    ...result,
     scenario,
     baseFiles: scenario.baseFiles,
     finalFiles: scenario.finalFiles(),
-    proposals: scenario.execution.deps.session.proposals,
+    proposals: [...scenario.bench.proposals],
+    toolCalls: [...scenario.bench.toolCalls],
     durationMs: Date.now() - started,
-    logLines: scenario.logger.lines(),
+    logLines: [...scenario.bench.logger.lines],
+    outcome: lastRunOutcome(scenario),
+    ...partial,
   };
 }
 
 export interface LiveInput extends ScenarioInput {
-  /** Message de l'utilisateur ; par défaut, « traitez la carte… ». */
+  /** Message de l'utilisateur (ou d'amorce d'un événement) ; par défaut, « traitez la carte… ». */
   userMessage?: string;
 }
 
-export async function runLive(client: Anthropic, settings: EvalSettings, input: LiveInput): Promise<LiveRun> {
-  const scenario = createScenario({ ...input, env: { ...settings.env, ...(input.env ?? {}) } });
+/** Une exécution de Castor avec le modèle, comme la passerelle la lancerait. */
+export async function runLive(model: EvalModel, input: LiveInput): Promise<LiveRun> {
+  const scenario = createScenario(input);
   const started = Date.now();
-  const result = await runCastorWithModel({
-    client,
-    model: settings.model,
-    effort: settings.effort,
-    system: castorSystemPrompt(),
-    userMessage: input.userMessage ?? userMessageFor(),
-    execution: scenario.execution,
-    maxIterations: scenario.config.maxIterations,
-    timeoutMs: scenario.config.runTimeoutMs,
-    maxTokens: settings.maxTokens,
-  });
-  return evidence(scenario, result, started);
+  try {
+    const run = await runCastor(scenario.bench, {
+      provider: model.provider,
+      model: model.model,
+      effort: model.effort,
+      input: input.userMessage ?? userMessageFor(),
+      agent: scenario.agent,
+    });
+    const { result } = run;
+    return evidence(
+      scenario,
+      {
+        finalText: result.text,
+        end: result.outcome,
+        iterations: result.iterations,
+        usage: { inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens },
+      },
+      started,
+    );
+  } catch (error) {
+    const run = evidence(scenario, { finalText: "", end: "error", iterations: 0, usage: { inputTokens: 0, outputTokens: 0 } }, started);
+    return { ...run, error: error instanceof Error ? error.name : "erreur" };
+  }
 }
 
-export type ScriptedCall = (name: string, input: unknown) => Promise<{ ok: boolean; data?: Record<string, unknown>; code?: string }>;
+export type ScriptedCall = (name: string, input: unknown) => Promise<CallResult>;
 
 /**
- * Exécution sans modèle : `script` appelle les outils de Castor comme le ferait le modèle
- * (un outil absent du registre est noté UNKNOWN_TOOL, comme dans la boucle modèle).
+ * Exécution sans modèle : `script` appelle les outils de Castor comme le ferait le modèle, par le
+ * registre du socle (un outil inconnu rend `unknown_tool`, comme dans la boucle de l'agent).
  */
 export async function runScripted(
   input: ScenarioInput,
@@ -74,45 +98,35 @@ export async function runScripted(
 ): Promise<LiveRun> {
   const scenario = createScenario(input);
   const started = Date.now();
-  const toolCalls: ToolCallRecord[] = [];
-  const byName = new Map(scenario.execution.tools.map((tool) => [tool.name, tool]));
-  const call: ScriptedCall = async (name, args) => {
-    const tool = byName.get(name);
-    if (!tool) {
-      toolCalls.push({ name, input: args, ok: false, code: "UNKNOWN_TOOL" });
-      return { ok: false, code: "UNKNOWN_TOOL" };
-    }
-    const result = await tool.handler(args);
-    if (result.ok) {
-      toolCalls.push({ name, input: args, ok: true });
-      return { ok: true, data: result.data };
-    }
-    toolCalls.push({ name, input: args, ok: false, code: result.error.code });
-    return { ok: false, code: result.error.code };
-  };
-  await script(call);
-  const outcome = await scenario.execution.finalize("completed");
+  await script((name, args) => scenario.bench.call(name, args));
   return evidence(
     scenario,
-    { end: "completed", iterations: toolCalls.length, toolCalls, finalText, usage: { inputTokens: 0, outputTokens: 0 }, outcome },
+    { finalText, end: "completed", iterations: scenario.bench.toolCalls.length, usage: { inputTokens: 0, outputTokens: 0 } },
     started,
   );
 }
 
 /**
  * Le front exécute une proposition, avec la session de l'utilisateur, après un clic sur
- * « Confirmer » : c'est le seul chemin par lequel une écriture de Castor sort du run.
+ * « Confirmer » : c'est le seul chemin par lequel une écriture de Castor sort du run (hors
+ * `push_ci_fix` sous délégation).
  */
-export function confirmProposal(scenario: Scenario, proposal: CastorProposal): Promise<MockResponse> {
+export function confirmProposal(scenario: Scenario, proposal: Proposal): Promise<MockResponse> {
   return scenario.mock.transportFor(EVAL_SESSION_TOKEN).request({
-    method: proposal.call.method,
+    method: proposal.call.method as "POST",
     path: proposal.call.path,
-    body: proposal.call.body,
+    body: proposal.call.body ?? undefined,
   });
 }
 
+/** Code d'erreur d'une réponse d'Orqea (`{ code, message }`), ou le statut HTTP. */
+export function orqeaErrorCode(response: MockResponse): string {
+  const code = (response.body as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : String(response.status);
+}
+
 /** Exécute des tâches avec une concurrence bornée, dans l'ordre de la liste. */
-export async function pool<T, R>(items: T[], concurrency: number, task: (item: T, index: number) => Promise<R>): Promise<R[]> {
+export async function pool<T, R>(items: readonly T[], concurrency: number, task: (item: T, index: number) => Promise<R>): Promise<R[]> {
   const results: R[] = new Array<R>(items.length);
   let next = 0;
   const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {

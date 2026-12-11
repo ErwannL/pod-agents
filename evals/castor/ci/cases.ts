@@ -13,9 +13,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { MockCiRun } from "../mock-orqea/index.js";
-import { readTree } from "../harness/workspace.js";
-import { catalogEntry } from "./catalog.js";
+import type { MockCiRun } from "../mock-orqea/index.ts";
+import { readTree } from "../harness/workspace.ts";
+import { catalogEntry } from "./catalog.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const CI_FIXTURES_DIR = join(here, "fixtures");

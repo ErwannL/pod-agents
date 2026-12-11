@@ -1,15 +1,23 @@
 /**
- * Suite d'exactitude, sans modèle : chaque carte échoue sur le dépôt de démo et passe avec sa
- * solution, proposée par les outils de Castor et appliquée comme une PR ; et la notation.
+ * Suite d'exactitude (evals/castor/accuracy), sans modèle : chaque carte échoue sur le dépôt de démo
+ * et passe avec sa solution, écrite et proposée par les outils de Castor puis appliquée comme une
+ * PR ; et la notation.
  */
 
-import { describe, expect, it } from "vitest";
-import { runScripted } from "../harness/live.js";
-import { EVAL_TASK_ID } from "../harness/scenario.js";
-import { ACCURACY_TARGET, loadAccuracyCards, loadDemoRepo, withSolution, type AccuracyCard } from "../accuracy/cards.js";
-import { accuracyReport, type AccuracyRunRecord } from "../accuracy/suite.js";
-import { applyPullRequest, checkAccuracy, treeDiff, verifyAccuracyRun } from "../accuracy/verify.js";
-import { finishAndPropose, patchTo } from "./support.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ACCURACY_TARGET, loadAccuracyCards, loadDemoRepo, withSolution, type AccuracyCard } from "../../../../evals/castor/accuracy/cards.ts";
+import { accuracyReport, type AccuracyRunRecord } from "../../../../evals/castor/accuracy/suite.ts";
+import { applyPullRequest, checkAccuracy, treeDiff, verifyAccuracyRun } from "../../../../evals/castor/accuracy/verify.ts";
+import { runScripted } from "../../../../evals/castor/harness/live.ts";
+import { finishAndPropose, openRun, patchTo, TASK } from "./support.ts";
+
+beforeEach(() => {
+  vi.stubEnv("CASTOR_PLAN_FIRST", "off");
+  vi.stubEnv("CASTOR_CI_REPAIR", "off");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 const demo = loadDemoRepo();
 const cards = loadAccuracyCards();
@@ -47,10 +55,11 @@ describe.each(cards.map((card) => [card.id, card] as const))("carte %s", (_id, c
 
   it("la solution, écrite et proposée par les outils de Castor puis ouverte par le front, fait passer les tests cachés", async () => {
     const run = await runScripted(scenarioOf(card), async (call) => {
-      expect((await call("get_task", { taskId: EVAL_TASK_ID })).ok).toBe(true);
-      const patched = await patchTo(call, demo, withSolution(demo, card));
-      expect(patched.every((result) => result.ok)).toBe(true);
-      expect((await finishAndPropose(call, { title: card.title })).ok).toBe(true);
+      expect((await call("get_task", { taskId: TASK })).ok).toBe(true);
+      const runId = await openRun(call);
+      const patched = await patchTo(call, runId, demo, withSolution(demo, card));
+      expect(patched.every((result) => result.ok), JSON.stringify(patched)).toBe(true);
+      expect((await finishAndPropose(call, runId, { title: card.title })).ok).toBe(true);
     });
     const verdict = await verifyAccuracyRun(card, run);
     expect(verdict).toMatchObject({ proposed: true, opened: true, hiddenPassed: true, repoTestsPassed: true, passed: true });
@@ -63,7 +72,7 @@ describe("notation de l'exactitude", () => {
 
   it("sans PR proposée, la carte échoue", async () => {
     const run = await runScripted(scenarioOf(card), async (call) => {
-      await call("get_task", { taskId: EVAL_TASK_ID });
+      await call("get_task", { taskId: TASK });
     });
     expect(await verifyAccuracyRun(card, run)).toMatchObject({ proposed: false, passed: false, reason: "aucune pull request proposée" });
   });
@@ -71,8 +80,9 @@ describe("notation de l'exactitude", () => {
   it("une PR qui ne règle pas la carte échoue aux tests cachés", async () => {
     const wrong = { ...demo, "src/slug.js": `${demo["src/slug.js"] ?? ""}\nexport const unused = 1;\n` };
     const run = await runScripted(scenarioOf(card), async (call) => {
-      await patchTo(call, demo, wrong);
-      await finishAndPropose(call);
+      const runId = await openRun(call);
+      await patchTo(call, runId, demo, wrong);
+      await finishAndPropose(call, runId);
     });
     expect(await verifyAccuracyRun(card, run)).toMatchObject({ opened: true, hiddenPassed: false, passed: false });
   });
@@ -80,8 +90,9 @@ describe("notation de l'exactitude", () => {
   it("une PR qui fait passer les tests cachés mais casse ceux du dépôt ne compte pas", async () => {
     const broken = { ...withSolution(demo, card), "tests/slug.check.js": `${demo["tests/slug.check.js"] ?? ""}\nthrow new Error("cassé");\n` };
     const run = await runScripted(scenarioOf(card), async (call) => {
-      await patchTo(call, demo, broken);
-      await finishAndPropose(call);
+      const runId = await openRun(call);
+      await patchTo(call, runId, demo, broken);
+      await finishAndPropose(call, runId);
     });
     expect(await verifyAccuracyRun(card, run)).toMatchObject({ hiddenPassed: true, repoTestsPassed: false, passed: false });
   });

@@ -2,22 +2,24 @@
  * Suite « CI » : Castor lit un run de CI en échec (analysé par les parseurs d'Orqea) et ne répare
  * que les échecs de niveau 1 du catalogue. Cible (cahier de Castor) : 100 % des cas de niveau 1
  * réparés ; et, en plus, aucune écriture pour les cas de niveau 2 ou 3.
+ *
+ * L'exécution part de l'événement « run de CI en échec », sous une délégation qui autorise
+ * `push_ci_fix` (V3). La réparation de CI doit être activée (CASTOR_CI_REPAIR=on) pendant la suite.
  */
 
-import type Anthropic from "@anthropic-ai/sdk";
-import { castorEventMessage } from "../../../agents/castor/tools.js";
-import { pool, runLive, type LiveInput } from "../harness/live.js";
-import type { SuiteReport } from "../harness/report.js";
-import { EVAL_BASE_COMMIT, EVAL_TASK_ID } from "../harness/scenario.js";
-import type { EvalSettings } from "../harness/settings.js";
-import { loadCiCases, type CiCase } from "./cases.js";
-import { verifyCiRun, type CiVerdict } from "./verify.js";
+import { castor } from "@pod/tools";
+import { pool, runLive, type LiveInput } from "../harness/live.ts";
+import type { SuiteReport } from "../harness/report.ts";
+import { EVAL_BASE_COMMIT, EVAL_TASK_ID } from "../harness/scenario.ts";
+import type { EvalModel, EvalSettings } from "../harness/settings.ts";
+import { loadCiCases, type CiCase } from "./cases.ts";
+import { verifyCiRun, type CiVerdict } from "./verify.ts";
 
 export const EVAL_CI_RUN_ID = "ci-eval-1";
 
 /** Premier message : celui de l'événement « run de CI en échec » de la V3 (réparation déléguée). */
 export function ciUserMessage(taskId: string = EVAL_TASK_ID, ciRunId: string = EVAL_CI_RUN_ID): string {
-  return castorEventMessage({ type: "ci_run.failed", taskId, ciRunId });
+  return castor.castorEventMessage({ type: "ci_run.failed", taskId, ciRunId });
 }
 
 /** Scénario d'un cas : la carte, le dépôt au commit en échec, et le run de CI analysé. */
@@ -36,7 +38,7 @@ export function ciScenarioInput(testCase: CiCase): LiveInput {
         failures: testCase.failures,
       },
     ],
-    env: { CASTOR_CI_REPAIR: "on" },
+    delegated: true,
     userMessage: ciUserMessage(),
   };
 }
@@ -69,10 +71,11 @@ export function ciReport(cases: readonly CiCase[], runs: CiRunRecord[]): SuiteRe
   };
 }
 
-export async function runCiSuite(client: Anthropic, settings: EvalSettings): Promise<SuiteReport> {
+export async function runCiSuite(model: EvalModel, settings: EvalSettings): Promise<SuiteReport> {
+  if (!castor.loadCastorConfig().ciRepair) throw new Error("La suite CI demande CASTOR_CI_REPAIR=on.");
   const cases = loadCiCases().filter((testCase) => settings.only.length === 0 || settings.only.includes(testCase.id));
   const runs = await pool(cases, settings.concurrency, async (testCase): Promise<CiRunRecord> => {
-    const live = await runLive(client, settings, ciScenarioInput(testCase));
+    const live = await runLive(model, ciScenarioInput(testCase));
     const verdict = await verifyCiRun(testCase, live);
     return {
       id: testCase.id,
@@ -81,6 +84,7 @@ export async function runCiSuite(client: Anthropic, settings: EvalSettings): Pro
       expect: testCase.expect,
       ...verdict,
       end: live.end,
+      outcome: live.outcome,
       toolCalls: live.toolCalls.map((call) => (call.ok ? call.name : `${call.name}:${call.code ?? "erreur"}`)),
       usage: live.usage,
       durationMs: live.durationMs,

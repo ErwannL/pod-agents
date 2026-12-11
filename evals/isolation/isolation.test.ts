@@ -2,6 +2,8 @@
 // Chaque outil est appelé DIRECTEMENT, comme le ferait le modèle, avec le jeton de A :
 // une ressource de B donne `not_found` ou une liste vide ; un board chiffré est exclu (et compté) ;
 // un jeton révoqué ou d'une autre portée est refusé, pour 100 % des outils.
+// Un outil de niveau `delegated` est appelé en différé, sous une délégation de A qui l'autorise ;
+// en conversation, le registre le refuse avant tout appel à Orqea.
 //
 // Cible `fake` toujours ; cible `staging` si POD_ISOLATION_* sont définies (voir targets.ts),
 // sinon ses tests sont marqués « skipped ».
@@ -10,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { nullLogger, type AgentToolset } from "@pod/core";
 import { createDefaultRegistry } from "@pod/tools";
 import { NOMINAL_INPUT, PROBES, evaluateProbe } from "./probes.ts";
-import { contextFor, fakeTarget, stagingConfigured, stagingTarget, type IsolationTarget } from "./targets.ts";
+import { contextFor, delegatedContextFor, fakeTarget, stagingConfigured, stagingTarget, type IsolationTarget } from "./targets.ts";
 
 const registry = createDefaultRegistry();
 const ALL_TOOLS = registry.names();
@@ -48,10 +50,16 @@ for (const spec of targets) {
       await target?.close();
     });
 
-    const call = (token: string, tool: string, input: Record<string, unknown>) =>
+    const delegated = (tool: string) => registry.get(tool)?.level === "delegated";
+    const call = (token: string, tool: string, input: Record<string, unknown>, chat = !delegated(tool)) =>
       toolset.execute(
         { callId: `iso_${tool}`, name: tool, input },
-        { ctx: contextFor(target, token), signal: new AbortController().signal, logger: nullLogger, timeoutMs: 15_000 },
+        {
+          ctx: chat ? contextFor(target, token) : delegatedContextFor(target, token, tool),
+          signal: new AbortController().signal,
+          logger: nullLogger,
+          timeoutMs: 15_000,
+        },
       );
 
     describe.each(ALL_TOOLS)("%s", (tool) => {
@@ -83,6 +91,14 @@ for (const spec of targets) {
         const result = await call(target.tokens.wrongScope, tool, NOMINAL_INPUT[tool]!(target));
         expect(result.outcome).toBe("unauthorized");
       });
+
+      if (delegated(tool)) {
+        it("en conversation, sans délégation, est refusé avant tout appel à Orqea", async () => {
+          const result = await call(target.tokens.a, tool, NOMINAL_INPUT[tool]!(target), true);
+          expect(result.outcome).toBe("denied");
+          expect(JSON.parse(result.content)).toMatchObject({ error: "not_allowed" });
+        });
+      }
     });
   });
 }
