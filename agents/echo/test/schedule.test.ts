@@ -43,7 +43,7 @@ const DELEGATION: Delegation = {
   id: "dg-1",
   agentId: "echo",
   boardIds: ["42"],
-  tools: ["collect_activity"],
+  tools: ["collect_activity", "deposit_report_card"],
   writesWithoutConfirmation: ["deposit_report_card"],
 };
 
@@ -155,8 +155,9 @@ describe("délégation et accès (SEC-14)", () => {
     ["déclencheur conversationnel", forged({ trigger: "chat" }), "ok", "delegation_mismatch"],
     ["délégation d'un autre utilisateur", forged({ user: { ...scheduledContext().user, id: "2" } }), "ok", "delegation_mismatch"],
     ["board non délégué", active({ ...DELEGATION, boardIds: ["43"] }), "ok", "board_not_delegated"],
-    ["collecte non déléguée", active({ ...DELEGATION, tools: [] }), "ok", "tools_not_delegated"],
+    ["collecte non déléguée", active({ ...DELEGATION, tools: ["deposit_report_card"] }), "ok", "tools_not_delegated"],
     ["dépôt soumis à confirmation (défaut)", active({ ...DELEGATION, writesWithoutConfirmation: [] }), "ok", "deposit_not_delegated"],
+    ["dépôt sans clic mais hors des outils délégués", active({ ...DELEGATION, tools: ["collect_activity"] }), "ok", "deposit_not_delegated"],
     ["accès au board perdu", active(), "not_found", "board_access_lost"],
     ["session refusée par Orqea", active(), "unauthorized", "delegation_revoked"],
   ] as const)("s'arrête : %s", (_label, lookup, access, reason) => {
@@ -174,7 +175,8 @@ describe("délégation et accès (SEC-14)", () => {
   it("un dépôt en notification exige sa propre écriture déléguée", () => {
     const notify: ScheduledReport = { ...WEEKLY, delivery: { kind: "notification" } };
     expect(check(active(), "ok", notify)).toMatchObject({ ok: false, reason: "deposit_not_delegated" });
-    expect(check(active({ ...DELEGATION, writesWithoutConfirmation: ["notify_author"] }), "ok", notify)).toEqual({ ok: true });
+    const notifying = { ...DELEGATION, tools: ["collect_activity", "notify_author"], writesWithoutConfirmation: ["notify_author"] };
+    expect(check(active(notifying), "ok", notify)).toEqual({ ok: true });
   });
 
   it("relit le board avec le jeton délégué, en lecture seule", async () => {

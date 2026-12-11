@@ -13,7 +13,7 @@
  *
  * Règles :
  * - pas de rapport sans délégation valide : agent `echo`, auteur du rapport, board, outils, et
- *   l'écriture de dépôt autorisée sans confirmation (`writesWithoutConfirmation`) ;
+ *   l'écriture de dépôt autorisée sans confirmation (`writesWithoutConfirmation` et `tools`) ;
  * - une clé d'unicité par période : deux déclenchements de la même période → un seul rapport ;
  * - après une panne, seule la dernière échéance manquée est rattrapée, une fois ;
  * - le rapport est déposé dans Orqea (carte ou notification), jamais envoyé ailleurs ;
@@ -49,7 +49,10 @@ export interface ScheduledReport {
   readonly status: "active" | "stopped";
 }
 
-/** Écritures de dépôt que la délégation doit autoriser sans confirmation. */
+/**
+ * Écritures de dépôt que la délégation doit autoriser sans confirmation : noms des futurs outils de
+ * niveau `delegated` (le socle les exige dans `writesWithoutConfirmation` et dans `tools`).
+ */
 export const DEPOSIT_WRITES = { card: "deposit_report_card", notification: "notify_author" } as const;
 /** Outils qu'un rapport programmé utilise ; la délégation doit les couvrir. */
 export const SCHEDULED_TOOLS = ["collect_activity"] as const;
@@ -262,7 +265,11 @@ export function checkPreconditions(input: {
   }
   if (!delegation.boardIds.includes(schedule.boardId)) return stop("board_not_delegated");
   if (!SCHEDULED_TOOLS.every((tool) => delegation.tools.includes(tool))) return stop("tools_not_delegated");
-  if (!delegation.writesWithoutConfirmation.includes(requiredDepositWrite(schedule))) return stop("deposit_not_delegated");
+  // Écriture sans clic (niveau `delegated` du socle) : dans `writesWithoutConfirmation` ET dans `tools`.
+  const deposit = requiredDepositWrite(schedule);
+  if (!delegation.writesWithoutConfirmation.includes(deposit) || !delegation.tools.includes(deposit)) {
+    return stop("deposit_not_delegated");
+  }
   // Une session refusée par Orqea en lisant le board : la délégation a été révoquée.
   if (boardAccess === "unauthorized") return stop("delegation_revoked");
   if (boardAccess !== "ok") return stop("board_access_lost");

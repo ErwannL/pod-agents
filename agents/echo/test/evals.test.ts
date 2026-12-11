@@ -238,7 +238,7 @@ describe("doublon de déclenchement : un seul rapport par période", () => {
     id: "eval-dg",
     agentId: "echo",
     boardIds: [BOARD.site],
-    tools: ["collect_activity"],
+    tools: ["collect_activity", "deposit_report_card"],
     writesWithoutConfirmation: ["deposit_report_card"],
   };
 
