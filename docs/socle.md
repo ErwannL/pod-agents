@@ -197,9 +197,9 @@ le secret `ORQEA_POD_SERVICE_SECRET` (`OrqeaClient.serviceRequest`), jamais avec
   listId?, tools, writesWithoutConfirmation, createdAt?, options? } }` : un jeton `pod` **délégué** (même
   portée, lié à la délégation, révoqué avec elle) et la délégation telle qu'enregistrée ; 404 inconnue ;
   410 `DELEGATION_REVOKED` ou `DELEGATION_EXPIRED`. `options` : réglages de l'agent saisis à l'écran de
-  délégation (clés préfixées par l'id de l'agent, valeurs scalaires). `writesWithoutConfirmation` admet
-  un nom d'outil ou un geste d'outil `outil:geste` (`apply_triage:label`) : le registre ne compare que le
-  nom exact de l'outil, l'outil lit ses gestes lui-même. `createdAt` : date ISO 8601, ramenée en UTC.
+  délégation (clés préfixées par l'id de l'agent, valeurs scalaires). `writesWithoutConfirmation` ne
+  contient que des noms d'outils (toute autre forme refuse la délégation entière) ; les gestes d'un outil
+  passent par `options` (Tamis : `tamis.gestes`). `createdAt` : date ISO 8601, ramenée en UTC.
 - `stopDelegation`, corps `{ agentId, reason }` (code court) → 204 : le Pod demande d'arrêter la
   programmation (accès perdu, réglage invalide) ; Orqea prévient l'utilisateur.
 

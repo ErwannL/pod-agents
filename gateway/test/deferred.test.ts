@@ -703,7 +703,7 @@ describe("délégations : lecture de la réponse d'Orqea et configuration", () =
       delegation: { id: "7", agentId: "echo", boardIds: ["42", "43"], listId: "4", tools: ["collect_activity"], writesWithoutConfirmation: [], options: { "echo.template": "week" } },
     });
     expect(parseDelegationGrant({ token: "x", delegation: {} })).toBeNull();
-    // Gestes d'un outil (`outil:geste`) et date de création, gardés tels quels (UTC).
+    // Date de création, ramenée en UTC ; les gestes d'un outil vivent dans `options` (Tamis : `tamis.gestes`).
     const tamis = parseDelegationGrant({
       token: "tok_abc_0123456789",
       delegation: {
@@ -711,16 +711,19 @@ describe("délégations : lecture de la réponse d'Orqea et configuration", () =
         agentId: "tamis",
         boardIds: [42],
         tools: ["apply_triage"],
-        writesWithoutConfirmation: ["apply_triage", "apply_triage:label", "apply_triage:move_same_board"],
+        writesWithoutConfirmation: ["apply_triage"],
         createdAt: "2026-12-01T10:00:00+01:00",
+        options: { "tamis.gestes": "label,move_same_board" },
       },
     });
     expect(tamis?.delegation).toMatchObject({
-      writesWithoutConfirmation: ["apply_triage", "apply_triage:label", "apply_triage:move_same_board"],
+      writesWithoutConfirmation: ["apply_triage"],
       createdAt: "2026-12-01T09:00:00.000Z",
+      options: { "tamis.gestes": "label,move_same_board" },
     });
     const base = tamis!.delegation;
-    for (const bad of ["apply_triage:", "apply_triage:Label", "apply_triage:a:b", "Apply:x", "apply_triage:" + "x".repeat(40)]) {
+    // writesWithoutConfirmation : noms d'outils seulement, toute autre forme refuse la délégation entière.
+    for (const bad of ["apply_triage:label", "apply_triage:", "apply_triage:Label", "apply_triage:a:b", "Apply:x", "apply_triage:" + "x".repeat(40)]) {
       expect(parseDelegationGrant({ token: "tok_abc_0123456789", delegation: { ...base, writesWithoutConfirmation: [bad] } })).toBeNull();
     }
     for (const bad of ["hier", "2026-12-01", "2026-13-40T00:00:00Z"]) {

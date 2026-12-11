@@ -29,12 +29,6 @@ export interface DelegationSource {
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const id = z.union([z.string(), z.number().int().nonnegative()]).transform(String).pipe(z.string().regex(ID));
 const toolName = z.string().regex(/^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/);
-/**
- * Écriture autorisée sans confirmation : un nom d'outil, ou un geste d'un outil (`apply_triage:label`)
- * quand l'outil distingue plusieurs écritures. Le registre ne compare que le nom exact de l'outil ;
- * l'outil lit lui-même ses gestes.
- */
-const writeName = z.string().regex(/^[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?::[a-z][a-z0-9_]{0,31})?$/);
 const isoInstant = z
   .string()
   .max(40)
@@ -51,7 +45,8 @@ const grantSchema = z.object({
     boardIds: z.array(id).min(1).max(50),
     listId: id.nullish(),
     tools: z.array(toolName).max(64),
-    writesWithoutConfirmation: z.array(writeName).max(32).default([]),
+    // Noms d'outils seulement : les gestes d'un outil (Tamis : `tamis.gestes`) vivent dans `options`.
+    writesWithoutConfirmation: z.array(toolName).max(32).default([]),
     createdAt: isoInstant.nullish(),
     options: z
       .record(z.string().regex(/^[a-z][a-z0-9_.-]{0,63}$/), z.union([z.string().max(200), z.number().finite(), z.boolean()]))
