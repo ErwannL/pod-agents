@@ -79,13 +79,25 @@ export const ORQEA_ROUTES = Object.freeze({
   listMyTasks: route({
     method: "GET",
     path: "/api/mcp/tasks",
-    query: ["board_id", "all"],
+    query: ["board_id"],
     tool: true,
     status: "à confirmer contre workRoutes.js",
     publicEquivalent: "GET /api/calendar/user → cartes datées et non datées assignées à l'utilisateur (start_datetime, end_datetime)",
     note:
-      "MCP list_my_tasks {all, board_id}. `GET /api` ne liste pas `/api/mcp/tasks`. Le Pod n'envoie jamais all=true pour Kéa V1 " +
-      "(cartes assignées seulement). Le normaliseur accepte aussi la forme du calendrier (`dated` + `undated`, `end_datetime`).",
+      "MCP list_my_tasks {board_id} : cartes ASSIGNÉES seulement. `all` n'est pas admis sur cette clé (le client le refuse) : " +
+      "les cartes de tout un board passent par `listBoardTasks`. `GET /api` ne liste pas `/api/mcp/tasks`. Le normaliseur " +
+      "accepte aussi la forme du calendrier (`dated` + `undated`, `end_datetime`).",
+  }),
+  listBoardTasks: route({
+    method: "GET",
+    path: "/api/mcp/tasks",
+    query: ["board_id", "all"],
+    tool: true,
+    status: "à confirmer contre workRoutes.js",
+    publicEquivalent: "GET /api/calendar/board/:boardId → cartes datées et non datées d'un board ; GET /api/cards?list_id=<id>",
+    note:
+      "MCP list_my_tasks {all: true, board_id} : toutes les cartes d'UN board que l'utilisateur voit déjà dans l'interface " +
+      "(owner ou membre ; 404 sinon). L'outil `list_board_tasks` envoie toujours `board_id` avec `all=true`, jamais `all` seul.",
   }),
   getTask: route({
     method: "GET",
@@ -197,6 +209,7 @@ export type OrqeaRouteKey = keyof typeof ORQEA_ROUTES;
 export type ToolRouteKey =
   | "listBoards"
   | "listMyTasks"
+  | "listBoardTasks"
   | "getTask"
   | "searchTasks"
   | "listLists"

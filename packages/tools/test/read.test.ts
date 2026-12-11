@@ -47,6 +47,22 @@ describe("outils de lecture", () => {
     expect(fake.requests.find((r) => r.path === "/api/mcp/tasks")?.query.all).toBeUndefined();
   });
 
+  it("list_board_tasks : toutes les cartes d'un board visible, totaux avant filtre, board_id toujours envoyé", async () => {
+    fake.requests.length = 0;
+    const r = await call("list_board_tasks", { boardId: IDS.boardShared });
+    expect(r.outcome).toBe("ok");
+    expect(r.data.tasks.map((t: { id: number }) => t.id)).toEqual([IDS.taskShared, 3102]);
+    expect(r.data.totals).toMatchObject({ total: 2, open: 2, completed: 0 });
+    expect(r.data.countsByList).toEqual({ "À faire": { open: 1, completed: 0 }, "En cours": { open: 1, completed: 0 } });
+    expect(fake.requests.find((q) => q.path === "/api/mcp/tasks")?.query).toEqual({ board_id: String(IDS.boardShared), all: "true" });
+    const byList = await call("list_board_tasks", { boardId: IDS.boardShared, listId: 312 });
+    expect(byList.data.tasks.map((t: { id: number }) => t.id)).toEqual([3102]);
+    expect((await call("list_board_tasks", { boardId: IDS.boardBob })).outcome).toBe("not_found");
+    const enc = await call("list_board_tasks", { boardId: IDS.boardEncrypted });
+    expect(enc.outcome).toBe("denied");
+    expect(enc.content).not.toContain("ENC-SECRET");
+  });
+
   it("get_task : détail avec commentaires, et refus d'une carte chiffrée", async () => {
     const r = await call("get_task", { taskId: IDS.taskAlice });
     expect(r.data.task).toMatchObject({ id: IDS.taskAlice, title: "Rédiger le plan Alpha", description: "Plan du trimestre", boardTitle: "Alpha" });

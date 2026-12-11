@@ -335,6 +335,7 @@ function taskJson(world: FakeWorld, task: FakeTask) {
     title: task.title,
     board_id: board.id,
     board_title: board.title,
+    list_id: task.listId,
     list_title: board.lists.find((l) => l.id === task.listId)?.title ?? null,
     due_date: task.dueDate ?? null,
     start_date: task.startDate ?? null,

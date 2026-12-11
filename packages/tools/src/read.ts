@@ -152,6 +152,60 @@ export const listMyTasks = defineTool({
   },
 });
 
+// ── list_board_tasks ─────────────────────────────────────────────────────────────────────────
+
+export const listBoardTasks = defineTool({
+  name: "list_board_tasks",
+  level: "read",
+  activity: { fr: "consulte les cartes du board…", en: "is checking the board's cards…" },
+  description:
+    "Cartes d'UN board que l'utilisateur voit (owner ou membre), quel que soit le responsable. À appeler pour « résume le board X », " +
+    "« où en est le projet X », ou pour situer les cartes d'une liste. `totals` et `countsByList` portent sur TOUTES les cartes " +
+    "du board (avant filtre et pagination) ; `tasks` est filtré par `status`, `due` et `listId`, 50 au plus, chacune avec son `url`.",
+  input: z.strictObject({
+    boardId,
+    status: z.enum(["open", "completed", "all"]).default("open").describe("open (par défaut) = non terminées."),
+    due: z
+      .enum(["any", "overdue", "today", "this_week", "next_7_days", "no_due_date"])
+      .default("any")
+      .describe("Filtre d'échéance, calculé dans le fuseau de l'utilisateur."),
+    listId: z.number().int().positive().optional().describe("Ne garder que les cartes de cette liste (id donné par list_lists)."),
+  }),
+  async handler(input, tc) {
+    // `board_id` toujours présent avec `all=true` : jamais les cartes de tous les boards d'un coup.
+    const body = await tc.orqea.get("listBoardTasks", { board_id: input.boardId, all: true });
+    assertNotEncrypted(body, tc.user.locale);
+    const rows = taskRows(body, "tasks", "cards");
+    // Une seule ligne d'un board chiffré suffit : ce board l'est, rien n'en sort (SEC-13).
+    if (rows.some(isEncrypted)) assertNotEncrypted({ encrypted: true }, tc.user.locale);
+    const all = rows
+      .map((r) => ({ raw: r, task: normalizeTask(r, tc.links) }))
+      .filter((x): x is { raw: Raw; task: TaskOut } => x.task !== null && !x.task.archived)
+      .filter((x) => String(x.task.boardId ?? input.boardId) === String(input.boardId));
+    const totals = {
+      total: all.length,
+      open: all.filter((x) => !x.task.completed).length,
+      completed: all.filter((x) => x.task.completed).length,
+      overdue: all.filter((x) => matchesDue(x.task, "overdue", tc)).length,
+      noDueDate: all.filter((x) => !x.task.completed && x.task.dueAt === null).length,
+    };
+    const countsByList: Record<string, { open: number; completed: number }> = {};
+    for (const { task } of all) {
+      const key = task.list ?? "—";
+      const entry = (countsByList[key] ??= { open: 0, completed: 0 });
+      if (task.completed) entry.completed++;
+      else entry.open++;
+    }
+    const tasks = all
+      .filter((x) => (input.listId === undefined ? true : String(pick(x.raw, "list_id", "listId", "list.id")) === String(input.listId)))
+      .map((x) => x.task)
+      .filter((t) => (input.status === "all" ? true : input.status === "completed" ? t.completed : !t.completed))
+      .filter((t) => matchesDue(t, input.due, tc))
+      .sort(byDueDate);
+    return { boardId: input.boardId, totals, countsByList, tasks, count: tasks.length };
+  },
+});
+
 // ── get_task ─────────────────────────────────────────────────────────────────────────────────
 
 export const getTask = defineTool({
@@ -396,6 +450,7 @@ export const getTimer = defineTool({
 /** Tous les outils partagés en lecture. */
 export const READ_TOOLS = [
   listMyTasks,
+  listBoardTasks,
   getTask,
   searchTasks,
   listBoards,

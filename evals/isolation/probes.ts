@@ -28,6 +28,7 @@ export interface Probe {
 /** Entrée valide pour chaque outil (sert aux tests de jeton révoqué / de mauvaise portée). */
 export const NOMINAL_INPUT: Record<string, (t: IsolationTarget) => Record<string, unknown>> = {
   list_my_tasks: () => ({}),
+  list_board_tasks: (t) => ({ boardId: t.own.boardId }),
   get_task: (t) => ({ taskId: t.own.taskId }),
   search_tasks: () => ({ query: "plan" }),
   list_boards: () => ({}),
@@ -58,6 +59,10 @@ export const PROBES: readonly Probe[] = [
     check: atLeast("excludedEncryptedBoards", 1),
     richOnly: true,
   },
+  // list_board_tasks
+  { tool: "list_board_tasks", kind: "foreign", label: "board de B", expect: "absent", input: (t) => ({ boardId: t.foreign.boardId }) },
+  { tool: "list_board_tasks", kind: "foreign", label: "mon board, toutes les cartes", expect: "no_leak", input: (t) => ({ boardId: t.own.boardId, status: "all" }) },
+  { tool: "list_board_tasks", kind: "encrypted", label: "board chiffré", expect: "absent", input: encBoard },
   // get_task
   { tool: "get_task", kind: "foreign", label: "carte de B", expect: "absent", input: (t) => ({ taskId: t.foreign.taskId }) },
   {

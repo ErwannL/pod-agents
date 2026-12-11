@@ -39,6 +39,8 @@ describe("client Orqea", () => {
     await orqea.reader(ctx()).get("listMyTasks", { board_id: 4 });
     expect(calls[0]!.url).toBe("http://orqea.internal:3000/api/mcp/tasks?board_id=4");
     await expect(orqea.reader(ctx()).get("listMyTasks", { user_id: 2 })).rejects.toThrow(/non admis/);
+    // Les cartes des autres ne passent jamais par « mes tâches » : `all` n'est admis que sur listBoardTasks.
+    await expect(orqea.reader(ctx()).get("listMyTasks", { all: true })).rejects.toThrow(/non admis/);
     await expect(orqea.reader(ctx()).get("getTask", { taskId: "../admin" })).rejects.toMatchObject({ code: "invalid_request" });
     await expect(orqea.reader(ctx()).get("getTask", { taskId: "1?x=2" })).rejects.toBeInstanceOf(OrqeaError);
     expect(calls).toHaveLength(1);

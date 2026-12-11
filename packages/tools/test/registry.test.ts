@@ -27,9 +27,10 @@ const echo = defineTool({
 });
 
 describe("registre d'outils", () => {
-  it("contient les 10 outils de lecture, sans orqea_api ni outil d'écriture", () => {
+  it("contient les 11 outils de lecture, sans orqea_api ni outil d'écriture", () => {
     const names = createDefaultRegistry().names();
-    expect(names).toHaveLength(10);
+    expect(names).toHaveLength(11);
+    expect(names).toContain("list_board_tasks");
     expect(names).not.toContain("orqea_api");
     for (const tool of createDefaultRegistry().list()) expect(tool.level).toBe("read");
   });
