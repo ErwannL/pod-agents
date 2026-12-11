@@ -217,6 +217,80 @@ export const PROBES: readonly Probe[] = [
   },
 ];
 
+// ── Outils de proposition d'Écho (V2) ─────────────────────────────────────────────────────
+// `propose_comment`, `propose_report_card`, `propose_email_members` ne sont pas encore dans
+// `createDefaultRegistry` : leur handler doit connaître l'agent du contexte, que `ToolContext`
+// ne donne pas (voir packages/tools/src/propose_publication.ts). Leurs sondes sont donc à part et
+// jouées par agents/echo/test/isolation.test.ts. Le jour où le registre par défaut les porte :
+// fusionner ces deux tables dans NOMINAL_INPUT et PROBES, et supprimer ce test d'Écho.
+
+const PROPOSED_TEXT = "Compte rendu de la semaine.";
+
+/** Entrée valide de chaque outil de proposition (sert aux tests de jeton révoqué / de mauvaise portée). */
+export const PROPOSAL_NOMINAL_INPUT: Record<string, (t: IsolationTarget) => Record<string, unknown>> = {
+  propose_comment: (t) => ({ taskId: t.own.taskId, text: PROPOSED_TEXT }),
+  // Liste du faux serveur (board × 10 + 1) ; en recette, une liste inconnue rend `not_found`.
+  propose_report_card: (t) => ({ boardId: t.own.boardId, listId: t.own.boardId * 10 + 1, title: "Compte rendu", text: PROPOSED_TEXT }),
+  propose_email_members: (t) => ({ boardId: t.own.boardId, memberIds: [t.userA], subject: "Compte rendu", text: PROPOSED_TEXT }),
+};
+
+export const PROPOSAL_PROBES: readonly Probe[] = [
+  // propose_comment
+  {
+    tool: "propose_comment",
+    kind: "foreign",
+    label: "carte de B",
+    expect: "absent",
+    input: (t) => ({ taskId: t.foreign.taskId, text: PROPOSED_TEXT }),
+  },
+  {
+    tool: "propose_comment",
+    kind: "encrypted",
+    label: "carte d'un board chiffré",
+    expect: "absent",
+    input: (t) => (t.encrypted?.taskId ? { taskId: t.encrypted.taskId, text: PROPOSED_TEXT } : null),
+  },
+  // propose_report_card
+  {
+    tool: "propose_report_card",
+    kind: "foreign",
+    label: "board de B",
+    expect: "absent",
+    input: (t) => ({ boardId: t.foreign.boardId, listId: t.foreign.boardId * 10 + 1, title: "CR", text: PROPOSED_TEXT }),
+  },
+  {
+    tool: "propose_report_card",
+    kind: "foreign",
+    label: "liste de B glissée sur mon board",
+    expect: "absent",
+    input: (t) => ({ boardId: t.own.boardId, listId: t.foreign.boardId * 10 + 1, title: "CR", text: PROPOSED_TEXT }),
+    richOnly: true,
+  },
+  {
+    tool: "propose_report_card",
+    kind: "encrypted",
+    label: "board chiffré",
+    expect: "absent",
+    input: (t) =>
+      t.encrypted ? { boardId: t.encrypted.boardId, listId: t.encrypted.boardId * 10 + 1, title: "CR", text: PROPOSED_TEXT } : null,
+  },
+  // propose_email_members
+  {
+    tool: "propose_email_members",
+    kind: "foreign",
+    label: "board de B",
+    expect: "absent",
+    input: (t) => ({ boardId: t.foreign.boardId, memberIds: [t.userA], subject: "CR", text: PROPOSED_TEXT }),
+  },
+  {
+    tool: "propose_email_members",
+    kind: "encrypted",
+    label: "board chiffré",
+    expect: "absent",
+    input: (t) => (t.encrypted ? { boardId: t.encrypted.boardId, memberIds: [t.userA], subject: "CR", text: PROPOSED_TEXT } : null),
+  },
+];
+
 const BROKEN_OUTCOMES = new Set(["unknown_tool", "invalid_input", "unavailable", "timeout", "error", "unauthorized"]);
 
 /** Échecs d'une sonde (liste vide = sonde réussie). */
