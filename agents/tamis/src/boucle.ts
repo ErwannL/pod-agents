@@ -97,7 +97,8 @@ export async function executerBoucle(p: ParametresBoucle): Promise<ResultatBoucl
     try {
       reponse = await appelerAvecEcheance(
         p.modele,
-        { system: p.systeme, messages, tools: definitions, maxTokens: p.maxTokens },
+        // Copie : la requête remise au client ne doit pas changer quand l'historique s'allonge.
+        { system: p.systeme, messages: [...messages], tools: definitions, maxTokens: p.maxTokens },
         resteMs,
       );
     } catch (erreur) {
