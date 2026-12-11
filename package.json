@@ -1,0 +1,38 @@
+{
+  "name": "pod-agents",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Monorepo des agents IA d'Orqea (le Pod) et de leur socle commun.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "workspaces": [
+    "packages/core",
+    "packages/tools",
+    "packages/proposals",
+    "gateway",
+    "agents"
+  ],
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:isolation": "vitest run --project isolation",
+    "eval:kea": "vitest run --config vitest.eval.config.ts evals/kea",
+    "start": "node --disable-warning=ExperimentalWarning gateway/src/main.ts",
+    "check": "npm run lint && npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.20.8",
+    "@types/supertest": "^7.2.0",
+    "eslint": "^10.16.0",
+    "globals": "^17.0.0",
+    "supertest": "^7.3.2",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2"
+  }
+}
