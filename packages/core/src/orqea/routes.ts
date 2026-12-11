@@ -193,6 +193,20 @@ export const ORQEA_ROUTES = Object.freeze({
       "à créer : uniquement le temps du porteur du jeton (Chrono ne montre à chacun que son temps).",
   }),
 
+  // ── Écho (comptes rendus) ────────────────────────────────────────────────────────────────
+  activityFacts: route({
+    method: "GET",
+    path: "/api/mcp/activity-facts",
+    query: ["boardId", "from", "to", "timezone"],
+    tool: true,
+    status: "à créer dans Orqea",
+    publicEquivalent: "aucun : GET /api/boards/:id/activities rend l'activité brute (details en texte libre), ni comptée ni bornée",
+    note:
+      "Outil collect_activity (Écho). Contrat : docs/agents/echo-orqea-contract.md ; implémentation de référence : " +
+      "evals/support/activityFacts.ts. Faits typés, comptés et datés, jamais `activities.details` ni corps de commentaire ; " +
+      "board hors droits = 404 ; boards chiffrés jamais lus, comptés ; 300 faits au plus, puis regroupement par liste.",
+  }),
+
   // ── Quota et source du modèle (passerelle seulement) ─────────────────────────────────────
   consumeAiExecution: route({
     method: "POST",
@@ -256,7 +270,8 @@ export type ToolRouteKey =
   | "listPriorities"
   | "listActivity"
   | "listNotifications"
-  | "getTimer";
+  | "getTimer"
+  | "activityFacts";
 
 export const TOOL_ROUTE_KEYS: readonly ToolRouteKey[] = Object.freeze(
   (Object.keys(ORQEA_ROUTES) as OrqeaRouteKey[]).filter(

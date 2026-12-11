@@ -19,6 +19,7 @@
 
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
+import { activityFactsRoute, type ActivityFactsSource, type FactsEventType } from "./activityFacts.ts";
 
 export interface FakeUser {
   id: number;
@@ -306,6 +307,12 @@ function route(world: FakeWorld, user: FakeUser, req: IncomingMessage, url: URL,
     return send(200, { tasks: tasks.map((t) => taskJson(world, t)) });
   }
 
+  if (path === "/api/mcp/activity-facts") {
+    // Route d'Écho (collect_activity) : implémentation de référence partagée.
+    const r = activityFactsRoute(activityFactsSource(world, user), Object.fromEntries(q.entries()));
+    return send(r.status, r.body);
+  }
+
   let m = /^\/api\/mcp\/tasks\/(\d+)$/.exec(path);
   if (m) {
     const task = world.tasks.find((t) => t.id === Number(m![1]));
@@ -393,6 +400,58 @@ function route(world: FakeWorld, user: FakeUser, req: IncomingMessage, url: URL,
   }
 
   return notFound();
+}
+
+const FACT_EVENTS: Readonly<Record<string, FactsEventType>> = {
+  "card.created": "created",
+  "card.completed": "completed",
+  "card.moved": "moved",
+  "comment.added": "commented",
+  "checklist.item_completed": "checklist_item_completed",
+  "card.archived": "archived",
+};
+
+/** Le monde vu par `activity-facts` pour un utilisateur (boards dont il est membre). */
+function activityFactsSource(world: FakeWorld, user: FakeUser): ActivityFactsSource {
+  const listIdOf = (boardId: number, title: string | undefined) =>
+    title === undefined ? undefined : world.boards.find((b) => b.id === boardId)?.lists.find((l) => l.title === title)?.id;
+  return {
+    accessibleBoards: world.boards
+      .filter((b) => b.members.includes(user.id))
+      .map((b) => ({ id: String(b.id), name: b.title, encrypted: Boolean(b.encrypted), lists: b.lists.map((l) => ({ id: String(l.id), name: l.title })) })),
+    cards: world.tasks.map((t) => {
+      const board = world.boards.find((b) => b.id === t.boardId);
+      return {
+        id: String(t.id),
+        boardId: String(t.boardId),
+        listId: String(t.listId),
+        title: t.title,
+        labels: (board?.labels ?? []).filter((l) => t.labelIds?.includes(l.id)).map((l) => l.title),
+        dueAt: t.dueDate ?? null,
+        completedAt: t.completed ? (t.dueDate ?? new Date(0).toISOString()) : null,
+        archived: Boolean(t.archived),
+      };
+    }),
+    events: world.activity.flatMap((a) => {
+      const type = FACT_EVENTS[a.type];
+      if (!type || a.taskId === undefined) return [];
+      const from = listIdOf(a.boardId, a.fromList);
+      const to = listIdOf(a.boardId, a.toList);
+      return [
+        {
+          type,
+          cardId: String(a.taskId),
+          at: a.at,
+          actorId: String(a.actorId),
+          ...(from !== undefined ? { fromListId: String(from) } : {}),
+          ...(to !== undefined ? { toListId: String(to) } : {}),
+          ...(a.details !== undefined ? { details: a.details } : {}),
+        },
+      ];
+    }),
+    userName: (id) => world.users.find((u) => String(u.id) === id)?.username ?? "membre",
+    now: new Date(),
+  };
 }
 
 function boardJson(board: FakeBoard, user: FakeUser) {

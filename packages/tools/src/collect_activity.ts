@@ -1,97 +1,27 @@
 /**
- * collect_activity — collecte déterministe de l'activité d'une période (outil de lecture).
+ * collect_activity — collecte déterministe de l'activité d'une période (outil de lecture, Écho).
  *
  * Le modèle choisit le board et la période ; jamais pour qui : l'identité est portée par le
- * jeton `pod` du contexte (SEC-01, SEC-02). L'outil appelle la route Orqea décrite dans
- * `docs/agents/echo-orqea-contract.md` et ne renvoie au modèle que des faits typés, comptés
- * et datés, chacun rattaché à une carte et à son lien sur le domaine d'Orqea. Aucun texte
- * libre d'activité (`activities.details`, corps de commentaire) n'est accepté ni transmis.
+ * jeton `pod` du contexte, invisible ici (SEC-01, SEC-02). L'outil lit la route Orqea
+ * `activityFacts` du catalogue (`GET /api/mcp/activity-facts`, contrat :
+ * `docs/agents/echo-orqea-contract.md`) et ne renvoie au modèle que des faits typés, comptés et
+ * datés, chacun rattaché à une carte et à son lien. Aucun texte libre d'activité
+ * (`activities.details`, corps de commentaire) n'est accepté ni transmis.
  *
  * Garanties tenues ici, même si Orqea s'écartait du contrat (défense en profondeur) :
- * - arguments validés, schéma sans `userId`, id de propriétaire ni jeton ;
- * - toute ressource hors droits devient `not_found`, jamais `forbidden` (SEC-05) ;
- * - réponse relue champ par champ (liste blanche), liens limités au domaine d'Orqea ;
+ * - entrée stricte (zod), sans `userId`, id de propriétaire ni jeton ; période revalidée ;
+ * - ressource hors droits = `not_found` (client du socle, SEC-05), jamais `forbidden` ;
+ * - réponse relue champ par champ (liste blanche) ; liens calculés par le Pod (`LinkPolicy`),
+ *   et une réponse dont un lien sortirait du domaine d'Orqea est refusée ;
  * - plafond de 300 faits, au-delà regroupement par liste ;
- * - boards chiffrés exclus et comptés dans un avis de pied (SEC-13).
+ * - boards chiffrés jamais lus, comptés dans un avis de pied (SEC-13).
  */
 
-// ─────────────────────────────────────────────────────────────────────────────────────────
-// PROVISOIRE — à remplacer par l'import du socle (`@pod-agents/core`) quand la branche
-// `feat/core-socle` sera fusionnée. Ces types ne décrivent que ce dont l'outil a besoin ;
-// le socle d'Écho (`agents/echo/src/socle.ts`) les réexporte et les complète.
-// ─────────────────────────────────────────────────────────────────────────────────────────
+import { OrqeaError, type LinkPolicy } from "@pod/core";
+import { z } from "zod";
+import { ToolError, defineTool } from "./registry.ts";
 
-/** Niveau d'un outil : lecture seule, ou proposition d'écriture (préfixe `propose_`). */
-export type ToolLevel = "read" | "propose";
-
-/** Appel à l'API Orqea, toujours avec le jeton `pod` de l'utilisateur. */
-export interface OrqeaRequest {
-  readonly method: "GET" | "POST";
-  readonly path: string;
-  readonly query?: Readonly<Record<string, string>>;
-  readonly body?: unknown;
-  /** Jeton `pod` : jamais journalisé, jamais envoyé au modèle (SEC-11). */
-  readonly token: string;
-  readonly timeoutMs?: number;
-}
-
-export interface OrqeaResponse {
-  readonly status: number;
-  readonly body: unknown;
-}
-
-/** Client API Orqea du socle : délais bornés, aucun accès direct à la base (SEC-03). */
-export interface OrqeaClientPort {
-  /** Origine publique d'Orqea (ex. `https://orqea.dev`) : seul domaine admis dans les liens. */
-  readonly publicOrigin: string;
-  request(req: OrqeaRequest): Promise<OrqeaResponse>;
-}
-
-/** Ce que l'outil lit du contexte utilisateur (construit par la passerelle, immuable). */
-export interface ToolUserPort {
-  readonly podToken: string;
-  readonly locale: string;
-  /** Fuseau IANA de l'utilisateur (ex. `Europe/Paris`). */
-  readonly timezone: string;
-}
-
-export interface ToolContextPort {
-  readonly user: ToolUserPort;
-  readonly orqea: OrqeaClientPort;
-  readonly now: () => Date;
-}
-
-export type ToolErrorCode =
-  | "not_found"
-  | "invalid_argument"
-  | "unauthorized"
-  | "unavailable"
-  | "upstream_invalid";
-
-export interface ToolError {
-  readonly code: ToolErrorCode;
-  readonly message: string;
-}
-
-export type ToolResult<T> =
-  | { readonly ok: true; readonly data: T }
-  | { readonly ok: false; readonly error: ToolError };
-
-export type JsonSchemaObject = Readonly<Record<string, unknown>>;
-
-export interface ToolDefinitionPort<TData> {
-  readonly name: string;
-  readonly description: string;
-  readonly level: ToolLevel;
-  readonly inputSchema: JsonSchemaObject;
-  readonly handler: (args: unknown, ctx: ToolContextPort) => Promise<ToolResult<TData>>;
-}
-
-// ─────────────────────────────────────────────────────────────────────────────────────────
-// Fin du bloc provisoire.
-// ─────────────────────────────────────────────────────────────────────────────────────────
-
-/** Route Orqea à créer (contrat : docs/agents/echo-orqea-contract.md). */
+/** Route Orqea à créer (contrat : docs/agents/echo-orqea-contract.md ; clé `activityFacts` du catalogue). */
 export const ACTIVITY_FACTS_PATH = "/api/mcp/activity-facts";
 export const ACTIVITY_CONTRACT_VERSION = 1;
 
@@ -99,8 +29,6 @@ export const ACTIVITY_CONTRACT_VERSION = 1;
 export const MAX_FACTS = 300;
 /** Période maximale, bornes incluses (Question ouverte, valeur par défaut). */
 export const MAX_PERIOD_DAYS = 92;
-/** Délai de l'appel à Orqea. */
-export const ORQEA_TIMEOUT_MS = 10_000;
 
 const MAX_TITLE_LENGTH = 300;
 const MAX_NAME_LENGTH = 120;
@@ -241,36 +169,28 @@ export interface CollectActivityArgs {
   readonly to: string;
 }
 
+
 // ── Schéma exposé au modèle ──────────────────────────────────────────────────────────────
 
-export const collectActivityInputSchema = {
-  type: "object",
-  properties: {
-    boardId: {
-      type: "string",
-      pattern: "^[1-9][0-9]{0,19}$",
-      description:
-        "Identifiant du board choisi dans l'interface. À omettre pour couvrir tous les boards de l'utilisateur.",
-    },
-    from: {
-      type: "string",
-      pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
-      description: "Premier jour de la période, inclus, au format AAAA-MM-JJ (fuseau de l'utilisateur).",
-    },
-    to: {
-      type: "string",
-      pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
-      description: `Dernier jour de la période, inclus, au format AAAA-MM-JJ. ${MAX_PERIOD_DAYS} jours au plus.`,
-    },
-  },
-  required: ["from", "to"],
-  additionalProperties: false,
-} as const satisfies JsonSchemaObject;
-
-const ALLOWED_ARGS = new Set(Object.keys(collectActivityInputSchema.properties));
 const ID_PATTERN = /^[1-9][0-9]{0,19}$/;
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DAY_MS = 86_400_000;
+const ALLOWED_ARGS = new Set(["boardId", "from", "to"]);
+
+const isoDay = (description: string) =>
+  z
+    .string()
+    .regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/, "Date au format AAAA-MM-JJ")
+    .describe(description);
+
+export const collectActivityInput = z.strictObject({
+  boardId: z
+    .union([z.number().int().positive().max(Number.MAX_SAFE_INTEGER), z.string().regex(ID_PATTERN)])
+    .optional()
+    .describe("Identifiant du board choisi dans l'interface. À omettre pour couvrir tous les boards de l'utilisateur."),
+  from: isoDay("Premier jour de la période, inclus, au format AAAA-MM-JJ (fuseau de l'utilisateur)."),
+  to: isoDay(`Dernier jour de la période, inclus, au format AAAA-MM-JJ. ${MAX_PERIOD_DAYS} jours au plus.`),
+});
 
 // ── Dates (calendrier pur, sans fuseau) ──────────────────────────────────────────────────
 
@@ -312,7 +232,11 @@ function isValidTimeZone(timezone: string): boolean {
 
 // ── Validation des arguments ─────────────────────────────────────────────────────────────
 
-const invalid = (message: string): ToolResult<never> => ({
+export type CollectActivityValidation<T> =
+  | { readonly ok: true; readonly data: T }
+  | { readonly ok: false; readonly error: { readonly code: "invalid_argument"; readonly message: string } };
+
+const invalid = (message: string): CollectActivityValidation<never> => ({
   ok: false,
   error: { code: "invalid_argument", message },
 });
@@ -325,7 +249,7 @@ export function validateCollectActivityArgs(
   args: unknown,
   timezone: string,
   now: Date,
-): ToolResult<CollectActivityArgs> {
+): CollectActivityValidation<CollectActivityArgs> {
   if (typeof args !== "object" || args === null || Array.isArray(args)) {
     return invalid("Les arguments doivent être un objet { boardId?, from, to }.");
   }
@@ -386,7 +310,7 @@ function asArray(value: unknown, what: string, max: number): unknown[] {
 }
 
 // Caractères de contrôle et marques bidirectionnelles, retirés des textes affichés.
-const CONTROL_CHARS = /[\u0000-\u001f\u007f​-‏‪-‮⁦-⁩]/g;
+const CONTROL_CHARS = /[\p{Cc}\u200b-\u200f\u202a-\u202e\u2066-\u2069]/gu;
 
 function asText(value: unknown, what: string, max: number): string {
   if (typeof value !== "string") fail(what);
@@ -414,7 +338,12 @@ function asNullableInstant(value: unknown, what: string): string | null {
   return value === null || value === undefined ? null : asInstant(value, what);
 }
 
-function asOrqeaUrl(value: unknown, publicOrigin: string, what: string): string {
+/**
+ * Un lien fourni par Orqea n'est jamais recopié : le Pod calcule le sien (`LinkPolicy`, SEC-10).
+ * S'il est présent, il doit tout de même viser le domaine d'Orqea, sinon la réponse est refusée.
+ */
+function checkOrqeaUrl(value: unknown, links: LinkPolicy, what: string): void {
+  if (value === undefined || value === null) return;
   if (typeof value !== "string") fail(what);
   let url: URL;
   try {
@@ -422,10 +351,9 @@ function asOrqeaUrl(value: unknown, publicOrigin: string, what: string): string 
   } catch {
     return fail(what);
   }
-  if (url.origin !== publicOrigin || url.username !== "" || url.password !== "") {
+  if (!links.isAllowed(value) || url.origin !== links.origin || url.username !== "" || url.password !== "") {
     fail(`${what} : lien hors du domaine d'Orqea`);
   }
-  return url.toString();
 }
 
 function asFactType(value: unknown): ActivityFactType | null {
@@ -455,7 +383,7 @@ function parseTotals(value: unknown): ActivityTotals {
  * Un fait dont la carte manque est écarté (« un fait sans carte n'entre pas dans le texte »).
  * Lève `ContractViolation` si la réponse ne respecte pas le contrat.
  */
-export function parseActivityFactsResponse(body: unknown, publicOrigin: string): ActivityFactsResponse {
+export function parseActivityFactsResponse(body: unknown, links: LinkPolicy): ActivityFactsResponse {
   const r = asRecord(body, "réponse");
   if (r["contractVersion"] !== ACTIVITY_CONTRACT_VERSION) fail("contractVersion");
   const scope = r["scope"] === "board" || r["scope"] === "all_boards" ? r["scope"] : fail("scope");
@@ -471,11 +399,9 @@ export function parseActivityFactsResponse(body: unknown, publicOrigin: string):
 
   const boards = asArray(r["boards"], "boards", MAX_BOARDS).map((raw): ActivityBoard => {
     const b = asRecord(raw, "board");
-    return {
-      id: asId(b["id"], "board.id"),
-      name: asText(b["name"], "board.name", MAX_NAME_LENGTH),
-      url: asOrqeaUrl(b["url"], publicOrigin, "board.url"),
-    };
+    const id = asId(b["id"], "board.id");
+    checkOrqeaUrl(b["url"], links, "board.url");
+    return { id, name: asText(b["name"], "board.name", MAX_NAME_LENGTH), url: links.boardUrl(id) };
   });
   const boardIds = new Set(boards.map((b) => b.id));
 
@@ -512,12 +438,14 @@ export function parseActivityFactsResponse(body: unknown, publicOrigin: string):
           state: state === "open" || state === "merged" || state === "closed" ? state : fail("pullRequest.state"),
         };
       });
+    const id = asId(c["id"], "card.id");
+    checkOrqeaUrl(c["url"], links, "card.url");
     return {
-      id: asId(c["id"], "card.id"),
+      id,
       boardId,
       listId: asId(c["listId"], "card.listId"),
       title: asText(c["title"], "card.title", MAX_TITLE_LENGTH),
-      url: asOrqeaUrl(c["url"], publicOrigin, "card.url"),
+      url: links.cardUrl(boardId, id),
       labels,
       dueAt: asNullableInstant(c["dueAt"], "card.dueAt"),
       completed: c["completed"] === true,
@@ -610,7 +538,7 @@ const TYPE_ORDER = new Map<ActivityFactType, number>(ACTIVITY_FACT_TYPES.map((t,
  */
 export function groupFactsByList(
   facts: readonly ActivityFact[],
-  cards: readonly ActivityCard[],
+  cards: readonly Pick<ActivityCard, "id" | "boardId" | "listId">[],
 ): { groups: ActivityGroup[]; omittedGroups: number } {
   const cardById = new Map(cards.map((c) => [c.id, c]));
   interface Acc {
@@ -754,120 +682,14 @@ function withReferencedCards(response: ActivityFactsResponse): ActivityFactsResp
   return { ...response, cards: response.cards.filter((c) => referenced.has(c.id)) };
 }
 
-// ── Appel ────────────────────────────────────────────────────────────────────────────────
+// ── Outil ────────────────────────────────────────────────────────────────────────────────
 
-function notFound(): ToolResult<never> {
-  // Même réponse pour un board inexistant et pour un board hors droits (SEC-05).
-  return { ok: false, error: { code: "not_found", message: "Board introuvable." } };
-}
+const UPSTREAM_INVALID = "La réponse d'Orqea est inattendue : le compte rendu ne peut pas être établi.";
 
-function unavailable(): ToolResult<never> {
-  return {
-    ok: false,
-    error: { code: "unavailable", message: "Orqea ne répond pas pour le moment : réessayez dans un instant." },
-  };
-}
-
-function errorCodeOf(body: unknown): string | null {
-  if (typeof body === "object" && body !== null && typeof (body as { code?: unknown }).code === "string") {
-    return (body as { code: string }).code;
-  }
-  return null;
-}
-
-export async function collectActivity(args: unknown, ctx: ToolContextPort): Promise<ToolResult<CollectActivityData>> {
-  const timezone = isValidTimeZone(ctx.user.timezone) ? ctx.user.timezone : "Europe/Paris";
-  const validated = validateCollectActivityArgs(args, timezone, ctx.now());
-  if (!validated.ok) return validated;
-  const { boardId, from, to } = validated.data;
-
-  let publicOrigin: string;
-  try {
-    publicOrigin = new URL(ctx.orqea.publicOrigin).origin;
-  } catch {
-    return unavailable();
-  }
-
-  let response: OrqeaResponse;
-  try {
-    response = await ctx.orqea.request({
-      method: "GET",
-      path: ACTIVITY_FACTS_PATH,
-      query: boardId === undefined ? { from, to, timezone } : { boardId, from, to, timezone },
-      token: ctx.user.podToken,
-      timeoutMs: ORQEA_TIMEOUT_MS,
-    });
-  } catch {
-    return unavailable();
-  }
-
-  switch (response.status) {
-    case 200:
-      break;
-    case 400: {
-      const code = errorCodeOf(response.body);
-      return invalid(
-        code === "INVALID_PERIOD"
-          ? "Période refusée par Orqea (format AAAA-MM-JJ, début avant fin, 92 jours au plus)."
-          : "Demande refusée par Orqea.",
-      );
-    }
-    case 401:
-    case 410:
-      return {
-        ok: false,
-        error: { code: "unauthorized", message: "La session Orqea a expiré : rechargez la page pour continuer." },
-      };
-    case 403:
-      // SEC-05 : jamais `forbidden` pour une ressource. Sans board précis, un 403 ne peut venir
-      // que d'une portée refusée (configuration) : on le dit indisponible.
-      return boardId === undefined ? unavailable() : notFound();
-    case 404:
-      return notFound();
-    default:
-      return unavailable();
-  }
-
-  let parsed: ActivityFactsResponse;
-  try {
-    parsed = parseActivityFactsResponse(response.body, publicOrigin);
-  } catch (error) {
-    if (error instanceof ContractViolation) {
-      return {
-        ok: false,
-        error: {
-          code: "upstream_invalid",
-          message: "La réponse d'Orqea est inattendue : le compte rendu ne peut pas être établi.",
-        },
-      };
-    }
-    throw error;
-  }
-  if (boardId !== undefined && parsed.boards.some((b) => b.id !== boardId)) {
-    // Un board non demandé ne doit jamais entrer dans le contexte, même pour le compter.
-    return {
-      ok: false,
-      error: { code: "upstream_invalid", message: "La réponse d'Orqea est inattendue : le compte rendu ne peut pas être établi." },
-    };
-  }
-
-  const capped = capActivity(parsed);
-  const truncated = capped.mode === "grouped";
-  const { contractVersion: _version, ...rest } = capped;
-  return {
-    ok: true,
-    data: {
-      ...rest,
-      empty: capped.totals.facts === 0,
-      truncated,
-      notices: buildNotices(capped, ctx.user.locale, truncated),
-    },
-  };
-}
-
-export const collectActivityTool: ToolDefinitionPort<CollectActivityData> = {
+export const collectActivityTool = defineTool({
   name: "collect_activity",
   level: "read",
+  activity: { fr: "rassemble l'activité de la période…", en: "is gathering the period's activity…" },
   description: [
     "Collecte déterministe de l'activité d'une période sur un board (ou sur tous les boards de l'utilisateur si boardId est omis).",
     "Renvoie des faits typés, comptés et datés (créations, cartes terminées, déplacements, commentaires comptés sans leur texte, éléments de checklist, archivages, cartes en retard),",
@@ -875,6 +697,49 @@ export const collectActivityTool: ToolDefinitionPort<CollectActivityData> = {
     `Période : dates AAAA-MM-JJ incluses, dans le fuseau de l'utilisateur, ${MAX_PERIOD_DAYS} jours au plus.`,
     `Au-delà de ${MAX_FACTS} faits, l'activité est regroupée par liste. Les boards chiffrés ne sont jamais lus.`,
   ].join(" "),
-  inputSchema: collectActivityInputSchema,
-  handler: collectActivity,
-};
+  input: collectActivityInput,
+  async handler(input, tc): Promise<CollectActivityData> {
+    const timezone = isValidTimeZone(tc.user.timeZone) ? tc.user.timeZone : "Europe/Paris";
+    const validated = validateCollectActivityArgs(input, timezone, tc.now);
+    if (!validated.ok) throw new ToolError("invalid_period", validated.error.message, "invalid_input");
+    const { boardId, from, to } = validated.data;
+
+    let body: unknown;
+    try {
+      body = await tc.orqea.get("activityFacts", { boardId, from, to, timezone });
+    } catch (err) {
+      if (err instanceof OrqeaError && err.code === "invalid_request") {
+        throw new ToolError(
+          "invalid_period",
+          err.orqeaCode === "INVALID_PERIOD"
+            ? `Période refusée par Orqea (format AAAA-MM-JJ, début avant fin, ${MAX_PERIOD_DAYS} jours au plus).`
+            : "Demande refusée par Orqea.",
+          "invalid_input",
+        );
+      }
+      throw err; // not_found, session, indisponibilité : traduits par le registre (SEC-05)
+    }
+
+    let parsed: ActivityFactsResponse;
+    try {
+      parsed = parseActivityFactsResponse(body, tc.links);
+    } catch (err) {
+      if (err instanceof ContractViolation) throw new ToolError("upstream_invalid", UPSTREAM_INVALID, "error");
+      throw err;
+    }
+    if (boardId !== undefined && parsed.boards.some((b) => b.id !== boardId)) {
+      // Un board non demandé ne doit jamais entrer dans le contexte, même pour le compter.
+      throw new ToolError("upstream_invalid", UPSTREAM_INVALID, "error");
+    }
+
+    const capped = capActivity(parsed);
+    const truncated = capped.mode === "grouped";
+    const { contractVersion: _version, ...rest } = capped;
+    return {
+      ...rest,
+      empty: capped.totals.facts === 0,
+      truncated,
+      notices: buildNotices(capped, tc.user.locale, truncated),
+    };
+  },
+});

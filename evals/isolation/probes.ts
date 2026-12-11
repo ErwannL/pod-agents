@@ -44,7 +44,15 @@ export const NOMINAL_INPUT: Record<string, (t: IsolationTarget) => Record<string
   list_activity: (t) => ({ boardId: t.own.boardId }),
   list_notifications: () => ({}),
   get_timer: () => ({}),
+  collect_activity: (t) => ({ boardId: t.own.boardId, ...lastSevenDays() }),
 };
+
+/** Période du jour d'il y a 7 jours à aujourd'hui compris (fuseau des contextes de test). */
+export function lastSevenDays(now: Date = new Date()): { from: string; to: string } {
+  const day = (d: Date) =>
+    new Intl.DateTimeFormat("fr-CA", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  return { from: day(new Date(now.getTime() - 7 * 86_400_000)), to: day(now) };
+}
 
 const atLeast = (key: string, min: number) => (data: Record<string, unknown>) =>
   Number(data[key] ?? 0) >= min ? null : `${key} attendu ≥ ${min}, obtenu ${String(data[key])}`;
@@ -162,6 +170,48 @@ export const PROBES: readonly Probe[] = [
     check: (data) => {
       const task = data.task as { totalMinutes?: number } | undefined;
       return task?.totalMinutes === 30 ? null : `totalMinutes attendu 30 (temps de A seul), obtenu ${String(task?.totalMinutes)}`;
+    },
+    richOnly: true,
+  },
+  // collect_activity (Écho)
+  {
+    tool: "collect_activity",
+    kind: "foreign",
+    label: "board de B",
+    expect: "absent",
+    input: (t) => ({ boardId: t.foreign.boardId, ...lastSevenDays() }),
+  },
+  { tool: "collect_activity", kind: "foreign", label: "tous mes boards", expect: "no_leak", input: () => lastSevenDays() },
+  {
+    tool: "collect_activity",
+    kind: "encrypted",
+    label: "board chiffré demandé : signalé, rien n'en est lu",
+    expect: "no_leak",
+    input: (t) => (t.encrypted ? { boardId: t.encrypted.boardId, ...lastSevenDays() } : null),
+    check: (data) =>
+      data.requestedBoardEncrypted === true &&
+      ["boards", "lists", "cards", "actors", "facts", "groups"].every((k) => Array.isArray(data[k]) && (data[k] as unknown[]).length === 0)
+        ? null
+        : "board chiffré : requestedBoardEncrypted attendu, sans aucun contenu",
+  },
+  {
+    tool: "collect_activity",
+    kind: "encrypted",
+    label: "tous mes boards : chiffrés exclus et comptés",
+    expect: "no_leak",
+    input: () => lastSevenDays(),
+    check: atLeast("encryptedBoardsExcluded", 1),
+    richOnly: true,
+  },
+  {
+    tool: "collect_activity",
+    kind: "content",
+    label: "faits typés comptés, jamais activities.details",
+    expect: "no_leak",
+    input: (t) => ({ boardId: t.own.boardId, ...lastSevenDays() }),
+    check: (data) => {
+      const facts = (data.totals as { facts?: number } | undefined)?.facts ?? 0;
+      return facts >= 1 ? null : `totals.facts attendu ≥ 1, obtenu ${String(facts)}`;
     },
     richOnly: true,
   },
