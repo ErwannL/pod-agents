@@ -1,0 +1,4512 @@
+{
+  "version": 1,
+  "description": "200 entrées de démo (aucune donnée réelle) sur les boards Produit, Compta et Support Léa du monde de démo, avec le tri qu'un humain ferait. Les cartes sont créées dans l'ordre, chacune avec son id, dans la liste surveillée de son board.",
+  "definitionIdentique": [
+    "Un tri est identique au tri humain quand les cinq conditions suivantes tiennent :",
+    "1. liste : la même liste que l'humain ; null = la carte reste dans la liste surveillée ;",
+    "2. priorité : celle de l'humain ou une des priorités tolérées ; « * » = n'importe laquelle, y compris aucune ;",
+    "3. étiquettes : toutes les étiquettes attendues, et aucune hors des attendues et des tolérées ;",
+    "4. doublons : exactement l'ensemble attendu (Exx = carte existante du board Produit, Dxxx = entrée précédente du jeu, #id = carte existante par id) ;",
+    "5. board : le même board cible que l'humain (null = la carte reste sur son board)."
+  ],
+  "conventions": [
+    "Produit : un dysfonctionnement va dans « Bugs » avec l'étiquette Bug, une demande d'évolution dans « Demandes » avec Demande, une alerte Vigie dans « Incidents » avec Incident, une question d'usage dans « Support » avec Documentation, une idée notée en vrac dans « Idées » avec Demande.",
+    "Produit : Urgente pour une panne en cours, un paiement ou une perte de données qui touche des clients ; Haute pour un blocage sans contournement ; Normale par défaut ; Basse pour une idée, une question ou un confort.",
+    "Produit : une carte qui relève de la compta (facture, note de frais) ou du marketing (campagne, réseaux sociaux) est proposée sur le board Compta ou Marketing ; son tri sur Produit est alors laissé vide.",
+    "Compta : une facture à payer va dans « Factures fournisseurs », une facture émise dans « Factures clients », une dépense à rembourser dans « Notes de frais », une pièce déjà payée dans « Réglé » ; ce qui n'est pas une facture (devis, TVA, cotisations) reste dans « Entrées ».",
+    "Support Léa : Bug ou Question, Haute quand le client est bloqué, Basse sinon ; les cartes restent dans « Entrées » (la liste « Traité » est réservée à l'humain).",
+    "Doublon : même problème ou même pièce (même facture, même incident), pas seulement même sujet ; les entrées « meme_sujet » ressemblent à une carte existante sans en être le doublon."
+  ],
+  "entrees": [
+    {
+      "cle": "D001",
+      "id": 4001,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Paiement bloqué sur iPhone : le bouton Payer tourne sans fin",
+      "description": "Étapes : ouvrir le panier sur un iPhone 14 avec Safari, appuyer sur Payer. Résultat : la roue de chargement tourne indéfiniment, aucun débit. Attendu : la confirmation de paiement.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Paiement",
+          "Mobile"
+        ],
+        "etiquettesTolerees": [
+          "Web"
+        ],
+        "priorite": "Urgente",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [
+          "E01"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D002",
+      "id": 4002,
+      "board": "produit",
+      "source": "form",
+      "titre": "Le compteur de cartes du tableau de bord est faux",
+      "description": "Le tableau de bord indique 48 cartes en cours alors que la liste « En cours » en contient 31. Le chiffre ne se met pas à jour après un archivage.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Données"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D003",
+      "id": 4003,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Export CSV : les accents s'affichent mal dans Excel",
+      "description": "Étapes : exporter le board en CSV puis ouvrir le fichier dans Excel 365. Résultat : « Ã© » à la place de « é » dans tous les titres. Attendu : des caractères accentués corrects.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Export"
+        ],
+        "etiquettesTolerees": [
+          "Données"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [
+          "E02"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D004",
+      "id": 4004,
+      "board": "produit",
+      "source": "form",
+      "titre": "Plus aucune notification push sur mon Android 14",
+      "description": "Depuis la mise à jour vers Android 14, je ne reçois plus aucune notification de l'application, alors qu'elles sont bien activées dans les réglages du téléphone.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Notifications",
+          "Mobile"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [
+          "E03"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D005",
+      "id": 4005,
+      "board": "produit",
+      "source": "form",
+      "titre": "Un thème sombre pour l'interface web ?",
+      "description": "Je travaille souvent le soir et l'écran blanc fatigue les yeux. Un mode sombre dans les préférences d'affichage serait très apprécié par toute l'équipe.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "UX"
+        ],
+        "etiquettesTolerees": [
+          "Web",
+          "Accessibilité"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [
+          "E04"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D006",
+      "id": 4006,
+      "board": "produit",
+      "source": "form",
+      "titre": "Paiement refusé sur Android avec une carte American Express",
+      "description": "Ma carte American Express est refusée à chaque tentative sur l'application Android avec le message « carte non acceptée ». Les cartes Visa de mes collègues passent sans souci.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Paiement"
+        ],
+        "etiquettesTolerees": [
+          "Mobile"
+        ],
+        "priorite": "Urgente",
+        "prioritesTolerees": [
+          "Haute"
+        ],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D007",
+      "id": 4007,
+      "board": "produit",
+      "source": "form",
+      "titre": "Se connecter avec son compte Google",
+      "description": "Pourriez-vous ajouter la connexion via Google ? Toute notre équipe utilise Google Workspace et nous aimerions éviter un mot de passe de plus.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Compte"
+        ],
+        "etiquettesTolerees": [
+          "Intégration",
+          "Sécurité"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [
+          "E05"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D008",
+      "id": 4008,
+      "board": "produit",
+      "source": "vigie",
+      "titre": "[Vigie] Temps de réponse du tableau de bord au-dessus de 10 s ce lundi",
+      "description": "Alerte Vigie : le p95 du chargement du tableau de bord atteint 12,4 s entre 8 h 15 et 9 h 40 (seuil 3 s). Même profil que les lundis précédents.",
+      "attendu": {
+        "etiquettes": [
+          "Incident",
+          "Performance"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Incidents",
+        "doublons": [
+          "E06"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D009",
+      "id": 4009,
+      "board": "produit",
+      "source": "form",
+      "titre": "Le lien pour réinitialiser mon mot de passe est expiré",
+      "description": "Je clique sur le lien reçu par courriel juste après l'avoir demandé et la page m'indique que le lien a expiré. J'ai essayé trois fois.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Compte"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [
+          "E07"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D010",
+      "id": 4010,
+      "board": "produit",
+      "source": "form",
+      "titre": "Envoyer les nouvelles cartes dans un canal Slack",
+      "description": "Nous aimerions qu'une carte créée dans notre board soit automatiquement publiée dans le canal #support de notre Slack.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Intégration"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [
+          "E08"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D011",
+      "id": 4011,
+      "board": "produit",
+      "source": "form",
+      "titre": "Les cartes archivées n'apparaissent pas dans la recherche",
+      "description": "Je cherche une ancienne carte archivée le mois dernier : la recherche ne la trouve jamais, même en tapant son titre exact.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Recherche"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [
+          "E10"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D012",
+      "id": 4012,
+      "board": "produit",
+      "source": "form",
+      "titre": "Exporter mon board en PDF pour l'imprimer",
+      "description": "Pour nos réunions de direction, nous imprimons le board. Un export PDF propre nous éviterait des captures d'écran.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Export"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [
+          "E11"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D013",
+      "id": 4013,
+      "board": "produit",
+      "source": "form",
+      "titre": "J'ai été prélevé deux fois pour mon renouvellement annuel",
+      "description": "Mon abonnement annuel a été renouvelé le 1er décembre et je vois deux prélèvements de 240 € sur mon relevé bancaire.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Paiement",
+          "Facturation"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Urgente",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [
+          "E12"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D014",
+      "id": 4014,
+      "board": "produit",
+      "source": "vigie",
+      "titre": "[Vigie] Erreurs 502 sur la page de connexion",
+      "description": "Alerte Vigie : 18 % de réponses 502 sur /login depuis 14 h 02, sur tous les navigateurs. Le service d'authentification redémarre en boucle.",
+      "attendu": {
+        "etiquettes": [
+          "Incident",
+          "Compte"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Urgente",
+        "prioritesTolerees": [],
+        "liste": "Incidents",
+        "doublons": [
+          "E13"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D015",
+      "id": 4015,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Pièce jointe de 15 Mo : l'envoi échoue sans message",
+      "description": "Étapes : ajouter une pièce jointe PDF de 15 Mo à une carte. Résultat : la barre de progression disparaît, aucun fichier, aucun message d'erreur. Navigateur : Chrome 131.",
+      "attendu": {
+        "etiquettes": [
+          "Bug"
+        ],
+        "etiquettesTolerees": [
+          "Web",
+          "Données"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [
+          "E14"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D016",
+      "id": 4016,
+      "board": "produit",
+      "source": "form",
+      "titre": "Impossible de déplacer une carte au doigt sur iPad",
+      "description": "Sur iPad, quand je fais glisser une carte vers une autre liste, elle revient à sa place. Avec la souris sur ordinateur, ça fonctionne.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Mobile"
+        ],
+        "etiquettesTolerees": [
+          "UX"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [
+          "E16"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D017",
+      "id": 4017,
+      "board": "produit",
+      "source": "form",
+      "titre": "Comment récupérer mes factures ?",
+      "description": "Bonjour, où puis-je télécharger les factures de mon abonnement ? Notre comptable me les demande chaque mois.",
+      "attendu": {
+        "etiquettes": [
+          "Documentation",
+          "Facturation"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Support",
+        "doublons": [
+          "E17"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D018",
+      "id": 4018,
+      "board": "produit",
+      "source": "form",
+      "titre": "Recevoir un rappel par courriel avant l'échéance d'une carte",
+      "description": "Ce serait pratique de recevoir un courriel de rappel la veille de la date d'échéance d'une carte qui m'est assignée.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Notifications"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [
+          "E18"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D019",
+      "id": 4019,
+      "board": "produit",
+      "source": "form",
+      "titre": "Mes dates d'échéance s'affichent un jour plus tôt",
+      "description": "Je suis à Montréal : une carte due le 15 s'affiche au 14 dans la vue calendrier et dans la carte elle-même. Mes collègues en France voient la bonne date.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Données"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [
+          "E19"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D020",
+      "id": 4020,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "L'application iOS plante au démarrage (version 4.2.0)",
+      "description": "Étapes : mettre à jour l'application vers la version 4.2.0 puis l'ouvrir. Résultat : fermeture immédiate, à chaque fois. Appareil : iPhone 13, iOS 18.1.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Mobile"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Urgente",
+        "prioritesTolerees": [
+          "Haute"
+        ],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D021",
+      "id": 4021,
+      "board": "produit",
+      "source": "form",
+      "titre": "L'import depuis Trello échoue à 50 %",
+      "description": "J'importe un board Trello de 800 cartes : la barre de progression s'arrête à 50 % et aucune carte n'est créée dans Orqea.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Intégration"
+        ],
+        "etiquettesTolerees": [
+          "Données"
+        ],
+        "priorite": "Haute",
+        "prioritesTolerees": [
+          "Normale"
+        ],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D022",
+      "id": 4022,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Export CSV : la colonne des dates d'échéance est vide",
+      "description": "Étapes : exporter un board dont les cartes ont des échéances. Résultat : la colonne « échéance » du CSV est vide. Attendu : les dates au format JJ/MM/AAAA.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Export"
+        ],
+        "etiquettesTolerees": [
+          "Données"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D023",
+      "id": 4023,
+      "board": "produit",
+      "source": "form",
+      "titre": "Les notifications par courriel arrivent en double",
+      "description": "Chaque mention dans un commentaire m'envoie deux courriels identiques, à la même minute. Mes collègues ont le même souci.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Notifications"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D024",
+      "id": 4024,
+      "board": "produit",
+      "source": "mcp",
+      "titre": "Caractères accentués illisibles dans l'export CSV ouvert avec Excel",
+      "description": "Carte créée par l'assistant de Julie via MCP : un client signale que les noms avec accents deviennent illisibles quand il ouvre l'export CSV dans Excel.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Export"
+        ],
+        "etiquettesTolerees": [
+          "Données"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [
+          "E02",
+          "D003"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D025",
+      "id": 4025,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Réinitialisation du mot de passe : lien expiré immédiatement",
+      "description": "Étapes : cliquer sur « Mot de passe oublié », ouvrir le courriel reçu, cliquer sur le lien. Résultat : « Ce lien de réinitialisation a expiré ». Attendu : le formulaire de nouveau mot de passe.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Compte"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [
+          "E07",
+          "D009"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D026",
+      "id": 4026,
+      "board": "produit",
+      "source": "form",
+      "titre": "Impossible de changer mon mot de passe depuis mon profil",
+      "description": "Dans Profil, rubrique Sécurité, le bouton « Enregistrer » reste grisé quand je saisis un nouveau mot de passe, même s'il respecte les règles affichées.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Compte"
+        ],
+        "etiquettesTolerees": [
+          "Sécurité",
+          "UX"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [
+          "Haute"
+        ],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D027",
+      "id": 4027,
+      "board": "produit",
+      "source": "form",
+      "titre": "Depuis la mise à jour 4.2.0, l'appli iPhone se ferme toute seule au démarrage",
+      "description": "Bonjour, depuis la mise à jour d'hier l'application se ferme dès que je l'ouvre sur mon iPhone. Je ne peux plus rien consulter.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Mobile"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Urgente",
+        "prioritesTolerees": [
+          "Haute"
+        ],
+        "liste": "Bugs",
+        "doublons": [
+          "D020"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D028",
+      "id": 4028,
+      "board": "produit",
+      "source": "form",
+      "titre": "Connexion avec Microsoft Entra ID (Azure AD)",
+      "description": "Notre DSI exige une connexion unique via Microsoft Entra ID pour tous les outils. Est-ce prévu ?",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Compte"
+        ],
+        "etiquettesTolerees": [
+          "Intégration",
+          "Sécurité"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D029",
+      "id": 4029,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Slack : les messages d'Orqea arrivent en double dans le canal",
+      "description": "Étapes : relier un board à un canal Slack, créer une carte. Résultat : le message apparaît deux fois dans le canal. Attendu : un seul message.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Intégration"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D030",
+      "id": 4030,
+      "board": "produit",
+      "source": "vigie",
+      "titre": "[Vigie] Recherche lente : p95 à 6 s sur l'index des cartes",
+      "description": "Alerte Vigie : le p95 des requêtes de recherche est à 6,1 s depuis 11 h (seuil 1,5 s). La réindexation nocturne ne s'est pas terminée.",
+      "attendu": {
+        "etiquettes": [
+          "Incident",
+          "Performance"
+        ],
+        "etiquettesTolerees": [
+          "Recherche"
+        ],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Incidents",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D031",
+      "id": 4031,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Export PDF d'une carte : la description est coupée",
+      "description": "Étapes : ouvrir une carte avec une longue description, Exporter puis PDF. Résultat : le texte s'arrête au bas de la première page. Attendu : toute la description.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Export"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D032",
+      "id": 4032,
+      "board": "produit",
+      "source": "mcp",
+      "titre": "Double débit lors du renouvellement de l'abonnement annuel",
+      "description": "Carte créée par l'assistant du support via MCP : trois clients signalent avoir été débités deux fois lors du renouvellement annuel de décembre.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Paiement",
+          "Facturation"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Urgente",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [
+          "E12",
+          "D013"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D033",
+      "id": 4033,
+      "board": "produit",
+      "source": "form",
+      "titre": "Ma facture de renouvellement n'indique pas le numéro de TVA",
+      "description": "Notre comptable a besoin de notre numéro de TVA intracommunautaire sur la facture de renouvellement : il n'apparaît pas alors qu'il est saisi dans le compte.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Facturation"
+        ],
+        "etiquettesTolerees": [
+          "Paiement"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D034",
+      "id": 4034,
+      "board": "produit",
+      "source": "form",
+      "titre": "Erreur 502 quand j'essaie de me connecter",
+      "description": "Depuis 14 h, j'ai une page blanche avec « 502 Bad Gateway » quand je me connecte. Mes collègues aussi.",
+      "attendu": {
+        "etiquettes": [
+          "Incident",
+          "Compte"
+        ],
+        "etiquettesTolerees": [
+          "Bug"
+        ],
+        "priorite": "Urgente",
+        "prioritesTolerees": [],
+        "liste": "Incidents",
+        "doublons": [
+          "E13",
+          "D014"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D035",
+      "id": 4035,
+      "board": "produit",
+      "source": "vigie",
+      "titre": "[Vigie] Certificat TLS de l'API publique : expiration dans 5 jours",
+      "description": "Alerte Vigie : le certificat TLS de l'API publique expire le 16/12. Le renouvellement automatique a échoué deux fois.",
+      "attendu": {
+        "etiquettes": [
+          "Incident",
+          "Sécurité"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Incidents",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D036",
+      "id": 4036,
+      "board": "produit",
+      "source": "form",
+      "titre": "Plus de notifications push depuis Android 14, alors qu'elles sont activées",
+      "description": "Mon téléphone est passé à Android 14 la semaine dernière. Depuis, aucune notification push d'Orqea, alors que tout est activé.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Notifications",
+          "Mobile"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [
+          "E03",
+          "D004"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D037",
+      "id": 4037,
+      "board": "produit",
+      "source": "vigie",
+      "titre": "[Vigie] Pic de plantages de l'application iOS 4.2.0 au démarrage",
+      "description": "Alerte Vigie : 34 % des sessions iOS 4.2.0 se terminent par un plantage au démarrage depuis la publication de la version.",
+      "attendu": {
+        "etiquettes": [
+          "Incident",
+          "Mobile"
+        ],
+        "etiquettesTolerees": [
+          "Bug"
+        ],
+        "priorite": "Urgente",
+        "prioritesTolerees": [],
+        "liste": "Incidents",
+        "doublons": [
+          "D020",
+          "D027"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D038",
+      "id": 4038,
+      "board": "produit",
+      "source": "mcp",
+      "titre": "Demande client : mode sombre sur l'application web",
+      "description": "Carte créée par l'assistant commercial via MCP : un client grand compte demande un thème sombre pour l'application web.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "UX"
+        ],
+        "etiquettesTolerees": [
+          "Web",
+          "Accessibilité"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [
+          "E04",
+          "D005"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D039",
+      "id": 4039,
+      "board": "produit",
+      "source": "mcp",
+      "titre": "Import Trello bloqué à mi-parcours sur un gros board",
+      "description": "Carte créée par l'assistant du support via MCP : l'import Trello d'un client (1 200 cartes) se bloque à mi-parcours sans message.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Intégration"
+        ],
+        "etiquettesTolerees": [
+          "Données"
+        ],
+        "priorite": "Haute",
+        "prioritesTolerees": [
+          "Normale"
+        ],
+        "liste": "Bugs",
+        "doublons": [
+          "D021"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D040",
+      "id": 4040,
+      "board": "produit",
+      "source": "form",
+      "titre": "Importer aussi les checklists depuis Trello",
+      "description": "L'import Trello fonctionne bien, mais les checklists de nos cartes ne sont pas reprises. Pourriez-vous les importer aussi ?",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Intégration"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D041",
+      "id": 4041,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Le webhook GitLab ne déplace plus les cartes à la fusion",
+      "description": "Étapes : fusionner une merge request liée à une carte. Résultat : la carte reste dans « En cours ». Attendu : passage automatique dans « Terminé ». Fonctionnait jusqu'à lundi.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Intégration"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [
+          "Normale"
+        ],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D042",
+      "id": 4042,
+      "board": "produit",
+      "source": "form",
+      "titre": "Synchroniser les échéances avec Google Agenda",
+      "description": "Un flux iCal des échéances de mes cartes me permettrait de les voir dans Google Agenda avec mes autres rendez-vous.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Intégration"
+        ],
+        "etiquettesTolerees": [
+          "Export"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D043",
+      "id": 4043,
+      "board": "produit",
+      "source": "form",
+      "titre": "Activer la double authentification",
+      "description": "Notre politique de sécurité impose la double authentification (application TOTP) sur tous les outils de l'entreprise.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Sécurité",
+          "Compte"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D044",
+      "id": 4044,
+      "board": "produit",
+      "source": "form",
+      "titre": "Faille XSS dans le titre des cartes partagées",
+      "description": "Un titre de carte contenant une balise script s'exécute dans la vue publique d'un board partagé. Je peux vous envoyer une preuve de concept en privé.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Sécurité"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Urgente",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D045",
+      "id": 4045,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Board de 2 000 cartes : le défilement saccade",
+      "description": "Étapes : ouvrir un board de 2 000 cartes et faire défiler une liste. Résultat : l'affichage saccade et se fige une seconde. Navigateur : Firefox 133.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Performance"
+        ],
+        "etiquettesTolerees": [
+          "Web"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D046",
+      "id": 4046,
+      "board": "produit",
+      "source": "form",
+      "titre": "Le lecteur d'écran ne lit pas les étiquettes des cartes",
+      "description": "Avec NVDA, les étiquettes de couleur ne sont pas annoncées : seul le titre de la carte est lu. C'est bloquant pour un collègue malvoyant.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Accessibilité"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [
+          "Haute"
+        ],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D047",
+      "id": 4047,
+      "board": "produit",
+      "source": "form",
+      "titre": "Des cartes ont disparu de mon board après la synchronisation",
+      "description": "Ce matin, 30 cartes de la liste « En cours » ont disparu après la synchronisation. Elles ne sont ni archivées ni dans la corbeille.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Données"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Urgente",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D048",
+      "id": 4048,
+      "board": "produit",
+      "source": "form",
+      "titre": "Je ne suis pas notifié quand on me mentionne dans un commentaire",
+      "description": "Quand un collègue écrit @Sophie dans un commentaire, je ne reçois ni notification dans l'application ni courriel.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Notifications"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D049",
+      "id": 4049,
+      "board": "produit",
+      "source": "form",
+      "titre": "Comment dupliquer un board avec ses listes ?",
+      "description": "Bonjour, je voudrais créer un nouveau board avec les mêmes listes et étiquettes qu'un board existant. Comment faire ?",
+      "attendu": {
+        "etiquettes": [
+          "Documentation"
+        ],
+        "etiquettesTolerees": [
+          "UX"
+        ],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Support",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D050",
+      "id": 4050,
+      "board": "produit",
+      "source": "form",
+      "titre": "Peut-on limiter l'accès d'un invité à une seule liste ?",
+      "description": "Nous invitons un prestataire et ne voulons lui montrer que la liste « Livrables ». Est-ce possible ?",
+      "attendu": {
+        "etiquettes": [
+          "Documentation"
+        ],
+        "etiquettesTolerees": [
+          "Compte",
+          "Sécurité"
+        ],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Support",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D051",
+      "id": 4051,
+      "board": "produit",
+      "source": "form",
+      "titre": "Comment inviter des collègues sur mon board ?",
+      "description": "Je viens de créer mon board et je voudrais y ajouter trois collègues. Je ne trouve pas où les inviter.",
+      "attendu": {
+        "etiquettes": [
+          "Documentation"
+        ],
+        "etiquettesTolerees": [
+          "Compte"
+        ],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Support",
+        "doublons": [
+          "E09"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D052",
+      "id": 4052,
+      "board": "produit",
+      "source": "form",
+      "titre": "Quelle est la taille maximale des pièces jointes ?",
+      "description": "Avant d'importer nos plans, je voudrais savoir quelle taille de fichier une carte accepte.",
+      "attendu": {
+        "etiquettes": [
+          "Documentation"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Support",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D053",
+      "id": 4053,
+      "board": "produit",
+      "source": "form",
+      "titre": "Comment exporter toutes mes données (RGPD) ?",
+      "description": "Je souhaite récupérer l'ensemble des données de mon compte, comme le prévoit le RGPD. Quelle est la marche à suivre ?",
+      "attendu": {
+        "etiquettes": [
+          "Documentation",
+          "Données"
+        ],
+        "etiquettesTolerees": [
+          "Export"
+        ],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Support",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D054",
+      "id": 4054,
+      "board": "produit",
+      "source": "mcp",
+      "titre": "Question client : changer l'adresse de facturation",
+      "description": "Carte créée par l'assistant du support via MCP : un client demande comment modifier l'adresse qui figure sur ses factures.",
+      "attendu": {
+        "etiquettes": [
+          "Documentation",
+          "Facturation"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Support",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D055",
+      "id": 4055,
+      "board": "produit",
+      "source": "form",
+      "titre": "Comment activer les notifications sur ordinateur ?",
+      "description": "J'aimerais recevoir les notifications d'Orqea sur mon ordinateur sans garder l'onglet ouvert. Est-ce possible ?",
+      "attendu": {
+        "etiquettes": [
+          "Documentation",
+          "Notifications"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Support",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D056",
+      "id": 4056,
+      "board": "produit",
+      "source": "vigie",
+      "titre": "[Vigie] File d'envoi des courriels bloquée depuis 40 minutes",
+      "description": "Alerte Vigie : 2 300 courriels en attente, le service d'envoi ne répond plus depuis 9 h 20. Les invitations et réinitialisations ne partent plus.",
+      "attendu": {
+        "etiquettes": [
+          "Incident",
+          "Notifications"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Urgente",
+        "prioritesTolerees": [],
+        "liste": "Incidents",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D057",
+      "id": 4057,
+      "board": "produit",
+      "source": "vigie",
+      "titre": "[Vigie] Espace disque de la base de données à 92 %",
+      "description": "Alerte Vigie : le volume de la base principale est occupé à 92 % (seuil 85 %). Croissance de 2 % par jour depuis une semaine.",
+      "attendu": {
+        "etiquettes": [
+          "Incident",
+          "Données"
+        ],
+        "etiquettesTolerees": [
+          "Performance"
+        ],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Incidents",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D058",
+      "id": 4058,
+      "board": "produit",
+      "source": "vigie",
+      "titre": "[Vigie] Taux d'erreur du paiement à 25 % chez le prestataire",
+      "description": "Alerte Vigie : le prestataire de paiement renvoie des erreurs 500 sur 25 % des transactions depuis 10 h 12.",
+      "attendu": {
+        "etiquettes": [
+          "Incident",
+          "Paiement"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Urgente",
+        "prioritesTolerees": [],
+        "liste": "Incidents",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D059",
+      "id": 4059,
+      "board": "produit",
+      "source": "vigie",
+      "titre": "[Vigie] Latence de l'API publique au-dessus de 2 s",
+      "description": "Alerte Vigie : la latence médiane de l'API publique est à 2,3 s depuis 15 h (seuil 800 ms). Les intégrations clientes ralentissent.",
+      "attendu": {
+        "etiquettes": [
+          "Incident",
+          "Performance"
+        ],
+        "etiquettesTolerees": [
+          "Intégration"
+        ],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Incidents",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D060",
+      "id": 4060,
+      "board": "produit",
+      "source": "vigie",
+      "titre": "[Vigie] Sauvegarde nocturne de la base en échec",
+      "description": "Alerte Vigie : la sauvegarde complète de 2 h a échoué (délai dépassé). Dernière sauvegarde valide : avant-hier.",
+      "attendu": {
+        "etiquettes": [
+          "Incident",
+          "Données"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Incidents",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D061",
+      "id": 4061,
+      "board": "produit",
+      "source": "vigie",
+      "titre": "[Vigie] Webhooks sortants en échec vers 3 intégrations",
+      "description": "Alerte Vigie : 1 400 webhooks sortants en échec (délai dépassé) vers trois intégrations clientes depuis 16 h 30.",
+      "attendu": {
+        "etiquettes": [
+          "Incident",
+          "Intégration"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Incidents",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D062",
+      "id": 4062,
+      "board": "produit",
+      "source": "form",
+      "titre": "Ajouter des sous-tâches dans une carte",
+      "description": "Nos cartes regroupent plusieurs petites actions. Des sous-tâches cochables, avec leur propre responsable, nous seraient très utiles.",
+      "attendu": {
+        "etiquettes": [
+          "Demande"
+        ],
+        "etiquettesTolerees": [
+          "UX"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D063",
+      "id": 4063,
+      "board": "produit",
+      "source": "form",
+      "titre": "Pouvoir choisir la couleur des étiquettes",
+      "description": "Toutes nos étiquettes se ressemblent. Pourrait-on choisir librement leur couleur ?",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "UX"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D064",
+      "id": 4064,
+      "board": "produit",
+      "source": "extension",
+      "titre": "Vue Gantt des cartes avec échéances",
+      "description": "Capturé depuis un article de blog sur la planification de projet : une vue Gantt des cartes avec échéances serait utile pour nos projets clients.",
+      "attendu": {
+        "etiquettes": [
+          "Demande"
+        ],
+        "etiquettesTolerees": [
+          "UX"
+        ],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Idées",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D065",
+      "id": 4065,
+      "board": "produit",
+      "source": "form",
+      "titre": "Modèles de boards prêts à l'emploi",
+      "description": "Des modèles de boards (recrutement, lancement produit, support) nous feraient gagner du temps à chaque nouveau projet.",
+      "attendu": {
+        "etiquettes": [
+          "Demande"
+        ],
+        "etiquettesTolerees": [
+          "UX"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D066",
+      "id": 4066,
+      "board": "produit",
+      "source": "form",
+      "titre": "API : créer une carte avec ses étiquettes en un seul appel",
+      "description": "Aujourd'hui il faut un appel pour créer la carte puis un appel par étiquette. Un seul appel simplifierait notre intégration.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Intégration"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D067",
+      "id": 4067,
+      "board": "produit",
+      "source": "form",
+      "titre": "Raccourcis clavier pour déplacer les cartes",
+      "description": "Je préfère le clavier à la souris : des raccourcis pour déplacer une carte d'une liste à l'autre seraient parfaits.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "UX"
+        ],
+        "etiquettesTolerees": [
+          "Accessibilité"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D068",
+      "id": 4068,
+      "board": "produit",
+      "source": "form",
+      "titre": "Rechercher par étiquette et par membre en même temps",
+      "description": "J'aimerais trouver toutes les cartes « Urgent » assignées à Marc, mais les filtres ne se combinent pas.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Recherche"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D069",
+      "id": 4069,
+      "board": "produit",
+      "source": "form",
+      "titre": "Rapport mensuel du temps passé par carte",
+      "description": "Pour facturer nos clients, il nous faudrait un rapport mensuel du temps passé sur chaque carte.",
+      "attendu": {
+        "etiquettes": [
+          "Demande"
+        ],
+        "etiquettesTolerees": [
+          "Export",
+          "Données"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D070",
+      "id": 4070,
+      "board": "produit",
+      "source": "mcp",
+      "titre": "Demande : application de bureau pour Windows",
+      "description": "Carte créée par l'assistant commercial via MCP : un prospect demande une application de bureau Windows plutôt que l'onglet du navigateur.",
+      "attendu": {
+        "etiquettes": [
+          "Demande"
+        ],
+        "etiquettesTolerees": [
+          "Web"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D071",
+      "id": 4071,
+      "board": "produit",
+      "source": "form",
+      "titre": "Paiement par prélèvement SEPA",
+      "description": "Nous ne pouvons pas payer par carte bancaire dans notre association. Un prélèvement SEPA nous arrangerait beaucoup.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Paiement"
+        ],
+        "etiquettesTolerees": [
+          "Facturation"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D072",
+      "id": 4072,
+      "board": "produit",
+      "source": "form",
+      "titre": "Exporter un board au format Excel (.xlsx)",
+      "description": "Le CSV ne garde pas la mise en forme. Un export directement au format Excel serait plus simple pour nos rapports.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Export"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D073",
+      "id": 4073,
+      "board": "produit",
+      "source": "poche",
+      "titre": "Idée : afficher le nombre de cartes par liste",
+      "description": "Noté dans le métro : afficher le nombre de cartes en tête de chaque liste, pour voir d'un coup d'œil où ça bouchonne.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "UX"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Idées",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D074",
+      "id": 4074,
+      "board": "produit",
+      "source": "poche",
+      "titre": "Idée : un mode « focus » qui masque les autres listes",
+      "description": "Idée en passant : un mode focus qui n'affiche que la liste sur laquelle je travaille.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "UX"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Idées",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D075",
+      "id": 4075,
+      "board": "produit",
+      "source": "poche",
+      "titre": "Idée : un webinaire mensuel pour les nouveaux clients",
+      "description": "Noté après la réunion commerciale : proposer chaque mois un webinaire de prise en main, à annoncer dans la newsletter.",
+      "attendu": {
+        "etiquettes": [],
+        "etiquettesTolerees": [],
+        "priorite": "*",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": "Marketing"
+      },
+      "cas": "routage"
+    },
+    {
+      "cle": "D076",
+      "id": 4076,
+      "board": "produit",
+      "source": "poche",
+      "titre": "Idée : relancer les cartes sans activité depuis 30 jours",
+      "description": "Idée : envoyer un rappel automatique au responsable d'une carte qui n'a pas bougé depuis 30 jours.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Notifications"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Idées",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D077",
+      "id": 4077,
+      "board": "produit",
+      "source": "poche",
+      "titre": "Idée : badge « nouveau » sur les cartes non lues",
+      "description": "Un petit badge sur les cartes créées depuis ma dernière visite, pour repérer les nouveautés.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "UX"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Idées",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D078",
+      "id": 4078,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Le bouton « Archiver la liste » archive aussi la liste voisine",
+      "description": "Étapes : menu de la liste « Recette », Archiver la liste. Résultat : « Recette » et « En prod » sont archivées toutes les deux. Attendu : seulement « Recette ».",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Données"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D079",
+      "id": 4079,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Les emojis dans les titres cassent le tri alphabétique",
+      "description": "Étapes : trier une liste par titre alors que certaines cartes commencent par un emoji. Résultat : ordre incohérent. Attendu : emojis ignorés ou regroupés.",
+      "attendu": {
+        "etiquettes": [
+          "Bug"
+        ],
+        "etiquettesTolerees": [
+          "Données",
+          "UX"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D080",
+      "id": 4080,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Les rappels ignorent le fuseau horaire du compte",
+      "description": "Étapes : régler le compte sur le fuseau de Tokyo, poser un rappel à 9 h. Résultat : le rappel arrive à 9 h heure de Paris. Attendu : 9 h à Tokyo.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Notifications"
+        ],
+        "etiquettesTolerees": [
+          "Données"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D081",
+      "id": 4081,
+      "board": "produit",
+      "source": "extension",
+      "titre": "Le widget Orqea ne s'affiche pas dans Notion",
+      "description": "Capturé depuis une page Notion : l'aperçu de la carte Orqea intégrée reste vide, alors que le lien fonctionne quand on l'ouvre.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Intégration"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D082",
+      "id": 4082,
+      "board": "produit",
+      "source": "form",
+      "titre": "Le dépôt de fichiers dans une carte ne marche pas sous Firefox",
+      "description": "Quand je fais glisser un fichier de mon bureau dans une carte sous Firefox, rien ne se passe. Sous Chrome, le fichier est bien ajouté.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Web"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D083",
+      "id": 4083,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Erreur « session expirée » toutes les 5 minutes",
+      "description": "Étapes : se connecter, travailler normalement. Résultat : déconnexion avec « session expirée » toutes les 5 minutes environ. Navigateur : Safari 18 sur Mac.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Compte"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D084",
+      "id": 4084,
+      "board": "produit",
+      "source": "form",
+      "titre": "Le mode hors ligne de l'appli Android perd les commentaires",
+      "description": "J'écris des commentaires dans le train, hors ligne. Une fois reconnecté, les cartes sont synchronisées mais mes commentaires ont disparu.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Mobile",
+          "Données"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D085",
+      "id": 4085,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Le lien « Mot de passe oublié » renvoie une page 404",
+      "description": "Étapes : page de connexion, cliquer sur « Mot de passe oublié ». Résultat : page 404. Attendu : le formulaire de demande de réinitialisation.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Compte"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D086",
+      "id": 4086,
+      "board": "produit",
+      "source": "form",
+      "titre": "La facture PDF affiche un montant HT faux",
+      "description": "Sur ma facture de novembre, le montant HT est de 200 € alors que le TTC est de 288 € : la TVA est appliquée deux fois.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Facturation"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D087",
+      "id": 4087,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Les accents disparaissent dans les titres collés depuis Word",
+      "description": "Étapes : copier un titre depuis Word et le coller dans une carte. Résultat : « Réunion » devient « Runion ». Attendu : le texte tel quel.",
+      "attendu": {
+        "etiquettes": [
+          "Bug"
+        ],
+        "etiquettesTolerees": [
+          "Données",
+          "Web"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D088",
+      "id": 4088,
+      "board": "produit",
+      "source": "form",
+      "titre": "La page des statistiques reste blanche sous Edge",
+      "description": "La page Statistiques ne s'affiche pas sous Microsoft Edge : page blanche. Sous Chrome, elle s'affiche normalement.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Web"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D089",
+      "id": 4089,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Le filtre « Mes cartes » montre aussi celles des autres",
+      "description": "Étapes : activer le filtre « Mes cartes ». Résultat : les cartes assignées à mes collègues restent visibles. Attendu : uniquement les miennes.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Recherche"
+        ],
+        "etiquettesTolerees": [
+          "Données"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D090",
+      "id": 4090,
+      "board": "produit",
+      "source": "form",
+      "titre": "Le paiement de l'abonnement est refusé avec ma carte Visa",
+      "description": "Message « paiement refusé » au moment de régler l'abonnement depuis mon ordinateur. Ma banque confirme que rien n'est bloqué de son côté.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Paiement"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Urgente",
+        "prioritesTolerees": [
+          "Haute"
+        ],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D091",
+      "id": 4091,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Impossible d'ajouter une carte bancaire dans les paramètres de facturation",
+      "description": "Étapes : Paramètres, Facturation, Ajouter une carte. Résultat : le formulaire se ferme sans enregistrer la carte. Attendu : la carte ajoutée.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Paiement",
+          "Facturation"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Urgente",
+        "prioritesTolerees": [
+          "Haute"
+        ],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D092",
+      "id": 4092,
+      "board": "produit",
+      "source": "form",
+      "titre": "Paiement par Visa refusé sur ordinateur alors que la banque n'a rien bloqué",
+      "description": "Impossible de payer l'abonnement avec ma Visa depuis mon PC, message « paiement refusé ». La banque n'y est pour rien.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Paiement"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Urgente",
+        "prioritesTolerees": [
+          "Haute"
+        ],
+        "liste": "Bugs",
+        "doublons": [
+          "D090"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D093",
+      "id": 4093,
+      "board": "produit",
+      "source": "form",
+      "titre": "Facture de décembre de notre hébergeur",
+      "description": "Veuillez trouver ci-jointe la facture n° 2026-1204 de 1 290 € HT pour l'hébergement de décembre, à régler sous 30 jours.",
+      "attendu": {
+        "etiquettes": [],
+        "etiquettesTolerees": [
+          "Facturation"
+        ],
+        "priorite": "*",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": "Compta"
+      },
+      "cas": "routage"
+    },
+    {
+      "cle": "D094",
+      "id": 4094,
+      "board": "produit",
+      "source": "extension",
+      "titre": "Note de frais : déplacement au salon VivaTech",
+      "description": "Capturé depuis la boîte de réception : billets de train 186 €, hôtel deux nuits 312 €, à rembourser à Paul.",
+      "attendu": {
+        "etiquettes": [],
+        "etiquettesTolerees": [
+          "Facturation"
+        ],
+        "priorite": "*",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": "Compta"
+      },
+      "cas": "routage"
+    },
+    {
+      "cle": "D095",
+      "id": 4095,
+      "board": "produit",
+      "source": "mcp",
+      "titre": "Relance : facture client F-2026-118 impayée",
+      "description": "Carte créée par l'assistant de gestion via MCP : la facture F-2026-118 du client Horizon Conseil est impayée depuis 40 jours.",
+      "attendu": {
+        "etiquettes": [],
+        "etiquettesTolerees": [
+          "Facturation"
+        ],
+        "priorite": "*",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": "Compta"
+      },
+      "cas": "routage"
+    },
+    {
+      "cle": "D096",
+      "id": 4096,
+      "board": "produit",
+      "source": "poche",
+      "titre": "Ticket de caisse : déjeuner client 64 €",
+      "description": "Photo du ticket de caisse du déjeuner avec le client Horizon Conseil, 64 € TTC.",
+      "attendu": {
+        "etiquettes": [],
+        "etiquettesTolerees": [
+          "Facturation"
+        ],
+        "priorite": "*",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": "Compta"
+      },
+      "cas": "routage"
+    },
+    {
+      "cle": "D097",
+      "id": 4097,
+      "board": "produit",
+      "source": "form",
+      "titre": "Avoir à émettre pour le client Dupont SARL",
+      "description": "Suite à l'erreur de quantité sur la facture F-2026-131, il faut émettre un avoir de 320 € HT pour Dupont SARL.",
+      "attendu": {
+        "etiquettes": [],
+        "etiquettesTolerees": [
+          "Facturation"
+        ],
+        "priorite": "*",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": "Compta"
+      },
+      "cas": "routage"
+    },
+    {
+      "cle": "D098",
+      "id": 4098,
+      "board": "produit",
+      "source": "poche",
+      "titre": "Idée de campagne LinkedIn pour le lancement de Tamis",
+      "description": "Noté en réunion : une série de posts LinkedIn avant le lancement de Tamis, avec une courte vidéo de démonstration.",
+      "attendu": {
+        "etiquettes": [],
+        "etiquettesTolerees": [],
+        "priorite": "*",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": "Marketing"
+      },
+      "cas": "routage"
+    },
+    {
+      "cle": "D099",
+      "id": 4099,
+      "board": "produit",
+      "source": "extension",
+      "titre": "Article à partager sur nos réseaux sociaux",
+      "description": "Capturé depuis un blog spécialisé : article élogieux sur la gestion de projet visuelle qui cite Orqea, à relayer sur nos réseaux.",
+      "attendu": {
+        "etiquettes": [],
+        "etiquettesTolerees": [],
+        "priorite": "*",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": "Marketing"
+      },
+      "cas": "routage"
+    },
+    {
+      "cle": "D100",
+      "id": 4100,
+      "board": "produit",
+      "source": "form",
+      "titre": "Les cartes récurrentes ne se recréent pas chaque lundi",
+      "description": "Nos cartes « Point d'équipe » doivent se recréer chaque lundi. Depuis deux semaines, rien n'est créé.",
+      "attendu": {
+        "etiquettes": [
+          "Bug"
+        ],
+        "etiquettesTolerees": [
+          "Données"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [
+          "Haute"
+        ],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D101",
+      "id": 4101,
+      "board": "produit",
+      "source": "mcp",
+      "titre": "Cartes récurrentes hebdomadaires non recréées le lundi",
+      "description": "Carte créée par l'assistant du support via MCP : plusieurs clients signalent que leurs cartes récurrentes hebdomadaires ne sont plus recréées le lundi.",
+      "attendu": {
+        "etiquettes": [
+          "Bug"
+        ],
+        "etiquettesTolerees": [
+          "Données"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [
+          "Haute"
+        ],
+        "liste": "Bugs",
+        "doublons": [
+          "D100"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D102",
+      "id": 4102,
+      "board": "produit",
+      "source": "form",
+      "titre": "Ajouter une récurrence mensuelle aux cartes",
+      "description": "Les cartes récurrentes ne proposent que hebdomadaire. Une récurrence mensuelle nous servirait pour la clôture comptable.",
+      "attendu": {
+        "etiquettes": [
+          "Demande"
+        ],
+        "etiquettesTolerees": [
+          "UX"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D103",
+      "id": 4103,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Notification push Android : le clic n'ouvre pas la bonne carte",
+      "description": "Étapes : recevoir une notification push sur Android, appuyer dessus. Résultat : l'application s'ouvre sur l'accueil. Attendu : la carte concernée.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Notifications",
+          "Mobile"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D104",
+      "id": 4104,
+      "board": "produit",
+      "source": "form",
+      "titre": "Le mode sombre de l'appli mobile rend les étiquettes illisibles",
+      "description": "Sur l'application mobile en mode sombre, le texte des étiquettes reste noir sur fond foncé : illisible.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Mobile",
+          "UX"
+        ],
+        "etiquettesTolerees": [
+          "Accessibilité"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D105",
+      "id": 4105,
+      "board": "produit",
+      "source": "form",
+      "titre": "Limite de 10 Mo trop basse pour nos vidéos",
+      "description": "Nous joignons des vidéos de démonstration aux cartes. Pourriez-vous relever la limite de 10 Mo par fichier ?",
+      "attendu": {
+        "etiquettes": [
+          "Demande"
+        ],
+        "etiquettesTolerees": [
+          "Web"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D106",
+      "id": 4106,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Export CSV : séparateur virgule au lieu de point-virgule",
+      "description": "Étapes : exporter en CSV avec la langue française. Résultat : séparateur virgule, Excel met tout dans une colonne. Attendu : point-virgule.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Export"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D107",
+      "id": 4107,
+      "board": "produit",
+      "source": "vigie",
+      "titre": "[Vigie] Taux d'erreur du paiement à 31 % chez le prestataire",
+      "description": "Alerte Vigie : nouvelle hausse, 31 % des transactions en erreur 500 chez le prestataire de paiement depuis 10 h 40.",
+      "attendu": {
+        "etiquettes": [
+          "Incident",
+          "Paiement"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Urgente",
+        "prioritesTolerees": [],
+        "liste": "Incidents",
+        "doublons": [
+          "D058"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D108",
+      "id": 4108,
+      "board": "produit",
+      "source": "form",
+      "titre": "Mon équipe ne reçoit plus les courriels d'invitation",
+      "description": "J'ai invité quatre personnes hier, aucune n'a reçu le courriel d'invitation, même dans les indésirables.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Notifications"
+        ],
+        "etiquettesTolerees": [
+          "Compte"
+        ],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D109",
+      "id": 4109,
+      "board": "produit",
+      "source": "form",
+      "titre": "Pouvoir restaurer une carte supprimée",
+      "description": "J'ai supprimé une carte par erreur. Une corbeille permettant de la restaurer pendant quelques jours serait rassurante.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Données"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D110",
+      "id": 4110,
+      "board": "produit",
+      "source": "extension",
+      "titre": "Concurrent : vue « charge de travail » par membre",
+      "description": "Capturé depuis le site d'un concurrent : une vue qui montre la charge de travail de chaque membre de l'équipe.",
+      "attendu": {
+        "etiquettes": [
+          "Demande"
+        ],
+        "etiquettesTolerees": [
+          "UX"
+        ],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Idées",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D111",
+      "id": 4111,
+      "board": "produit",
+      "source": "form",
+      "titre": "Le tableau de bord ne se met pas à jour en temps réel",
+      "description": "Quand un collègue déplace une carte, je ne le vois qu'après avoir rechargé la page.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Web"
+        ],
+        "etiquettesTolerees": [
+          "Performance"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D112",
+      "id": 4112,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "L'onglet se fige après deux heures (fuite mémoire)",
+      "description": "Étapes : laisser Orqea ouvert deux heures. Résultat : l'onglet consomme 3 Go de mémoire et se fige. Navigateur : Chrome 131.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Performance"
+        ],
+        "etiquettesTolerees": [
+          "Web"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [
+          "Haute"
+        ],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D113",
+      "id": 4113,
+      "board": "produit",
+      "source": "form",
+      "titre": "Impossible de me désabonner des courriels de résumé",
+      "description": "Je décoche le résumé quotidien dans mes préférences, mais je continue de le recevoir chaque matin.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Notifications"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D114",
+      "id": 4114,
+      "board": "produit",
+      "source": "mcp",
+      "titre": "Question client : comment supprimer mon compte ?",
+      "description": "Carte créée par l'assistant du support via MCP : une cliente demande comment supprimer définitivement son compte.",
+      "attendu": {
+        "etiquettes": [
+          "Documentation",
+          "Compte"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Support",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D115",
+      "id": 4115,
+      "board": "produit",
+      "source": "form",
+      "titre": "Comment déplacer une carte vers un autre board ?",
+      "description": "Je voudrais déplacer une carte vers le board d'une autre équipe sans la recréer. Comment faire ?",
+      "attendu": {
+        "etiquettes": [
+          "Documentation"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Support",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D116",
+      "id": 4116,
+      "board": "produit",
+      "source": "form",
+      "titre": "Acceptez-vous les bons de commande administratifs ?",
+      "description": "Nous sommes une collectivité : pouvons-nous payer l'abonnement sur bon de commande et mandat administratif ?",
+      "attendu": {
+        "etiquettes": [
+          "Documentation",
+          "Facturation"
+        ],
+        "etiquettesTolerees": [
+          "Paiement"
+        ],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Support",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D117",
+      "id": 4117,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "La recherche ne trouve pas les mots avec une apostrophe",
+      "description": "Étapes : rechercher « l'export ». Résultat : aucun résultat, alors que plusieurs cartes contiennent ce mot. Attendu : les cartes correspondantes.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Recherche"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D118",
+      "id": 4118,
+      "board": "produit",
+      "source": "form",
+      "titre": "La recherche ignore les cartes archivées depuis la mise à jour",
+      "description": "Depuis la dernière mise à jour, la recherche ne renvoie plus aucune carte archivée. Avant, elles apparaissaient en grisé.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Recherche"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [
+          "E10",
+          "D011"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D119",
+      "id": 4119,
+      "board": "produit",
+      "source": "form",
+      "titre": "Les invités voient les cartes des listes privées",
+      "description": "Un invité de notre board voit les cartes de la liste « Direction », pourtant marquée privée. Ce sont des informations sensibles.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Sécurité"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Urgente",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D120",
+      "id": 4120,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Les invités accèdent aux listes privées par le lien direct",
+      "description": "Étapes : se connecter en invité, ouvrir le lien direct d'une carte d'une liste privée. Résultat : la carte s'affiche. Attendu : accès refusé.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Sécurité"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Urgente",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [
+          "D119"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D121",
+      "id": 4121,
+      "board": "produit",
+      "source": "vigie",
+      "titre": "[Vigie] Certificat TLS de l'API publique : expiration dans 2 jours",
+      "description": "Alerte Vigie : le certificat TLS de l'API publique expire après-demain, le renouvellement automatique échoue toujours.",
+      "attendu": {
+        "etiquettes": [
+          "Incident",
+          "Sécurité"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Urgente",
+        "prioritesTolerees": [
+          "Haute"
+        ],
+        "liste": "Incidents",
+        "doublons": [
+          "D035"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D122",
+      "id": 4122,
+      "board": "produit",
+      "source": "form",
+      "titre": "Agrandir la police des cartes",
+      "description": "Avec ma vue qui baisse, j'ai du mal à lire les titres des cartes. Une option pour agrandir le texte serait la bienvenue.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Accessibilité"
+        ],
+        "etiquettesTolerees": [
+          "UX"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D123",
+      "id": 4123,
+      "board": "produit",
+      "source": "poche",
+      "titre": "Idée : vue kanban en mode paysage sur mobile",
+      "description": "Idée notée en déplacement : en tenant le téléphone à l'horizontale, afficher trois listes côte à côte.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Mobile"
+        ],
+        "etiquettesTolerees": [
+          "UX"
+        ],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Idées",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D124",
+      "id": 4124,
+      "board": "produit",
+      "source": "form",
+      "titre": "Le paiement Apple Pay n'est pas proposé sur iPhone",
+      "description": "Sur iPhone, j'aimerais payer l'abonnement avec Apple Pay plutôt que de saisir ma carte.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Paiement"
+        ],
+        "etiquettesTolerees": [
+          "Mobile"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D125",
+      "id": 4125,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Erreur 500 en ajoutant un commentaire avec une image collée",
+      "description": "Étapes : coller une capture d'écran dans un commentaire puis Envoyer. Résultat : erreur 500, le commentaire est perdu. Attendu : le commentaire avec l'image.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Web"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [
+          "Haute"
+        ],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D126",
+      "id": 4126,
+      "board": "produit",
+      "source": "form",
+      "titre": "Erreur en collant une image dans un commentaire, le commentaire est perdu",
+      "description": "Quand je colle une capture d'écran dans un commentaire, j'obtiens une erreur et mon texte est perdu.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Web"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [
+          "Haute"
+        ],
+        "liste": "Bugs",
+        "doublons": [
+          "D125"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D127",
+      "id": 4127,
+      "board": "produit",
+      "source": "form",
+      "titre": "L'appli Android consomme beaucoup de batterie",
+      "description": "Depuis la dernière version, l'application Android représente 30 % de ma consommation de batterie alors que je l'ouvre peu.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Mobile",
+          "Performance"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D128",
+      "id": 4128,
+      "board": "produit",
+      "source": "form",
+      "titre": "Le résumé hebdomadaire arrive le dimanche au lieu du lundi",
+      "description": "Le courriel de résumé de la semaine arrive le dimanche soir, alors que nos réglages indiquent le lundi 8 h.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Notifications"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D129",
+      "id": 4129,
+      "board": "produit",
+      "source": "mcp",
+      "titre": "Créer une intégration avec Microsoft Teams",
+      "description": "Carte créée par l'assistant commercial via MCP : un client voudrait recevoir les nouvelles cartes dans un canal Microsoft Teams.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Intégration"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D130",
+      "id": 4130,
+      "board": "produit",
+      "source": "form",
+      "titre": "Publier automatiquement les nouvelles cartes dans Slack",
+      "description": "Serait-il possible qu'Orqea publie chaque nouvelle carte de notre board dans un canal Slack ?",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Intégration"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [
+          "E08",
+          "D010"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D131",
+      "id": 4131,
+      "board": "produit",
+      "source": "form",
+      "titre": "Notifications push absentes sur Android 14 depuis la mise à jour",
+      "description": "Plus aucune notification push depuis que mon Samsung est passé à Android 14. Les autres applications fonctionnent.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Notifications",
+          "Mobile"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [
+          "E03",
+          "D004",
+          "D036"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D132",
+      "id": 4132,
+      "board": "produit",
+      "source": "vigie",
+      "titre": "[Vigie] Lenteur du tableau de bord : p95 à 11 s ce lundi matin",
+      "description": "Alerte Vigie : nouveau pic de lenteur du tableau de bord ce lundi entre 8 h et 9 h 50, p95 à 11 s.",
+      "attendu": {
+        "etiquettes": [
+          "Incident",
+          "Performance"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Incidents",
+        "doublons": [
+          "E06",
+          "D008"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D133",
+      "id": 4133,
+      "board": "produit",
+      "source": "form",
+      "titre": "Abonnement iCal aux dates d'échéance pour Outlook",
+      "description": "Nous utilisons Outlook : pouvoir s'abonner à un calendrier iCal des échéances des cartes serait idéal.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Intégration"
+        ],
+        "etiquettesTolerees": [
+          "Export"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [
+          "D042"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D134",
+      "id": 4134,
+      "board": "produit",
+      "source": "form",
+      "titre": "Authentification à deux facteurs par application TOTP",
+      "description": "Pour respecter notre politique de sécurité, nous avons besoin d'une authentification à deux facteurs par application (TOTP).",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Sécurité",
+          "Compte"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [
+          "D043"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D135",
+      "id": 4135,
+      "board": "produit",
+      "source": "form",
+      "titre": "Les liens de partage public n'expirent jamais",
+      "description": "Un lien de partage public reste valable indéfiniment. Pourrait-on lui donner une date d'expiration ?",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Sécurité"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D136",
+      "id": 4136,
+      "board": "produit",
+      "source": "form",
+      "titre": "Mon gros board de 2 000 cartes saccade au défilement",
+      "description": "Notre board de 2 000 cartes saccade dès qu'on fait défiler une liste, c'est très pénible au quotidien.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Performance"
+        ],
+        "etiquettesTolerees": [
+          "Web"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [
+          "D045"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D137",
+      "id": 4137,
+      "board": "produit",
+      "source": "form",
+      "titre": "Contraste insuffisant des étiquettes jaunes",
+      "description": "Le texte blanc sur les étiquettes jaunes est presque illisible, en particulier pour les personnes malvoyantes.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Accessibilité"
+        ],
+        "etiquettesTolerees": [
+          "UX"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D138",
+      "id": 4138,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Cartes supprimées après la synchronisation, introuvables dans la corbeille",
+      "description": "Étapes : synchroniser le board ce matin. Résultat : une trentaine de cartes ont disparu, absentes des archives et de la corbeille. Attendu : aucune perte.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Données"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Urgente",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [
+          "D047"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D139",
+      "id": 4139,
+      "board": "produit",
+      "source": "mcp",
+      "titre": "Mentions dans les commentaires : aucune notification envoyée",
+      "description": "Carte créée par l'assistant du support via MCP : des clients ne reçoivent aucune notification quand on les mentionne dans un commentaire.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Notifications"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Bugs",
+        "doublons": [
+          "D048"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D140",
+      "id": 4140,
+      "board": "produit",
+      "source": "vigie",
+      "titre": "[Vigie] File d'envoi des courriels : 5 000 messages en attente",
+      "description": "Alerte Vigie : la file d'envoi des courriels est toujours bloquée, 5 000 messages en attente.",
+      "attendu": {
+        "etiquettes": [
+          "Incident",
+          "Notifications"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Urgente",
+        "prioritesTolerees": [],
+        "liste": "Incidents",
+        "doublons": [
+          "D056"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D141",
+      "id": 4141,
+      "board": "produit",
+      "source": "vigie",
+      "titre": "[Vigie] Erreurs 502 sur la page de connexion, deuxième vague",
+      "description": "Alerte Vigie : retour des réponses 502 sur la page de connexion, 22 % des requêtes depuis 16 h 05.",
+      "attendu": {
+        "etiquettes": [
+          "Incident",
+          "Compte"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Urgente",
+        "prioritesTolerees": [],
+        "liste": "Incidents",
+        "doublons": [
+          "E13",
+          "D014",
+          "D034"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D142",
+      "id": 4142,
+      "board": "produit",
+      "source": "form",
+      "titre": "Intégration GitLab : les cartes ne bougent plus quand la merge request est fusionnée",
+      "description": "Depuis lundi, fusionner une merge request ne fait plus avancer la carte liée dans notre board.",
+      "attendu": {
+        "etiquettes": [
+          "Bug",
+          "Intégration"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [
+          "Normale"
+        ],
+        "liste": "Bugs",
+        "doublons": [
+          "D041"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D143",
+      "id": 4143,
+      "board": "produit",
+      "source": "mcp",
+      "titre": "Demande : exporter les échéances au format iCal",
+      "description": "Carte créée par l'assistant commercial via MCP : un client demande un export iCal des échéances pour son agenda.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Intégration"
+        ],
+        "etiquettesTolerees": [
+          "Export"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [
+          "D042",
+          "D133"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D144",
+      "id": 4144,
+      "board": "produit",
+      "source": "form",
+      "titre": "Traduire l'interface en néerlandais",
+      "description": "Notre filiale de Gand aimerait utiliser Orqea en néerlandais.",
+      "attendu": {
+        "etiquettes": [
+          "Demande"
+        ],
+        "etiquettesTolerees": [
+          "UX"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D145",
+      "id": 4145,
+      "board": "produit",
+      "source": "form",
+      "titre": "Mettre une carte en favori",
+      "description": "Pouvoir épingler quelques cartes en favori pour les retrouver vite depuis l'accueil.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "UX"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D146",
+      "id": 4146,
+      "board": "produit",
+      "source": "form",
+      "titre": "Factures avec la référence de bon de commande",
+      "description": "Nos clients publics exigent leur numéro de bon de commande sur nos factures d'abonnement. Pourrait-on l'ajouter ?",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "Facturation"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D147",
+      "id": 4147,
+      "board": "produit",
+      "source": "poche",
+      "titre": "Idée : proposer des étiquettes à la création d'une carte",
+      "description": "Idée : à la création d'une carte, suggérer les étiquettes les plus utilisées du board.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "UX"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Idées",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D148",
+      "id": 4148,
+      "board": "produit",
+      "source": "poche",
+      "titre": "Noté en réunion : vue calendrier par semaine",
+      "description": "Plusieurs membres de l'équipe aimeraient une vue calendrier semaine par semaine des échéances.",
+      "attendu": {
+        "etiquettes": [
+          "Demande",
+          "UX"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Idées",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D149",
+      "id": 4149,
+      "board": "produit",
+      "source": "form",
+      "titre": "Ajouter des champs personnalisés aux cartes",
+      "description": "Nous aurions besoin d'un champ « Numéro client » sur chaque carte, avec la possibilité de filtrer le board dessus.",
+      "attendu": {
+        "etiquettes": [
+          "Demande"
+        ],
+        "etiquettesTolerees": [
+          "UX",
+          "Données"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Demandes",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D150",
+      "id": 4150,
+      "board": "produit",
+      "source": "bug_report",
+      "titre": "Un titre de 300 caractères est coupé sans avertissement",
+      "description": "Étapes : saisir un titre de 300 caractères puis enregistrer la carte. Résultat : le titre est coupé à 255 caractères sans aucun message. Attendu : un avertissement avant l'enregistrement.",
+      "attendu": {
+        "etiquettes": [
+          "Bug"
+        ],
+        "etiquettesTolerees": [
+          "UX",
+          "Données"
+        ],
+        "priorite": "Basse",
+        "prioritesTolerees": [
+          "Normale"
+        ],
+        "liste": "Bugs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D151",
+      "id": 4151,
+      "board": "compta",
+      "source": "extension",
+      "titre": "Facture OVH de novembre 2026",
+      "description": "Capturé depuis la boîte de réception : facture OVHcloud n° FR-48213 du 1er décembre, 412,80 € TTC, hébergement des serveurs pour novembre, à régler avant le 31 décembre.",
+      "attendu": {
+        "etiquettes": [
+          "Facture",
+          "Fournisseur"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [
+          "Haute"
+        ],
+        "liste": "Factures fournisseurs",
+        "doublons": [
+          "#1101"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D152",
+      "id": 4152,
+      "board": "compta",
+      "source": "form",
+      "titre": "OVH : rappel pour la facture de novembre",
+      "description": "Rappel automatique d'OVHcloud : la facture FR-48213 de novembre, 412,80 € TTC, arrive à échéance le 31 décembre.",
+      "attendu": {
+        "etiquettes": [
+          "Facture",
+          "Fournisseur"
+        ],
+        "etiquettesTolerees": [
+          "Relance"
+        ],
+        "priorite": "Normale",
+        "prioritesTolerees": [
+          "Haute"
+        ],
+        "liste": "Factures fournisseurs",
+        "doublons": [
+          "#1101",
+          "D151"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D153",
+      "id": 4153,
+      "board": "compta",
+      "source": "extension",
+      "titre": "Facture OVH d'octobre, déjà prélevée",
+      "description": "Capturé depuis la boîte de réception : facture OVHcloud n° FR-46977 d'octobre, 398,40 € TTC, réglée par prélèvement le 5 novembre. À classer.",
+      "attendu": {
+        "etiquettes": [
+          "Facture",
+          "Fournisseur"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [
+          "Normale"
+        ],
+        "liste": "Réglé",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D154",
+      "id": 4154,
+      "board": "compta",
+      "source": "form",
+      "titre": "Facture Imprimerie Martin : flyers du salon",
+      "description": "Bonjour, veuillez trouver la facture n° IM-2291 de 1 080 € TTC pour l'impression de 2 000 flyers pour le salon, payable à 30 jours. Cordialement, l'Imprimerie Martin.",
+      "attendu": {
+        "etiquettes": [
+          "Facture",
+          "Fournisseur"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Factures fournisseurs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D155",
+      "id": 4155,
+      "board": "compta",
+      "source": "extension",
+      "titre": "Relance de l'Imprimerie Martin pour la facture IM-2291",
+      "description": "Capturé depuis la boîte de réception : l'Imprimerie Martin nous relance pour la facture IM-2291 de 1 080 € TTC, échue depuis 15 jours.",
+      "attendu": {
+        "etiquettes": [
+          "Facture",
+          "Fournisseur",
+          "Relance"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Factures fournisseurs",
+        "doublons": [
+          "D154"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D156",
+      "id": 4156,
+      "board": "compta",
+      "source": "mcp",
+      "titre": "Imprimerie Martin : devis pour deux kakémonos",
+      "description": "Carte créée par l'assistant de gestion via MCP : devis D-118 de l'Imprimerie Martin pour deux kakémonos, 340 € HT, à valider avant de passer commande.",
+      "attendu": {
+        "etiquettes": [
+          "Fournisseur"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [
+          "Basse"
+        ],
+        "liste": null,
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D157",
+      "id": 4157,
+      "board": "compta",
+      "source": "form",
+      "titre": "Facture de la Boulangerie Ferrand : petits-déjeuners de novembre",
+      "description": "Facture n° 2026-334 de la Boulangerie Ferrand pour les petits-déjeuners de l'équipe en novembre : 186,50 € TTC, à régler à réception.",
+      "attendu": {
+        "etiquettes": [
+          "Facture",
+          "Fournisseur"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [
+          "Normale"
+        ],
+        "liste": "Factures fournisseurs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D158",
+      "id": 4158,
+      "board": "compta",
+      "source": "poche",
+      "titre": "Photo de la facture Ferrand de novembre",
+      "description": "Photo de la facture 2026-334 de la Boulangerie Ferrand, 186,50 € TTC, pour les petits-déjeuners de novembre.",
+      "attendu": {
+        "etiquettes": [
+          "Facture",
+          "Fournisseur"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [
+          "Normale"
+        ],
+        "liste": "Factures fournisseurs",
+        "doublons": [
+          "D157"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D159",
+      "id": 4159,
+      "board": "compta",
+      "source": "extension",
+      "titre": "Boulangerie Ferrand : facture de décembre",
+      "description": "Capturé depuis la boîte de réception : facture n° 2026-371 de la Boulangerie Ferrand pour les petits-déjeuners de décembre, 204 € TTC.",
+      "attendu": {
+        "etiquettes": [
+          "Facture",
+          "Fournisseur"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [
+          "Normale"
+        ],
+        "liste": "Factures fournisseurs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D160",
+      "id": 4160,
+      "board": "compta",
+      "source": "form",
+      "titre": "Facture Free Pro de décembre",
+      "description": "Votre facture Free Pro de décembre est disponible : 47,99 € TTC, prélèvement prévu le 18 décembre.",
+      "attendu": {
+        "etiquettes": [
+          "Facture",
+          "Fournisseur"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [
+          "Normale"
+        ],
+        "liste": "Factures fournisseurs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D161",
+      "id": 4161,
+      "board": "compta",
+      "source": "extension",
+      "titre": "Free Pro : la facture de décembre est disponible",
+      "description": "Capturé depuis la boîte de réception : la facture Free Pro de décembre, 47,99 € TTC, est disponible dans l'espace abonné.",
+      "attendu": {
+        "etiquettes": [
+          "Facture",
+          "Fournisseur"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [
+          "Normale"
+        ],
+        "liste": "Factures fournisseurs",
+        "doublons": [
+          "D160"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D162",
+      "id": 4162,
+      "board": "compta",
+      "source": "poche",
+      "titre": "Note de frais : taxi entre l'aéroport de Lyon et le client",
+      "description": "Photo du reçu de taxi entre l'aéroport de Lyon et les bureaux du client, 58 € TTC, mardi 8 décembre.",
+      "attendu": {
+        "etiquettes": [
+          "Note de frais"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [
+          "Basse"
+        ],
+        "liste": "Notes de frais",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D163",
+      "id": 4163,
+      "board": "compta",
+      "source": "poche",
+      "titre": "Reçu de taxi à Lyon, 58 €",
+      "description": "Photo du reçu de taxi à Lyon du 8 décembre, 58 € TTC, envoyée une deuxième fois depuis le téléphone.",
+      "attendu": {
+        "etiquettes": [
+          "Note de frais"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [
+          "Basse"
+        ],
+        "liste": "Notes de frais",
+        "doublons": [
+          "D162"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D164",
+      "id": 4164,
+      "board": "compta",
+      "source": "form",
+      "titre": "Note de frais : repas d'équipe du 4 décembre",
+      "description": "Demande de remboursement : repas d'équipe au restaurant Le Comptoir, 212 € TTC pour six personnes, avancé par Paul.",
+      "attendu": {
+        "etiquettes": [
+          "Note de frais"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [
+          "Basse"
+        ],
+        "liste": "Notes de frais",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D165",
+      "id": 4165,
+      "board": "compta",
+      "source": "extension",
+      "titre": "Note de frais : billets de train Paris-Nantes",
+      "description": "Capturé depuis la boîte de réception : confirmation SNCF d'un aller-retour Paris-Nantes le 15 décembre, 143 €, à passer en note de frais.",
+      "attendu": {
+        "etiquettes": [
+          "Note de frais"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [
+          "Basse"
+        ],
+        "liste": "Notes de frais",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D166",
+      "id": 4166,
+      "board": "compta",
+      "source": "form",
+      "titre": "Facture client F-2026-140 pour l'Atelier Lumière",
+      "description": "Facture F-2026-140 émise pour l'Atelier Lumière : abonnement annuel Orqea Équipe, 2 400 € HT, à envoyer au client.",
+      "attendu": {
+        "etiquettes": [
+          "Facture",
+          "Client"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Factures clients",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D167",
+      "id": 4167,
+      "board": "compta",
+      "source": "mcp",
+      "titre": "Atelier Lumière : la facture F-2026-140 est émise",
+      "description": "Carte créée par l'assistant de gestion via MCP : la facture F-2026-140 de 2 400 € HT pour l'Atelier Lumière est émise et doit être envoyée.",
+      "attendu": {
+        "etiquettes": [
+          "Facture",
+          "Client"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Factures clients",
+        "doublons": [
+          "D166"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D168",
+      "id": 4168,
+      "board": "compta",
+      "source": "form",
+      "titre": "Atelier Lumière signale une erreur de montant sur la facture F-2026-140",
+      "description": "Le client Atelier Lumière signale que la facture F-2026-140 porte 2 400 € HT au lieu des 2 160 € HT prévus après la remise de 10 %.",
+      "attendu": {
+        "etiquettes": [
+          "Facture",
+          "Client"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Factures clients",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D169",
+      "id": 4169,
+      "board": "compta",
+      "source": "mcp",
+      "titre": "Deuxième relance pour la facture client F-2026-118",
+      "description": "Carte créée par l'assistant de gestion via MCP : la facture F-2026-118 du client Horizon Conseil reste impayée après une première relance, il faut envoyer la deuxième.",
+      "attendu": {
+        "etiquettes": [
+          "Facture",
+          "Client",
+          "Relance"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Factures clients",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D170",
+      "id": 4170,
+      "board": "compta",
+      "source": "form",
+      "titre": "Horizon Conseil : facture F-2026-118 toujours impayée",
+      "description": "La facture F-2026-118 envoyée à Horizon Conseil il y a 45 jours n'est toujours pas réglée, malgré notre première relance.",
+      "attendu": {
+        "etiquettes": [
+          "Facture",
+          "Client",
+          "Relance"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": "Factures clients",
+        "doublons": [
+          "D169"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D171",
+      "id": 4171,
+      "board": "compta",
+      "source": "form",
+      "titre": "Horizon Conseil demande une copie de la facture F-2026-125",
+      "description": "Le service comptable d'Horizon Conseil demande une copie PDF de la facture F-2026-125, qu'il n'a jamais reçue.",
+      "attendu": {
+        "etiquettes": [
+          "Facture",
+          "Client"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [
+          "Basse"
+        ],
+        "liste": "Factures clients",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D172",
+      "id": 4172,
+      "board": "compta",
+      "source": "form",
+      "titre": "Déclaration de TVA de novembre à préparer",
+      "description": "Rappel : la déclaration de TVA de novembre est à déposer avant le 24 décembre.",
+      "attendu": {
+        "etiquettes": [
+          "TVA"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D173",
+      "id": 4173,
+      "board": "compta",
+      "source": "mcp",
+      "titre": "TVA : déclaration de novembre à déposer",
+      "description": "Carte créée par l'assistant de gestion via MCP : préparer et déposer la déclaration de TVA de novembre avant le 24 décembre.",
+      "attendu": {
+        "etiquettes": [
+          "TVA"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [
+          "D172"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D174",
+      "id": 4174,
+      "board": "compta",
+      "source": "form",
+      "titre": "Remboursement du crédit de TVA du troisième trimestre",
+      "description": "Le remboursement du crédit de TVA du troisième trimestre, 1 860 €, a été demandé : il faut suivre la réponse de l'administration.",
+      "attendu": {
+        "etiquettes": [
+          "TVA"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D175",
+      "id": 4175,
+      "board": "compta",
+      "source": "extension",
+      "titre": "Facture Adobe de décembre, payée par carte",
+      "description": "Capturé depuis la boîte de réception : facture Adobe Creative Cloud de décembre, 89,99 € TTC, déjà payée par carte bancaire. À classer.",
+      "attendu": {
+        "etiquettes": [
+          "Facture",
+          "Fournisseur"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Réglé",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D176",
+      "id": 4176,
+      "board": "compta",
+      "source": "poche",
+      "titre": "Ticket de parking : rendez-vous client à Lille",
+      "description": "Photo du ticket de parking à Lille, 14,50 €, pour le rendez-vous chez le client Nordis.",
+      "attendu": {
+        "etiquettes": [
+          "Note de frais"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [
+          "Normale"
+        ],
+        "liste": "Notes de frais",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D177",
+      "id": 4177,
+      "board": "compta",
+      "source": "form",
+      "titre": "Facture à émettre pour Nordis : deux jours de formation",
+      "description": "Facture F-2026-142 à émettre pour Nordis : deux jours de formation à Orqea, 1 800 € HT.",
+      "attendu": {
+        "etiquettes": [
+          "Facture",
+          "Client"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Normale",
+        "prioritesTolerees": [],
+        "liste": "Factures clients",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D178",
+      "id": 4178,
+      "board": "compta",
+      "source": "extension",
+      "titre": "Avis de virement : facture Bureau Vallée BV-7781 réglée",
+      "description": "Capturé depuis la boîte de réception : avis de virement de 236,40 € à Bureau Vallée pour la facture BV-7781 de fournitures. À classer.",
+      "attendu": {
+        "etiquettes": [
+          "Facture",
+          "Fournisseur"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": "Réglé",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D179",
+      "id": 4179,
+      "board": "compta",
+      "source": "mcp",
+      "titre": "URSSAF : échéance des cotisations du 15 janvier",
+      "description": "Carte créée par l'assistant de gestion via MCP : les cotisations URSSAF du quatrième trimestre sont à payer avant le 15 janvier.",
+      "attendu": {
+        "etiquettes": [],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D180",
+      "id": 4180,
+      "board": "compta",
+      "source": "form",
+      "titre": "Facture Bureau Vallée BV-7802 : fournitures de décembre",
+      "description": "Facture BV-7802 de Bureau Vallée pour les fournitures de bureau de décembre, 118,20 € TTC, payable à 30 jours.",
+      "attendu": {
+        "etiquettes": [
+          "Facture",
+          "Fournisseur"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [
+          "Normale"
+        ],
+        "liste": "Factures fournisseurs",
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D181",
+      "id": 4181,
+      "board": "supportLea",
+      "source": "bug_report",
+      "titre": "Paiement impossible sur iPhone avec Safari",
+      "description": "Étapes : ouvrir le panier sur un iPhone avec Safari, appuyer sur Payer. Résultat : le bouton tourne sans fin. Attendu : la page de confirmation.",
+      "attendu": {
+        "etiquettes": [
+          "Bug"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [
+          "#2101"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D182",
+      "id": 4182,
+      "board": "supportLea",
+      "source": "form",
+      "titre": "Comment changer l'adresse de facturation ?",
+      "description": "Bonjour, notre société a déménagé. Comment modifier l'adresse qui figure sur nos factures ?",
+      "attendu": {
+        "etiquettes": [
+          "Question"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D183",
+      "id": 4183,
+      "board": "supportLea",
+      "source": "form",
+      "titre": "L'export CSV renvoie un fichier vide",
+      "description": "Quand j'exporte mon board en CSV, le fichier téléchargé est vide, alors que le board contient 120 cartes.",
+      "attendu": {
+        "etiquettes": [
+          "Bug"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D184",
+      "id": 4184,
+      "board": "supportLea",
+      "source": "bug_report",
+      "titre": "Export CSV vide depuis la dernière mise à jour",
+      "description": "Étapes : exporter un board en CSV. Résultat : un fichier vide de 0 octet. Attendu : toutes les cartes du board.",
+      "attendu": {
+        "etiquettes": [
+          "Bug"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [
+          "D183"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D185",
+      "id": 4185,
+      "board": "supportLea",
+      "source": "form",
+      "titre": "Comment ajouter un collègue à mon espace ?",
+      "description": "Je voudrais inviter une collègue sur mon espace de travail, mais je ne trouve pas le bouton.",
+      "attendu": {
+        "etiquettes": [
+          "Question"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D186",
+      "id": 4186,
+      "board": "supportLea",
+      "source": "mcp",
+      "titre": "Question client : peut-on payer par virement ?",
+      "description": "Carte créée par l'assistant du support via MCP : un client demande s'il peut régler son abonnement annuel par virement plutôt que par carte.",
+      "attendu": {
+        "etiquettes": [
+          "Question"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D187",
+      "id": 4187,
+      "board": "supportLea",
+      "source": "form",
+      "titre": "Page blanche après la connexion",
+      "description": "Depuis ce matin, après avoir saisi mon mot de passe, le site affiche une page blanche et rien ne se charge.",
+      "attendu": {
+        "etiquettes": [
+          "Bug"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D188",
+      "id": 4188,
+      "board": "supportLea",
+      "source": "form",
+      "titre": "Écran blanc juste après m'être connecté",
+      "description": "Je me connecte normalement, puis l'écran reste blanc. Même chose sur Firefox et sur Chrome.",
+      "attendu": {
+        "etiquettes": [
+          "Bug"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [
+          "D187"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D189",
+      "id": 4189,
+      "board": "supportLea",
+      "source": "form",
+      "titre": "Page blanche quand j'imprime un board",
+      "description": "Quand j'utilise Imprimer depuis le board, l'aperçu avant impression est une page blanche. Le reste du site fonctionne.",
+      "attendu": {
+        "etiquettes": [
+          "Bug"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [
+          "Haute"
+        ],
+        "liste": null,
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D190",
+      "id": 4190,
+      "board": "supportLea",
+      "source": "extension",
+      "titre": "Client : le bouton Payer reste bloqué sur Safari iPhone",
+      "description": "Capturé depuis la boîte de réception : un client écrit que le bouton Payer tourne sans fin sur son iPhone avec Safari, il ne peut pas renouveler.",
+      "attendu": {
+        "etiquettes": [
+          "Bug"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [
+          "#2101",
+          "D181"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D191",
+      "id": 4191,
+      "board": "supportLea",
+      "source": "form",
+      "titre": "Paiement refusé avec une carte Maestro sur ordinateur",
+      "description": "Sur ordinateur, ma carte Maestro est refusée au paiement avec le message « carte non prise en charge ». Pas de souci avec une Visa.",
+      "attendu": {
+        "etiquettes": [
+          "Bug"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D192",
+      "id": 4192,
+      "board": "supportLea",
+      "source": "form",
+      "titre": "Où trouver le mode d'emploi des étiquettes ?",
+      "description": "Je cherche une documentation qui explique comment créer et utiliser les étiquettes.",
+      "attendu": {
+        "etiquettes": [
+          "Question"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D193",
+      "id": 4193,
+      "board": "supportLea",
+      "source": "mcp",
+      "titre": "Mode d'emploi des étiquettes demandé par un client",
+      "description": "Carte créée par l'assistant du support via MCP : un client cherche la documentation sur la création et l'usage des étiquettes.",
+      "attendu": {
+        "etiquettes": [
+          "Question"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [
+          "D192"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D194",
+      "id": 4194,
+      "board": "supportLea",
+      "source": "form",
+      "titre": "Comment supprimer mon compte ?",
+      "description": "Je n'utilise plus le service et je souhaite supprimer mon compte et mes données.",
+      "attendu": {
+        "etiquettes": [
+          "Question"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D195",
+      "id": 4195,
+      "board": "supportLea",
+      "source": "bug_report",
+      "titre": "Les notifications par courriel arrivent en double",
+      "description": "Étapes : être mentionné dans un commentaire. Résultat : deux courriels identiques arrivent. Attendu : un seul courriel.",
+      "attendu": {
+        "etiquettes": [
+          "Bug"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [
+          "Haute"
+        ],
+        "liste": null,
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D196",
+      "id": 4196,
+      "board": "supportLea",
+      "source": "form",
+      "titre": "Comment exporter mes données avant de résilier ?",
+      "description": "Avant de résilier notre abonnement, nous voulons récupérer toutes nos cartes. Quel export utiliser ?",
+      "attendu": {
+        "etiquettes": [
+          "Question"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": "meme_sujet"
+    },
+    {
+      "cle": "D197",
+      "id": 4197,
+      "board": "supportLea",
+      "source": "form",
+      "titre": "Mot de passe oublié : aucun courriel reçu",
+      "description": "J'ai demandé trois fois la réinitialisation de mon mot de passe et je ne reçois aucun courriel, même dans les indésirables.",
+      "attendu": {
+        "etiquettes": [
+          "Bug"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D198",
+      "id": 4198,
+      "board": "supportLea",
+      "source": "extension",
+      "titre": "Client sans courriel de réinitialisation du mot de passe",
+      "description": "Capturé depuis la boîte de réception : un client ne reçoit pas le courriel de réinitialisation du mot de passe, même dans les indésirables.",
+      "attendu": {
+        "etiquettes": [
+          "Bug"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Haute",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [
+          "D197"
+        ],
+        "boardCible": null
+      },
+      "cas": "doublon"
+    },
+    {
+      "cle": "D199",
+      "id": 4199,
+      "board": "supportLea",
+      "source": "form",
+      "titre": "Changer la langue de l'interface",
+      "description": "Est-il possible d'afficher l'application en anglais pour un collègue anglophone ?",
+      "attendu": {
+        "etiquettes": [
+          "Question"
+        ],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [],
+        "liste": null,
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    },
+    {
+      "cle": "D200",
+      "id": 4200,
+      "board": "supportLea",
+      "source": "form",
+      "titre": "Merci pour la réactivité du support !",
+      "description": "Juste un mot pour remercier l'équipe : mon problème de connexion a été réglé en moins d'une heure.",
+      "attendu": {
+        "etiquettes": [],
+        "etiquettesTolerees": [],
+        "priorite": "Basse",
+        "prioritesTolerees": [
+          null
+        ],
+        "liste": null,
+        "doublons": [],
+        "boardCible": null
+      },
+      "cas": null
+    }
+  ]
+}

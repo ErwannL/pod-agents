@@ -9,6 +9,7 @@ import { depositReportCardTool, notifyAuthorTool } from "./deposit_report.ts";
 import { proposeCommentTool, proposeEmailMembersTool, proposeReportCardTool } from "./propose_publication.ts";
 import { READ_TOOLS } from "./read.ts";
 import { ToolRegistry } from "./registry.ts";
+import { enregistrerOutilsTamis } from "./tamis/ecriture.ts";
 
 export {
   FORBIDDEN_PROPERTY_PATTERNS,
@@ -30,6 +31,8 @@ export * as normalize from "./normalize.ts";
 export * from "./collect_activity.ts";
 export * from "./propose_publication.ts";
 export * from "./deposit_report.ts";
+/** Outils et lectures de Tamis (agents/tamis). */
+export * as tamis from "./tamis/index.ts";
 
 /** Registre complet du Pod : tous les outils partagés. `orqea_api` n'y est jamais. */
 export function createDefaultRegistry(): ToolRegistry {
@@ -40,5 +43,7 @@ export function createDefaultRegistry(): ToolRegistry {
   // Écritures `delegated` (dépôt d'Écho V3) : refusées par le registre hors délégation ; leurs sondes
   // sont jouées sous délégation par le banc commun (`evals/isolation/delegated.ts`).
   registry.register(depositReportCardTool).register(notifyAuthorTool);
+  // Tamis : propose_triage, propose_merge, propose_move_board (apply_triage : voir tamis/ecriture.ts).
+  enregistrerOutilsTamis(registry);
   return registry;
 }

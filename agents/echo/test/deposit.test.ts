@@ -44,8 +44,19 @@ describe("déclaration", () => {
   });
 
   it("n'écrivent que par deux routes delegatedWrite d'Orqea, justifiées par le cahier d'Écho", () => {
-    const writable = (Object.keys(ORQEA_ROUTES) as OrqeaRouteKey[]).filter((k) => (ORQEA_ROUTES[k] as { delegatedWrite?: true }).delegatedWrite);
+    const allWritable = (Object.keys(ORQEA_ROUTES) as OrqeaRouteKey[]).filter((k) => (ORQEA_ROUTES[k] as { delegatedWrite?: true }).delegatedWrite);
+    // Le catalogue est commun à tous les agents (Tamis y a aussi ses écritures déléguées) : chaque route
+    // delegatedWrite doit être un POST hors outil ; celles d'Écho sont exactement deux.
+    for (const key of allWritable) {
+      expect(ORQEA_ROUTES[key].method, key).toBe("POST");
+      expect(ORQEA_ROUTES[key].tool, key).toBe(false);
+    }
+    const writable = allWritable.filter((k) => /Écho V3/.test(ORQEA_ROUTES[k].note));
     expect(writable.sort()).toEqual(["depositReportCard", "notifyAuthor"]);
+    const echoTools = ["deposit_report_card", "notify_author"];
+    for (const key of allWritable.filter((k) => !writable.includes(k))) {
+      for (const tool of echoTools) expect(ORQEA_ROUTES[key].note, key).not.toContain(tool);
+    }
     for (const key of writable) {
       const route = ORQEA_ROUTES[key];
       expect(route.method).toBe("POST");

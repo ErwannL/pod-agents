@@ -249,6 +249,57 @@ export const ORQEA_ROUTES = Object.freeze({
       "ou de la délégation ; board chiffré refusé ; même `idempotencyKey` = aucune nouvelle notification. Jamais de courriel à un tiers.",
   }),
 
+  // ── Tamis (agents/tamis) : rattrapage et écritures déléguées d'apply_triage ──────────────
+  listListTasks: route({
+    method: "GET",
+    path: "/api/mcp/lists/:listId/tasks",
+    query: ["created_after", "limit"],
+    tool: false,
+    status: "à créer dans Orqea",
+    publicEquivalent: "GET /api/cards?list_id=<id> (cartes d'une liste, sans filtre de date)",
+    note:
+      "Tamis seulement, lu par son pipeline (jamais par un outil) : rattrapage horaire des cartes arrivées dans la liste " +
+      "surveillée pendant une panne de la file sortante. `created_after` (ISO) et `limit` (≤ 200) ; chaque carte avec " +
+      "`revision`, `source` et `created_by` (voir agents/tamis/ORQEA_CONTRAT.md). 404 si la liste est hors des droits.",
+  }),
+  addTaskLabel: route({
+    method: "POST",
+    path: "/api/mcp/tasks/:taskId/labels",
+    query: [],
+    tool: false,
+    delegatedWrite: true,
+    status: "à créer dans Orqea",
+    publicEquivalent: "POST /api/cards/:id/labels { label_id }",
+    note:
+      "Écriture déléguée d'`apply_triage` (Tamis V2). Justification : cahier docs/agents/tamis.md, « V2 — Tri automatique " +
+      "délégué » (l'utilisateur coche « étiqueter ») et « apply_triage est le seul outil d'écriture sans clic du Pod ». Corps " +
+      "`{ label_id, expected_revision }` ; 409 si la révision a changé ; 404 si l'étiquette n'est pas du board de la carte.",
+  }),
+  setTaskPriority: route({
+    method: "POST",
+    path: "/api/mcp/tasks/:taskId/priority",
+    query: [],
+    tool: false,
+    delegatedWrite: true,
+    status: "à créer dans Orqea",
+    publicEquivalent: "POST /api/cards/bulk { operations: [{ type: 'priority.set', priority_id }] }",
+    note:
+      "Écriture déléguée d'`apply_triage` (Tamis V2, geste « prioriser » du cahier docs/agents/tamis.md). Corps " +
+      "`{ priority_id, expected_revision }` ; 409 si la révision a changé ; 404 si la priorité n'est pas du board.",
+  }),
+  moveTask: route({
+    method: "POST",
+    path: "/api/mcp/tasks/:taskId/move",
+    query: [],
+    tool: false,
+    delegatedWrite: true,
+    status: "à créer dans Orqea",
+    publicEquivalent: "POST /api/cards/bulk { operations: [{ type: 'move', list_id, placement }] }",
+    note:
+      "Écriture déléguée d'`apply_triage` (Tamis V2, geste « déplacer dans le même board » du cahier docs/agents/tamis.md). " +
+      "Corps `{ list_id, expected_revision }` ; 409 si la révision a changé ; 404 si la liste n'est pas du board de la carte.",
+  }),
+
   // ── Quota et source du modèle (passerelle seulement) ─────────────────────────────────────
   consumeAiExecution: route({
     method: "POST",
