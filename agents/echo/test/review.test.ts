@@ -19,7 +19,7 @@ import type { CollectActivityData } from "@pod/tools";
 import { beforeAll, describe, expect, it } from "vitest";
 import { renderReferenceReport } from "../../../evals/echo/reference-report.ts";
 import echo from "../agent.ts";
-import { publicOriginOf, reviewEchoAnswer } from "../src/review.ts";
+import { reviewEchoAnswer } from "../src/review.ts";
 import { ALICE, NOW, ORIGIN, WEEK, contextFor, echoToolset, fakeFor, url } from "./helpers.ts";
 
 let agent: LoadedAgent;
@@ -106,24 +106,39 @@ describe("relecture de la réponse finale (reviewAnswer)", () => {
 });
 
 describe("reviewEchoAnswer", () => {
-  const collected = { name: "collect_activity", isError: false, content: JSON.stringify({ boards: [{ id: "42", url: `${ORIGIN}/boards/42` }] }) };
-
-  it("lit l'origine publique dans les liens calculés par le Pod", () => {
-    expect(publicOriginOf([collected])).toBe(ORIGIN);
-    expect(publicOriginOf([{ name: "get_task", isError: true, content: '{"error":"not_found","url":"https://x.example"}' }])).toBeNull();
-    expect(publicOriginOf([{ name: "list_boards", isError: false, content: "pas du JSON" }])).toBeNull();
+  const collected = {
+    name: "collect_activity",
+    isError: false,
+    content: JSON.stringify({ boards: [{ id: "42", url: `${ORIGIN}/boards/42` }], cards: [], facts: [], totals: { facts: 3 } }),
+  };
+  const answer = (text: string, toolResults: (typeof collected)[] = [], input = "Modèle : Semaine") => ({
+    text,
+    toolResults,
+    locale: "fr",
+    input,
+    publicOrigin: ORIGIN,
   });
 
-  it("sans aucun lien calculé, n'admet aucun lien", () => {
-    const review = reviewEchoAnswer({ text: `Voir [la carte](${url("101")}).`, toolResults: [], locale: "fr" });
-    expect(review.issues?.length).toBeGreaterThan(0);
+  it("prend l'origine publique donnée par le socle, même sans aucun lien dans les résultats d'outils", () => {
+    // Une carte jamais collectée reste une source non vérifiée, mais ce n'est pas un lien extérieur.
+    const review = reviewEchoAnswer(answer(`Voir [la carte](${url("101")}).`));
+    expect(review.issues).toContain("uncollected_link");
+    expect(review.issues).not.toContain("foreign_link");
     expect(review.append).toBeDefined();
   });
 
+  it("repère un lien hors de l'origine publique d'Orqea", () => {
+    const review = reviewEchoAnswer(answer("Voir [la carte](https://orqea.evil.example/boards/42?card=101).", [collected]));
+    expect(review.issues).toContain("foreign_link");
+  });
+
+  it("admet un nombre qui vient de la demande de l'utilisateur", () => {
+    const text = "Votre objectif était de 49 cartes.";
+    expect(reviewEchoAnswer(answer(text, [collected])).issues).toContain("unknown_number");
+    expect(reviewEchoAnswer(answer(text, [collected], "Précision de l'utilisateur : notre objectif était de 49 cartes"))).toEqual({});
+  });
+
   it("ne rend rien pour un texte sans écart", () => {
-    expect(reviewEchoAnswer({ text: "Bonjour, que puis-je faire pour vous ?", toolResults: [], locale: "fr" })).toEqual({});
-    expect(reviewEchoAnswer({ text: `Voir [la carte](${url("101")}).`, toolResults: [collected], locale: "fr" })).toMatchObject({
-      issues: ["uncollected_link"],
-    });
+    expect(reviewEchoAnswer(answer("Bonjour, que puis-je faire pour vous ?"))).toEqual({});
   });
 });
