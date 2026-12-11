@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { ConfigError, defineAgent, loadAgentsFromDirectory } from "@pod/core";
+import { ConfigError, HARD_RUN_LIMITS, STANDARD_RUN_LIMITS, defineAgent, loadAgentsFromDirectory } from "@pod/core";
 import { AGENTS_DIR } from "@pod/agents";
 import { FORBIDDEN_PROPERTY_PATTERNS, createDefaultRegistry, jsonSchemaOf, schemaPropertyNames } from "@pod/tools";
 import echo from "../agent.ts";
@@ -28,6 +28,18 @@ describe("configuration d'Écho V1", () => {
 
   it("ne coupe pas un rapport de 300 faits à 50 éléments", () => {
     expect(echo.resultLimits?.maxItems).toBe(300);
+  });
+
+  it("justifie sa dérogation au budget de jetons par son cahier, sous les plafonds absolus (SEC-16)", () => {
+    expect(echo.limits.maxTotalTokens).toBe(250_000);
+    expect(echo.limits.maxTotalTokens).toBeGreaterThan(STANDARD_RUN_LIMITS.maxTotalTokens);
+    expect(echo.limits.maxTotalTokens).toBeLessThanOrEqual(HARD_RUN_LIMITS.maxTotalTokens);
+    expect(echo.limits.maxIterations).toBeLessThanOrEqual(STANDARD_RUN_LIMITS.maxIterations);
+    expect(echo.limits.maxDurationMs).toBeLessThanOrEqual(STANDARD_RUN_LIMITS.maxDurationMs);
+    expect(echo.limitsRationale).toMatch(/docs\/agents\/echo\.md/);
+    expect(echo.limitsRationale).toMatch(/300 faits/);
+    // Sans justification, le socle refuse la dérogation.
+    expect(() => defineAgent({ ...echo, limitsRationale: undefined })).toThrow(/limitsRationale/);
   });
 
   it("déclare exactement les outils V1, tous enregistrés et en lecture", () => {
@@ -66,7 +78,8 @@ describe("configuration d'Écho V1", () => {
   it("refuse une configuration invalide", () => {
     expect(() => defineAgent({ ...echo, id: "Écho" })).toThrow(ConfigError);
     expect(() => defineAgent({ ...echo, maxIterations: 0 })).toThrow(ConfigError);
-    expect(() => defineAgent({ ...echo, maxIterations: 21 })).toThrow(ConfigError);
+    expect(() => defineAgent({ ...echo, maxIterations: HARD_RUN_LIMITS.maxIterations + 1 })).toThrow(ConfigError);
+    expect(() => defineAgent({ ...echo, limits: { maxTotalTokens: HARD_RUN_LIMITS.maxTotalTokens + 1 } })).toThrow(ConfigError);
     expect(() => defineAgent({ ...echo, tools: ["collect_activity", "collect_activity"] })).toThrow(ConfigError);
     expect(() => defineAgent({ ...echo, triggers: [] })).toThrow(ConfigError);
   });

@@ -24,9 +24,13 @@ export default defineAgent({
   triggers: ["chat"],
   version: "1.0.0",
   // Un rapport porte jusqu'à 300 faits (cahier) : ni la liste des faits ni celle des cartes ne
-  // doivent être coupées à 50. Le JSON reste borné (≈ 35 000 jetons au plus).
+  // doivent être coupées à 50. Le JSON reste borné à 128 Ko.
   resultLimits: { maxItems: MAX_FACTS, maxResultBytes: 128_000 },
   limits: { maxTotalTokens: 250_000 },
+  limitsRationale:
+    "docs/agents/echo.md, « Modèles, coûts et quotas » : faits plafonnés à 300 par rapport et 4 itérations. " +
+    "Un résultat de 300 faits pèse jusqu'à 128 Ko (≈ 35 000 à 40 000 jetons) et le modèle le relit à chaque tour suivant : " +
+    "250 000 jetons couvrent ce pire cas ; itérations et durée restent sous les plafonds standard.",
   // Vérificateur de sortie (chiffres, liens, sources, jugements) après la réponse finale : en
   // conversation, un écart ajoute un avertissement à la réponse (src/review.ts).
   reviewAnswer: reviewEchoAnswer,
