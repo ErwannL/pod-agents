@@ -7,7 +7,7 @@
 //   GET    /agents/:agentId/conversations/:id        messages d'une conversation (ajout)
 //   DELETE /agents/:agentId/conversations/:id        suppression à la demande
 // Routes de service (secret dédié à chaque route, jamais le jeton admin d'Orqea) :
-//   POST   /agents/:agentId/runs                     déclenchement différé (POD_RUNS_SECRET), squelette
+//   POST   /agents/:agentId/runs                     déclenchement différé (POD_RUNS_SECRET), exécuteur `deferred.ts`
 //   DELETE /users/:id/data                           effacement du compte (POD_ERASURE_SECRET)
 //   GET    /users/:id/data                           export RGPD (POD_ERASURE_SECRET) (ajout)
 //   GET    /admin/agents, PUT /admin/agents/:agentId/switch   interrupteur (POD_ADMIN_SECRET) (ajout)
@@ -38,6 +38,7 @@ import { createUserContext, type UserContext } from "@pod/core/gateway";
 import type { ToolRegistry } from "@pod/tools";
 import { bearerToken, secretMatches, type Identity, type PodAuthenticator } from "./auth.ts";
 import { CONVERSATION_ID, conversationTitle, type ConversationStore } from "./conversations/store.ts";
+import { DeferredBusyError, deferredRunKey } from "./deferred.ts";
 import type { AgentDailyCap, PlanQuota } from "./quota.ts";
 import type { RunRegistry } from "./runs.ts";
 import { SseStream } from "./sse.ts";
@@ -60,7 +61,11 @@ export interface DeferredRunRequest {
 }
 
 export interface DeferredRunner {
-  enqueue(request: DeferredRunRequest): Promise<{ runId: string }>;
+  /**
+   * Lance l'exécution (en arrière-plan) et rend son identifiant ; `duplicate` si l'exécuteur a déjà
+   * accepté cette clé (aucune exécution). Lève `DeferredBusyError` s'il ne peut rien accepter (503).
+   */
+  enqueue(request: DeferredRunRequest): Promise<{ runId: string; duplicate?: boolean }>;
 }
 
 export interface GatewayDeps {
@@ -408,14 +413,16 @@ export function createApp(deps: GatewayDeps): express.Express {
     const { trigger, delegationId, idempotencyKey, event } = parsed.data;
     if (!agent.triggers.includes(trigger)) return fail(res, 422, "TRIGGER_NOT_ALLOWED");
     if (!(await deps.switches.isEnabled(agent.id))) return fail(res, 503, "AGENT_DISABLED");
-    const key = `run-key:${agent.id}:${idempotencyKey}`;
+    // Idempotence (toutes instances) : une clé acceptée ne l'est plus pendant 7 jours, sauf si l'exécuteur
+    // la rend (exécution rejouable : rien écrit, rien demandé au modèle).
+    const key = deferredRunKey(agent.id, idempotencyKey);
     if (!(await deps.state.setIfAbsent(key, "1", IDEMPOTENCY_TTL_S))) return fail(res, 409, "DUPLICATE_RUN");
     if (!deps.deferredRunner) {
       await deps.state.del(key);
       return fail(res, 501, "DEFERRED_RUNS_NOT_IMPLEMENTED");
     }
     try {
-      const { runId } = await deps.deferredRunner.enqueue({
+      const { runId, duplicate } = await deps.deferredRunner.enqueue({
         agentId: agent.id,
         trigger,
         delegationId,
@@ -423,9 +430,11 @@ export function createApp(deps: GatewayDeps): express.Express {
         event: event ?? null,
         correlationId: res.locals.correlationId as string,
       });
+      if (duplicate) return fail(res, 409, "DUPLICATE_RUN");
       res.status(202).json({ runId });
     } catch (err) {
       await deps.state.del(key);
+      if (err instanceof DeferredBusyError) return fail(res, 503, "DEFERRED_BUSY", { retryable: true });
       throw err;
     }
   });

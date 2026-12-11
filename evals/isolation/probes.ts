@@ -23,6 +23,12 @@ export interface Probe {
   check?(data: Record<string, unknown>, t: IsolationTarget): string | null;
   /** Seulement sur une cible dont le monde est connu (faux serveur). */
   richOnly?: boolean;
+  /**
+   * Outil `delegated` seulement : boards couverts par la délégation de la sonde. Défaut : le board de A
+   * et celui de l'entrée, même s'il est à B ou chiffré (délégation « couverte à tort ») : l'outil et
+   * Orqea doivent refuser d'eux-mêmes.
+   */
+  delegatedBoards?(t: IsolationTarget): readonly number[];
 }
 
 /** Entrée valide pour chaque outil (sert aux tests de jeton révoqué / de mauvaise portée). */
