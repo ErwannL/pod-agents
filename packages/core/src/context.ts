@@ -13,7 +13,7 @@ export type Trigger = "chat" | "schedule" | "event";
 export const TRIGGERS: readonly Trigger[] = Object.freeze(["chat", "schedule", "event"]);
 
 export interface UserIdentity {
-  /** Identifiant Orqea de l'utilisateur, lu dans la réponse de `GET /api/me`. Jamais fourni par le modèle. */
+  /** Identifiant Orqea de l'utilisateur, lu dans la réponse de `GET /api/user/me`. Jamais fourni par le modèle. */
   readonly id: string;
   /** Nom affichable (username Orqea), jamais l'adresse e-mail. */
   readonly name: string | null;

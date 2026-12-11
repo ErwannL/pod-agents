@@ -62,7 +62,7 @@ export {
 export { ConfigError, ModelError, OrqeaError, type OrqeaErrorCode } from "./errors.ts";
 
 export { OrqeaClient, type OrqeaClientOptions, type OrqeaReader, type RouteParams } from "./orqea/client.ts";
-export { ORQEA_ROUTES, TOOL_ROUTE_KEYS, type OrqeaRoute, type OrqeaRouteKey, type ToolRouteKey } from "./orqea/routes.ts";
+export { ORQEA_ROUTES, TOOL_ROUTE_KEYS, type OrqeaRoute, type OrqeaRouteKey, type OrqeaRouteStatus, type ToolRouteKey } from "./orqea/routes.ts";
 
 export type {
   Effort,

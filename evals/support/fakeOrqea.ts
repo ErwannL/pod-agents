@@ -1,10 +1,11 @@
 // Faux serveur Orqea en mémoire (node:http), pour les tests de cloisonnement et les evals.
 //
 // Il applique les règles d'Orqea telles que le Pod les attend :
-// - identité par jeton Bearer (`GET /api/me`) ; jeton révoqué → 401 TOKEN_REVOKED ; jeton d'une
+// - identité par jeton Bearer (`GET /api/user/me`, chemin confirmé par `GET /api`) ; jeton révoqué → 401 TOKEN_REVOKED ; jeton d'une
 //   autre portée → 403 TOKEN_SCOPE ; jeton inconnu → 401 UNAUTHORIZED ;
 // - un board dont l'utilisateur n'est pas membre n'existe pas pour lui : 404, jamais 403 ;
-// - les routes sont celles de `ORQEA_ROUTES` (« à confirmer contre workRoutes.js »).
+// - les routes sont celles de `ORQEA_ROUTES` (les lectures `/api/mcp/...` restent « à confirmer
+//   contre workRoutes.js » : `GET /api` ne les liste pas).
 //
 // Il est volontairement BAVARD là où le Pod doit se défendre seul (pire cas) :
 // - les boards chiffrés sont servis, marqués `encryption_enabled`, avec un contenu « chiffré »
@@ -192,7 +193,7 @@ function route(world: FakeWorld, user: FakeUser, req: IncomingMessage, url: URL,
   }
   if (method !== "GET") return send(405, { code: "METHOD_NOT_ALLOWED" });
 
-  if (path === "/api/me") {
+  if (path === "/api/user/me") {
     return send(200, { id: user.id, username: user.username, locale: user.locale ?? "fr", timezone: user.timeZone ?? "Europe/Paris", plan: user.plan ?? "pro" });
   }
   if (path === "/api/pod/ai-source") return send(200, { source: "orqea_key" });

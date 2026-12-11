@@ -1,14 +1,25 @@
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // CATALOGUE UNIQUE des routes Orqea appelées par le Pod.
 //
-// ⚠️  TOUTES CES ROUTES SONT « À CONFIRMER CONTRE workRoutes.js ».
-//     Le code d'Orqea (`backend/src/routes/api/work/workRoutes.js`, monté sous `/api/mcp` et
-//     `/api/ext`) n'était pas lisible quand ce catalogue a été écrit. Les chemins, paramètres et
-//     formes de réponse ci-dessous sont déduits des outils du connecteur MCP d'Orqea
-//     (`list_boards`, `list_my_tasks {all, board_id}`, `get_task {card_id}`, `list_lists {board_id}`,
-//     `list_labels {board_id}`, `list_priorities {board_id}`, `list_notifications {after}`,
-//     `get_timer {}`) et du cahier des charges. Les normaliseurs de `@pod/tools` acceptent les
-//     variantes de nommage (snake_case / camelCase) pour absorber les écarts.
+// Sources, confrontées le 2026-12-11 :
+//   1. `GET /api` d'Orqea (index public des routes, copie `orqea-api-doc.json` du 2026-12-10) :
+//      chemins, paramètres et parfois la forme de la réponse des routes PUBLIQUES `/api/...`.
+//   2. Les outils du connecteur MCP d'Orqea (`list_boards`, `list_my_tasks {all, board_id}`,
+//      `get_task {card_id}`, `list_lists {board_id}`, `list_labels {board_id}`,
+//      `list_priorities {board_id}`, `list_notifications {after}`, `get_timer {}`), servis par les
+//      routes de travail partagées (`backend/src/routes/api/work/workRoutes.js`, montées sous
+//      `/api/mcp` et `/api/ext`). Ce code n'était pas lisible.
+//
+// Règle du cahier (« Intégration avec Orqea ») : le Pod lit les routes de travail partagées sous
+// `/api/mcp`, qui admettront la portée `pod`. `GET /api` NE LISTE AUCUNE route `/api/mcp` : leurs
+// chemins restent donc « à confirmer contre workRoutes.js ». Pour chacune, `publicEquivalent` donne
+// la route publique qui fait la même lecture d'après `GET /api` (référence de forme, jamais appelée
+// par le Pod), et les normaliseurs de `@pod/tools` acceptent aussi la forme qu'elle documente.
+//
+// États :
+//   « confirmée par GET /api »          chemin et méthode lus dans `GET /api` ;
+//   « à confirmer contre workRoutes.js » route supposée exister sous `/api/mcp`, absente de `GET /api` ;
+//   « à créer dans Orqea »              aucune route connue ne fait cette lecture pour le Pod.
 //
 // Règles :
 //   - Aucune autre route n'est appelée par le Pod : le client refuse toute clé hors catalogue.
@@ -18,6 +29,8 @@
 
 export type HttpMethod = "GET" | "POST";
 
+export type OrqeaRouteStatus = "confirmée par GET /api" | "à confirmer contre workRoutes.js" | "à créer dans Orqea";
+
 export interface OrqeaRoute {
   readonly method: HttpMethod;
   /** Chemin avec paramètres `:nom` (valeurs validées et encodées par le client). */
@@ -26,8 +39,10 @@ export interface OrqeaRoute {
   readonly query: readonly string[];
   /** Route lisible par un outil (GET uniquement). */
   readonly tool: boolean;
-  /** État de la route côté Orqea. */
-  readonly status: "à confirmer contre workRoutes.js" | "à créer dans Orqea";
+  /** État de la route côté Orqea (voir l'en-tête). */
+  readonly status: OrqeaRouteStatus;
+  /** Route publique qui fait la même lecture d'après `GET /api` (référence de forme, jamais appelée). */
+  readonly publicEquivalent?: string;
   readonly note: string;
 }
 
@@ -37,13 +52,15 @@ export const ORQEA_ROUTES = Object.freeze({
   // ── Identité ─────────────────────────────────────────────────────────────────────────────
   me: route({
     method: "GET",
-    path: "/api/me",
+    path: "/api/user/me",
     query: [],
     tool: false,
-    status: "à confirmer contre workRoutes.js",
+    status: "confirmée par GET /api",
     note:
-      "Validation du jeton pod par la passerelle (cahier). Orqea a déjà `GET /api/v1/me` (ME_SCOPES) : " +
-      "si `/api/me` n'admet pas la portée pod, pointer ici `/api/v1/me` et y ajouter `pod`.",
+      "Validation du jeton pod par la passerelle. `GET /api` donne `user.me` = `GET /api/user/me` (Bearer) ; il n'existe pas de " +
+      "`GET /api/me` (le cahier le nommait ainsi). Forme de la réponse non documentée : `parseIdentity` (passerelle) accepte " +
+      "`{ id, username, … }` ou `{ user: { … } }`, la langue dans `language` ou `preferences.language`. À faire côté Orqea : " +
+      "admettre la portée pod sur cette route (comme `ME_SCOPES` pour `/api/v1/me`).",
   }),
 
   // ── Lectures de travail (outils) ─────────────────────────────────────────────────────────
@@ -53,7 +70,11 @@ export const ORQEA_ROUTES = Object.freeze({
     query: [],
     tool: true,
     status: "à confirmer contre workRoutes.js",
-    note: "MCP list_boards. Attendu : boards owner/membre, avec un drapeau `encrypted` et sans titre en clair pour un board chiffré.",
+    publicEquivalent: "GET /api/boards → { owned: [...], memberOf: [...] } ; GET /api/boards/:id → access: 'owner' | 'member'",
+    note:
+      "MCP list_boards. `GET /api` ne liste pas `/api/mcp/boards`. Le normaliseur accepte `{ boards }`, un tableau nu, et la " +
+      "forme publique `{ owned, memberOf }` (rôle déduit de la partition). Attendu : boards owner/membre, drapeau de chiffrement, " +
+      "aucun titre en clair pour un board chiffré.",
   }),
   listMyTasks: route({
     method: "GET",
@@ -61,7 +82,10 @@ export const ORQEA_ROUTES = Object.freeze({
     query: ["board_id", "all"],
     tool: true,
     status: "à confirmer contre workRoutes.js",
-    note: "MCP list_my_tasks {all, board_id}. Le Pod n'envoie jamais all=true pour Kéa V1 (cartes assignées seulement).",
+    publicEquivalent: "GET /api/calendar/user → cartes datées et non datées assignées à l'utilisateur (start_datetime, end_datetime)",
+    note:
+      "MCP list_my_tasks {all, board_id}. `GET /api` ne liste pas `/api/mcp/tasks`. Le Pod n'envoie jamais all=true pour Kéa V1 " +
+      "(cartes assignées seulement). Le normaliseur accepte aussi la forme du calendrier (`dated` + `undated`, `end_datetime`).",
   }),
   getTask: route({
     method: "GET",
@@ -69,7 +93,11 @@ export const ORQEA_ROUTES = Object.freeze({
     query: [],
     tool: true,
     status: "à confirmer contre workRoutes.js",
-    note: "MCP get_task {card_id}. 404 si la carte est hors des droits (jamais 403).",
+    publicEquivalent:
+      "GET /api/cards/:id (members, labels) ; GET /api/cards/:id/comments ; GET /api/cards/:id/checklist (items + { total, done })",
+    note:
+      "MCP get_task {card_id}. `GET /api` ne liste pas `/api/mcp/tasks/:id`. 404 si la carte est hors des droits (jamais 403). " +
+      "Le normaliseur accepte `members`, une checklist en tableau ou en résumé `{ total, done }`.",
   }),
   searchTasks: route({
     method: "GET",
@@ -77,9 +105,11 @@ export const ORQEA_ROUTES = Object.freeze({
     query: ["q", "board_id", "limit"],
     tool: true,
     status: "à créer dans Orqea",
+    publicEquivalent: "GET /api/search?q=<query> → titres et descriptions des cartes des boards accessibles",
     note:
-      "Pas d'équivalent MCP : à brancher sur `search_cards` de l'assistant ou la recherche globale, " +
-      "filtrée par les boards accessibles AU MOMENT de la requête (SEC-07), boards chiffrés exclus et comptés.",
+      "Pas d'outil MCP de recherche. Le service existe (`GET /api/search`, confirmé par GET /api, recherche globale : board à titre " +
+      "chiffré exclu et compté) : à monter dans workRoutes sous `/api/mcp/search` avec la portée pod, filtré par les boards " +
+      "accessibles AU MOMENT de la requête (SEC-07). `board_id` et `limit` sont des ajouts ; sans eux le Pod filtre et borne lui-même.",
   }),
   listLists: route({
     method: "GET",
@@ -87,7 +117,8 @@ export const ORQEA_ROUTES = Object.freeze({
     query: [],
     tool: true,
     status: "à confirmer contre workRoutes.js",
-    note: "MCP list_lists {board_id}.",
+    publicEquivalent: "GET /api/lists?board_id=<id>",
+    note: "MCP list_lists {board_id}. `GET /api` ne liste pas `/api/mcp/boards/:id/lists`.",
   }),
   listLabels: route({
     method: "GET",
@@ -95,7 +126,8 @@ export const ORQEA_ROUTES = Object.freeze({
     query: [],
     tool: true,
     status: "à confirmer contre workRoutes.js",
-    note: "MCP list_labels {board_id}.",
+    publicEquivalent: "GET /api/boards/:boardId/labels → étiquettes avec `color` normalisée en #rrggbb",
+    note: "MCP list_labels {board_id}. `GET /api` ne liste pas `/api/mcp/boards/:id/labels`.",
   }),
   listPriorities: route({
     method: "GET",
@@ -103,7 +135,7 @@ export const ORQEA_ROUTES = Object.freeze({
     query: [],
     tool: true,
     status: "à confirmer contre workRoutes.js",
-    note: "MCP list_priorities {board_id}.",
+    note: "MCP list_priorities {board_id}. `GET /api` ne liste AUCUNE route de priorités, publique ou /api/mcp.",
   }),
   listActivity: route({
     method: "GET",
@@ -111,7 +143,11 @@ export const ORQEA_ROUTES = Object.freeze({
     query: ["since", "until", "limit"],
     tool: true,
     status: "à créer dans Orqea",
-    note: "Faits typés seulement (comme les fils d'accueil), JAMAIS `activities.details`. Le Pod filtre aussi par liste blanche.",
+    publicEquivalent: "GET /api/boards/:id/activities (limit, offset) ; GET /api/boards/:id/analytics/activity (limit)",
+    note:
+      "Pas d'outil MCP d'activité. Les routes publiques n'ont ni `since` ni `until` et rendent les événements bruts : la route " +
+      "du Pod doit rendre des faits typés seulement (comme les fils d'accueil), JAMAIS `activities.details`. Le Pod filtre de " +
+      "toute façon par liste blanche de types et de champs, et borne lui-même la période.",
   }),
   listNotifications: route({
     method: "GET",
@@ -119,7 +155,8 @@ export const ORQEA_ROUTES = Object.freeze({
     query: ["after", "limit"],
     tool: true,
     status: "à confirmer contre workRoutes.js",
-    note: "MCP list_notifications {after}.",
+    publicEquivalent: "GET /api/notifications (query : state, limit)",
+    note: "MCP list_notifications {after}. `GET /api` ne liste pas `/api/mcp/notifications`.",
   }),
   getTimer: route({
     method: "GET",
@@ -128,8 +165,8 @@ export const ORQEA_ROUTES = Object.freeze({
     tool: true,
     status: "à confirmer contre workRoutes.js",
     note:
-      "MCP get_timer {} (minuteur en cours). Le temps passé par carte (`task_id`) est à ajouter : " +
-      "uniquement le temps du porteur du jeton (Chrono ne montre à chacun que son temps).",
+      "MCP get_timer {} (minuteur en cours). `GET /api` ne liste AUCUNE route Chrono. Le temps passé par carte (`task_id`) est " +
+      "à créer : uniquement le temps du porteur du jeton (Chrono ne montre à chacun que son temps).",
   }),
 
   // ── Quota et source du modèle (passerelle seulement) ─────────────────────────────────────
@@ -140,7 +177,8 @@ export const ORQEA_ROUTES = Object.freeze({
     tool: false,
     status: "à créer dans Orqea",
     note:
-      "Décompte d'une exécution sur le quota IA du plan (`requireAiExecution`). 200 = accordé ; " +
+      "Décompte d'une exécution sur le quota IA du plan (`requireAiExecution`). `GET /api` dit de `POST /api/assistant/chat` : " +
+      "« plan feature aiAgents + monthly run quota » ; cette route doit appliquer exactement la même règle. 200/204 = accordé ; " +
       "402/429 `{ code: 'AI_QUOTA_EXCEEDED', upgradeUrl }` = refusé, relayé tel quel à l'utilisateur.",
   }),
   getAiSource: route({

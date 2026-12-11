@@ -100,9 +100,9 @@ describe("client Orqea", () => {
     expect(all).not.toContain("confidentiel");
   });
 
-  it("identify n'appelle que /api/me", async () => {
+  it("identify n'appelle que /api/user/me (route confirmée par GET /api)", async () => {
     const { orqea, calls } = client(() => json(200, { id: 1 }));
     await orqea.identify("pod_test_token_0123456789", "corr-0123456789");
-    expect(new URL(calls[0]!.url).pathname).toBe("/api/me");
+    expect(new URL(calls[0]!.url).pathname).toBe("/api/user/me");
   });
 });

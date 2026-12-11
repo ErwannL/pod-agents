@@ -80,7 +80,7 @@ export class OrqeaClient {
   }
 
   /**
-   * Identité du porteur d'un jeton (`GET /api/me`). Réservé à la passerelle, AVANT que le contexte
+   * Identité du porteur d'un jeton (`GET /api/user/me`, route `me`). Réservé à la passerelle, AVANT que le contexte
    * existe : c'est la seule méthode qui prend un jeton en argument, et elle n'appelle que `me`.
    */
   async identify(token: string, correlationId: string, signal?: AbortSignal): Promise<unknown> {

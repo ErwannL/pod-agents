@@ -35,7 +35,7 @@ describe("authentification par jeton pod (SEC-01)", () => {
 
   it("garde l'identité en cache 60 s au plus", async () => {
     h = await harness();
-    const meCalls = () => h.fake.requests.filter((r) => r.path === "/api/me").length;
+    const meCalls = () => h.fake.requests.filter((r) => r.path === "/api/user/me").length;
     await request(h.app).get("/agents").set(bearer(TOKENS.alice));
     await request(h.app).get("/agents").set(bearer(TOKENS.alice));
     expect(meCalls()).toBe(1);

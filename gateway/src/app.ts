@@ -1,6 +1,6 @@
 // Passerelle HTTP du Pod (Express).
 //
-// Routes du front (jeton `pod` en `Authorization: Bearer`, validé par Orqea `GET /api/me`) :
+// Routes du front (jeton `pod` en `Authorization: Bearer`, validé par Orqea `GET /api/user/me`) :
 //   GET    /agents                                   agents disponibles pour l'utilisateur
 //   POST   /agents/:agentId/chat                     message, réponse en SSE
 //   GET    /agents/:agentId/conversations            conversations de l'utilisateur

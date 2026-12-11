@@ -1,6 +1,6 @@
 // Authentification par jeton `pod` (SEC-01, SEC-11).
 //
-// Le jeton est validé par `GET /api/me` d'Orqea ; l'identité est gardée en cache 60 s AU PLUS,
+// Le jeton est validé par `GET /api/user/me` d'Orqea (route `me` du catalogue) ; l'identité est gardée en cache 60 s AU PLUS,
 // indexée par l'empreinte SHA-256 du jeton (le jeton lui-même n'est ni stocké ni journalisé).
 // Un jeton révoqué est refusé par Orqea à chaque appel d'outil même pendant ces 60 s, et la
 // passerelle l'oublie aussitôt (`forget`).
@@ -54,7 +54,11 @@ export class PodAuthenticator {
   }
 }
 
-/** Forme attendue de `GET /api/me` (à confirmer) : `{ id, username|name, locale|language, timeZone|timezone, plan }`. */
+/**
+ * Forme de `GET /api/user/me` (chemin confirmé par `GET /api`, forme non documentée) :
+ * `{ id, username|name, locale|language, timeZone|timezone, plan }`, à plat ou sous `user`, la langue et le fuseau
+ * éventuellement dans `preferences` (`PATCH /api/user/me/preferences` documente `language: 'en'|'fr'|'es'`).
+ */
 export function parseIdentity(body: unknown): Identity | null {
   const root = body && typeof body === "object" ? (body as Record<string, unknown>) : null;
   const raw = root && root.user && typeof root.user === "object" ? (root.user as Record<string, unknown>) : root;
@@ -64,11 +68,12 @@ export function parseIdentity(body: unknown): Identity | null {
   const s = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
   const name = s(raw.username) ?? s(raw.name);
   const plan = s(raw.plan) ?? (raw.plan && typeof raw.plan === "object" ? s((raw.plan as Record<string, unknown>).key) : null);
+  const prefs = raw.preferences && typeof raw.preferences === "object" ? (raw.preferences as Record<string, unknown>) : {};
   return {
     id: String(id),
     name: name && !name.includes("@") ? name : null,
-    locale: s(raw.locale) ?? s(raw.language) ?? s(raw.lang),
-    timeZone: s(raw.timeZone) ?? s(raw.timezone) ?? s(raw.time_zone),
+    locale: s(raw.locale) ?? s(raw.language) ?? s(raw.lang) ?? s(prefs.language) ?? s(prefs.locale),
+    timeZone: s(raw.timeZone) ?? s(raw.timezone) ?? s(raw.time_zone) ?? s(prefs.timeZone) ?? s(prefs.timezone),
     plan,
   };
 }

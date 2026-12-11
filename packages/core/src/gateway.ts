@@ -16,7 +16,7 @@ import {
 export interface CreateUserContextInput {
   /** Jeton `pod` présenté par le front (ou jeton de délégation pour un déclencheur différé). */
   token: string;
-  /** Identité telle que renvoyée par Orqea pour CE jeton (`GET /api/me`), jamais lue dans le corps de la requête. */
+  /** Identité telle que renvoyée par Orqea pour CE jeton (`GET /api/user/me`), jamais lue dans le corps de la requête. */
   user: {
     id: string | number;
     name?: string | null;
