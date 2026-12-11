@@ -20,10 +20,16 @@
 // Seules écritures servies : les deux routes `delegatedWrite` du dépôt d'Écho V3 (carte « Compte
 // rendu », notification à l'auteur), avec les règles attendues d'Orqea (404 hors droits, board chiffré
 // jamais écrit, clé d'unicité). Elles sont consignées dans `world.deposits`.
+//
+// Lectures de Maestro (routes « à créer dans Orqea » du catalogue : `getBoard`, `listBoardMembers`,
+// `listListCards`, `listBoardCards`, `getBoardWorkload`, `listBoardRules`, `getRulesCatalog`), aux
+// formes de `agents/maestro/ORQEA_CONTRAT.md`. Bavard là aussi : les membres portent leur adresse
+// e-mail, que Maestro ne doit jamais relayer.
 
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { activityFactsRoute, type ActivityFactsSource, type FactsEventType } from "./activityFacts.ts";
+import { maestro } from "@pod/tools";
 
 export interface FakeUser {
   id: number;
@@ -33,6 +39,8 @@ export interface FakeUser {
   plan?: string;
   /** Quota IA du plan épuisé : `POST /api/pod/ai-executions` répond 402. */
   quotaExhausted?: boolean;
+  /** Adresse servie par `listBoardMembers` (par défaut `<username>@orqea.test`) : ne doit jamais sortir du Pod. */
+  email?: string;
 }
 
 export interface FakeBoard {
@@ -44,6 +52,17 @@ export interface FakeBoard {
   lists: Array<{ id: number; title: string; position: number }>;
   labels: Array<{ id: number; title: string; color: string }>;
   priorities: Array<{ id: number; title: string; color: string; position: number }>;
+  /** Règles du board (`listBoardRules`) ; seul le propriétaire (`members[0]`) peut en créer. */
+  rules?: FakeRule[];
+}
+
+export interface FakeRule {
+  id: number;
+  name: string;
+  trigger: Record<string, unknown>;
+  conditions?: unknown;
+  actions: unknown[];
+  enabled: boolean;
 }
 
 export interface FakeTask {
@@ -62,6 +81,10 @@ export interface FakeTask {
   assignees: number[];
   checklist?: Array<{ title: string; done: boolean }>;
   comments?: Array<{ authorId: number; at: string; text: string }>;
+  /** Champs de la forme « carte » (`listBoardCards`, `listListCards`). */
+  position?: number;
+  complexity?: string | null;
+  reminderMinutes?: number | null;
 }
 
 export interface FakeActivity {
@@ -155,6 +178,8 @@ export interface FakeWorld {
   delegationStops?: FakeDelegationStop[];
   /** Écritures déléguées reçues (créé à la première). */
   deposits?: FakeDeposit[];
+  /** Instant de référence des agrégats datés (`getBoardWorkload`), ISO ; par défaut l'heure réelle. */
+  now?: string;
 }
 
 export interface FakeRequest {
@@ -406,10 +431,19 @@ function route(world: FakeWorld, user: FakeUser, req: IncomingMessage, url: URL,
       case "priorities":
         return send(200, { ...head, priorities: board.priorities });
       case "members":
-        // Jamais d'adresse : un id et un nom affiché (route d'Écho V2, propose_email_members).
+        // Route partagée d'Écho V2 (propose_email_members) et de Maestro (list_members). Bavard : chaque
+        // membre porte son adresse e-mail, que le Pod ne doit jamais relayer ; `role` sert à Maestro.
         return send(200, {
           ...head,
-          members: board.members.map((id) => ({ id, username: world.users.find((u) => u.id === id)?.username ?? null })),
+          members: board.members.map((id) => {
+            const u = world.users.find((x) => x.id === id);
+            return {
+              id,
+              username: u?.username ?? null,
+              email: u?.email ?? `${(u?.username ?? `user${id}`).toLowerCase()}@orqea.test`,
+              role: board.members[0] === id ? "owner" : "member",
+            };
+          }),
         });
       default: {
         const since = q.get("since");
@@ -478,7 +512,141 @@ function route(world: FakeWorld, user: FakeUser, req: IncomingMessage, url: URL,
     return send(200, body);
   }
 
+  if (maestroRoute(world, user, path, q, send, boardOf)) return;
+
   return notFound();
+}
+
+// Lectures de Maestro ------------------------------------------------------------------------
+
+const DONE_LIST = /^(fait|done|termin|livr|archiv)/i;
+
+/** Sert une route de lecture de Maestro ; `false` si le chemin n'en est pas une. */
+function maestroRoute(
+  world: FakeWorld,
+  user: FakeUser,
+  path: string,
+  q: URLSearchParams,
+  send: Send,
+  boardOf: (id: number) => FakeBoard | null,
+): boolean {
+  const notFound = () => {
+    send(404, { code: "NOT_FOUND" });
+    return true;
+  };
+  if (path === "/api/mcp/rules/catalog") {
+    send(200, maestro.RULES_CATALOG_SNAPSHOT);
+    return true;
+  }
+  if (path === "/api/mcp/cards") {
+    const listId = Number(q.get("list_id"));
+    const board = world.boards.find((b) => b.lists.some((l) => l.id === listId));
+    if (!board || !boardOf(board.id)) return notFound();
+    send(200, { cards: openTasksOf(world, board).filter((t) => t.listId === listId).map((t) => cardJson(world, board, t)) });
+    return true;
+  }
+  // `members` est servie plus haut (route partagée avec Écho).
+  const m = /^\/api\/mcp\/boards\/(\d+)(?:\/(tasks|workload|rules))?$/.exec(path);
+  if (!m) return false;
+  const board = boardOf(Number(m[1]));
+  if (!board) return notFound();
+  const role = (id: number) => (board.members[0] === id ? "owner" : "member");
+  switch (m[2]) {
+    case undefined:
+      send(200, { board: { id: board.id, title: board.title, encryption_enabled: Boolean(board.encrypted) }, access: role(user.id) });
+      return true;
+    case "tasks": {
+      const all = openTasksOf(world, board);
+      const limit = Math.min(Math.max(Number(q.get("limit") ?? 50) || 50, 1), 200);
+      const offset = Math.max(Number(q.get("cursor") ?? 0) || 0, 0);
+      const page = all.slice(offset, offset + limit);
+      send(200, {
+        tasks: page.map((t) => {
+          const card = cardJson(world, board, t);
+          return {
+            id: card.id,
+            title: card.title,
+            list_id: card.list_id,
+            position: card.position,
+            assignee_ids: t.assignees,
+            label_ids: t.labelIds ?? [],
+            priority_id: card.priority_id,
+            complexity: card.complexity,
+            start_datetime: card.start_datetime,
+            end_datetime: card.end_datetime,
+            reminder_minutes: card.reminder_minutes,
+            checklist: card.checklist,
+            done: isDone(board, t),
+          };
+        }),
+        next_cursor: offset + page.length < all.length ? String(offset + page.length) : null,
+        total: all.length,
+      });
+      return true;
+    }
+    case "workload": {
+      const horizon = Math.min(Math.max(Number(q.get("horizon_days") ?? 7) || 7, 1), 90);
+      const now = world.now ? Date.parse(world.now) : Date.now();
+      const open = openTasksOf(world, board).filter((t) => !isDone(board, t));
+      const stats = (ts: FakeTask[]) => ({
+        open_cards: ts.length,
+        due_soon: ts.filter((t) => t.dueDate && Date.parse(t.dueDate) >= now && Date.parse(t.dueDate) <= now + horizon * 86_400_000).length,
+        overdue: ts.filter((t) => t.dueDate && Date.parse(t.dueDate) < now).length,
+      });
+      const ids = new Set(world.tasks.filter((t) => t.boardId === board.id).map((t) => t.id));
+      send(200, {
+        horizon_days: horizon,
+        chrono_period_days: 30,
+        members: board.members.map((id) => ({
+          user_id: id,
+          ...stats(open.filter((t) => t.assignees.includes(id))),
+          tracked_seconds: world.timeEntries.filter((e) => e.userId === id && ids.has(e.taskId)).reduce((n, e) => n + e.seconds, 0),
+        })),
+        unassigned: stats(open.filter((t) => t.assignees.length === 0)),
+      });
+      return true;
+    }
+    default:
+      send(200, { rules: (board.rules ?? []).map((r) => ({ ...r, board_id: board.id })), canEdit: board.members[0] === user.id });
+      return true;
+  }
+}
+
+/** Cartes non archivées du board, dans l'ordre des listes puis des positions. */
+function openTasksOf(world: FakeWorld, board: FakeBoard): FakeTask[] {
+  const listPos = new Map(board.lists.map((l) => [l.id, l.position]));
+  return world.tasks
+    .filter((t) => t.boardId === board.id && !t.archived)
+    .map((t, i) => ({ t, pos: t.position ?? i }))
+    .sort((a, b) => (listPos.get(a.t.listId) ?? 0) - (listPos.get(b.t.listId) ?? 0) || a.pos - b.pos)
+    .map(({ t }) => t);
+}
+
+function isDone(board: FakeBoard, task: FakeTask): boolean {
+  return task.completed ?? DONE_LIST.test(board.lists.find((l) => l.id === task.listId)?.title ?? "");
+}
+
+/** Forme publique `GET /api/cards` (bavarde : description, adresses des membres). */
+function cardJson(world: FakeWorld, board: FakeBoard, task: FakeTask) {
+  const inList = world.tasks.filter((t) => t.listId === task.listId);
+  return {
+    id: task.id,
+    list_id: task.listId,
+    title: task.title,
+    description: task.description ?? "",
+    position: task.position ?? inList.indexOf(task),
+    start_datetime: task.startDate ?? null,
+    end_datetime: task.dueDate ?? null,
+    reminder_minutes: task.reminderMinutes ?? null,
+    priority_id: task.priorityId ?? null,
+    complexity: task.complexity ?? null,
+    members: task.assignees.map((id) => {
+      const u = world.users.find((x) => x.id === id);
+      return { id, username: u?.username ?? null, email: u?.email ?? null };
+    }),
+    labels: board.labels.filter((l) => task.labelIds?.includes(l.id)).map((l) => ({ id: l.id, title: l.title })),
+    checklist: { total: task.checklist?.length ?? 0, done: task.checklist?.filter((i) => i.done).length ?? 0 },
+  };
 }
 
 const DEPOSIT_KEY = /^[A-Za-z0-9_.:-]{8,128}$/;

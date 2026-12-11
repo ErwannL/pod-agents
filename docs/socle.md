@@ -176,6 +176,13 @@ checklist `{ total, done }`).
 | `listActivity` | `GET /api/mcp/boards/:boardId/activity?since&until&limit` | à créer | `GET /api/boards/:id/activities` (brut) |
 | `listNotifications` | `GET /api/mcp/notifications?after&limit` | à confirmer | `GET /api/notifications` |
 | `getTimer` | `GET /api/mcp/timer?task_id` | à confirmer (temps par carte : à créer) | aucune route Chrono |
+| `getBoard` | `GET /api/mcp/boards/:boardId` (Maestro) | à créer | `GET /api/boards/:id` → `{ board, access }` (drapeau de chiffrement à ajouter) |
+| `listBoardMembers` | `GET /api/mcp/boards/:boardId/members` (Maestro) | à créer | `GET /api/boards/:id/members` (sans `email`) |
+| `listListCards` | `GET /api/mcp/cards?list_id` (Maestro) | à créer | `GET /api/cards?list_id=` |
+| `listBoardCards` | `GET /api/mcp/boards/:boardId/tasks?cursor&limit` (Maestro) | à créer | aucune (cartes avec ids, contrat de Maestro §2) |
+| `getBoardWorkload` | `GET /api/mcp/boards/:boardId/workload?horizon_days` (Maestro) | à créer | aucune (agrégats, contrat de Maestro §3) |
+| `listBoardRules` | `GET /api/mcp/boards/:boardId/rules` (Maestro) | à créer | `GET /api/boards/:boardId/rules` → `{ rules, canEdit }` |
+| `getRulesCatalog` | `GET /api/mcp/rules/catalog` (Maestro) | à créer | `GET /api/rules/catalog` |
 | `consumeAiExecution` | `POST /api/pod/ai-executions` | à créer | — (même règle que `/api/assistant/chat` : fonctionnalité `aiAgents` + quota mensuel) |
 | `getAiSource` | `GET /api/pod/ai-source` | à créer | — |
 | `redeemDelegation` | `POST /api/pod/delegations/:delegationId/token` (service) | à créer | — |
