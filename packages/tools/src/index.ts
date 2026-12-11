@@ -6,6 +6,7 @@
 
 import { READ_TOOLS } from "./read.ts";
 import { ToolRegistry } from "./registry.ts";
+import { enregistrerOutilsTamis } from "./tamis/ecriture.ts";
 
 export {
   FORBIDDEN_PROPERTY_PATTERNS,
@@ -24,10 +25,14 @@ export {
 } from "./registry.ts";
 export * from "./read.ts";
 export * as normalize from "./normalize.ts";
+/** Outils et lectures de Tamis (agents/tamis). */
+export * as tamis from "./tamis/index.ts";
 
 /** Registre complet du Pod : tous les outils partagés. `orqea_api` n'y est jamais. */
 export function createDefaultRegistry(): ToolRegistry {
   const registry = new ToolRegistry();
   for (const tool of READ_TOOLS) registry.register(tool);
+  // Tamis : propose_triage, propose_merge, propose_move_board (apply_triage : voir tamis/ecriture.ts).
+  enregistrerOutilsTamis(registry);
   return registry;
 }

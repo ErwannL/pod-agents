@@ -3,8 +3,8 @@
  * que ces ports ; le stockage réel (base du Pod, Redis) est branché par l'agent
  * (`agents/tamis/src/stockage.ts`).
  */
-import type { Proposal } from "../../../../agents/tamis/src/socle.js";
-import type { CodeManquant, Confiance } from "./vocabulaire.js";
+import type { Proposal } from "@pod/proposals";
+import type { CodeManquant, Confiance } from "./vocabulaire.ts";
 
 /** Gestes que l'utilisateur peut cocher dans la délégation (V2). */
 export const GESTES_DELEGABLES = ["label", "priority", "move_same_board"] as const;
@@ -12,6 +12,24 @@ export type Geste = (typeof GESTES_DELEGABLES)[number];
 
 export function estGeste(valeur: unknown): valeur is Geste {
   return GESTES_DELEGABLES.some((g) => g === valeur);
+}
+
+/**
+ * Un geste délégué s'écrit `apply_triage:<geste>` dans `writesWithoutConfirmation` de
+ * la délégation du socle, à côté de `apply_triage` lui-même (que le registre exige).
+ * Le socle ne connaît que des noms d'outils : la granularité par geste est propre à
+ * Tamis (voir agents/tamis/DECISIONS.md, « Rebranchement sur le socle »).
+ */
+export const PREFIXE_GESTE = "apply_triage:";
+
+export function ecritureGeste(geste: Geste): string {
+  return `${PREFIXE_GESTE}${geste}`;
+}
+
+/** Gestes que la délégation autorise sans confirmation ; aucun sans `apply_triage` lui-même. */
+export function gestesDeLaDelegation(delegation: { readonly writesWithoutConfirmation: readonly string[] } | null): Geste[] {
+  if (!delegation || !delegation.writesWithoutConfirmation.includes("apply_triage")) return [];
+  return GESTES_DELEGABLES.filter((g) => delegation.writesWithoutConfirmation.includes(ecritureGeste(g)));
 }
 
 /** Geste appliqué par `apply_triage`, avec l'état d'avant pour l'annulation. */
@@ -38,7 +56,8 @@ export interface Suggestion {
   readonly type: TypeSuggestion;
   readonly runId: string;
   readonly delegationId: string;
-  readonly proprietaireId: number;
+  /** Utilisateur Orqea propriétaire de la délégation (id du socle, en texte). */
+  readonly proprietaireId: string;
   readonly boardId: number;
   readonly listeId: number;
   readonly cardId: number;
@@ -47,7 +66,7 @@ export interface Suggestion {
   readonly creeeLe: string;
   readonly statut: StatutSuggestion;
   readonly decideeLe?: string;
-  readonly decideePar?: number;
+  readonly decideePar?: string;
   /** Suggestion émise pendant la période d'essai (dry run) de la V2. */
   readonly dryRun: boolean;
   readonly confiance: Confiance;
@@ -60,7 +79,10 @@ export interface Suggestion {
   readonly boardCible?: ReferenceTitree;
   /** Texte brut nettoyé : une phrase, 200 caractères au plus. */
   readonly raison: string;
-  /** Appels exacts que le front exécutera sur « Accepter ». */
+  /**
+   * Appels exacts que le front exécutera sur « Accepter », au format du socle
+   * (`@pod/proposals` : un appel par proposition, jamais de DELETE).
+   */
   readonly propositions: readonly Proposal[];
 }
 
@@ -80,7 +102,7 @@ export interface EntreeJournal {
   /** Identifiant du tri (= identifiant de l'exécution). */
   readonly id: string;
   readonly delegationId: string;
-  readonly proprietaireId: number;
+  readonly proprietaireId: string;
   readonly boardId: number;
   readonly listeId: number;
   readonly cardId: number;
@@ -96,7 +118,7 @@ export interface EntreeJournal {
   /** Présent dès qu'un geste a été appliqué : 7 jours après l'application. */
   readonly annulableJusqua?: string;
   readonly annuleeLe?: string;
-  readonly annuleePar?: number;
+  readonly annuleePar?: string;
 }
 
 /** Ce dont les outils d'écriture ont besoin pour persister, sans connaître le stockage. */
@@ -121,7 +143,7 @@ export interface BoardRoutage {
 export interface PorteeRun {
   readonly runId: string;
   readonly delegationId: string;
-  readonly proprietaireId: number;
+  readonly proprietaireId: string;
   readonly boardId: number;
   readonly listeSurveilleeId: number;
   readonly cardId: number;

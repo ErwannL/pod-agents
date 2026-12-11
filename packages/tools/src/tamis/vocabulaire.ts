@@ -3,11 +3,11 @@
  * choix du modèle contre ce vocabulaire. C'est la deuxième garantie de la liste
  * fermée : la première est l'`enum` des schémas (voir `schemas.ts`).
  */
-import type { OrqeaClient, Result, UserContext } from "../../../../agents/tamis/src/socle.js";
-import { fail, ok } from "../../../../agents/tamis/src/socle.js";
-import type { Carte, Etiquette, ErreurLecture, Liste, Priorite } from "./orqea.js";
-import { lireEtiquettes, lireListes, lirePriorites } from "./orqea.js";
-import { nettoyerRaison } from "./texte.js";
+import type { OrqeaReader } from "@pod/core";
+import type { Carte, Etiquette, ErreurLecture, Liste, Priorite } from "./orqea.ts";
+import { lireEtiquettes, lireListes, lirePriorites } from "./orqea.ts";
+import { fail, ok, type Result } from "./resultat.ts";
+import { nettoyerRaison } from "./texte.ts";
 
 export interface Vocabulaire {
   readonly boardId: number;
@@ -16,15 +16,11 @@ export interface Vocabulaire {
   readonly priorites: readonly Priorite[];
 }
 
-export async function chargerVocabulaire(
-  orqea: OrqeaClient,
-  ctx: UserContext,
-  boardId: number,
-): Promise<Result<Vocabulaire, ErreurLecture>> {
+export async function chargerVocabulaire(lecteur: OrqeaReader, boardId: number): Promise<Result<Vocabulaire, ErreurLecture>> {
   const [listes, etiquettes, priorites] = await Promise.all([
-    lireListes(orqea, ctx, boardId),
-    lireEtiquettes(orqea, ctx, boardId),
-    lirePriorites(orqea, ctx, boardId),
+    lireListes(lecteur, boardId),
+    lireEtiquettes(lecteur, boardId),
+    lirePriorites(lecteur, boardId),
   ]);
   if (!listes.ok) return listes;
   if (!etiquettes.ok) return etiquettes;
@@ -88,6 +84,7 @@ export interface Refus {
 }
 
 const CHAMPS_TRI: readonly string[] = [
+  "taskId",
   "labelIds",
   "priorityId",
   "listId",

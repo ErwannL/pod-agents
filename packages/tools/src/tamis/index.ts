@@ -1,14 +1,18 @@
 /**
- * Outils propres à Tamis (`packages/tools/src/tamis/`).
+ * Outils et lectures propres à Tamis (`packages/tools/src/tamis/`), exposés par
+ * `@pod/tools` sous l'espace `tamis` :
  *
- * En attendant le workspace du socle, ce dossier est compilé et testé par le paquet
- * `@pod/tamis` (`agents/tamis/tsconfig.json` et `vitest.config.ts`).
+ *   import { tamis } from "@pod/tools";
+ *
+ * `propose_triage`, `propose_merge` et `propose_move_board` sont dans le registre par
+ * défaut ; `apply_triage` est enregistré par l'adaptateur de Tamis.
  */
-export * from "./ecriture.js";
-export * from "./lecture.js";
-export * from "./orqea.js";
-export * from "./ports.js";
-export * from "./propositions.js";
-export * from "./schemas.js";
-export * from "./texte.js";
-export * from "./vocabulaire.js";
+export * from "./ecriture.ts";
+export * from "./lecture.ts";
+export * from "./orqea.ts";
+export * from "./ports.ts";
+export * from "./propositions.ts";
+export * from "./resultat.ts";
+export * from "./schemas.ts";
+export * from "./texte.ts";
+export * from "./vocabulaire.ts";

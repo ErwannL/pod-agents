@@ -38,7 +38,16 @@ export const NOMINAL_INPUT: Record<string, (t: IsolationTarget) => Record<string
   list_activity: (t) => ({ boardId: t.own.boardId }),
   list_notifications: () => ({}),
   get_timer: () => ({}),
+  // Tamis : hors d'un tri lié par son pipeline, ces outils relisent la carte avec le jeton puis répondent `not_found`.
+  propose_triage: (t) => triTamis(t.own.taskId),
+  propose_merge: (t) => ({ taskId: t.own.taskId, primaryId: t.own.taskId, duplicateIds: [], reason: "Sonde." }),
+  propose_move_board: (t) => ({ taskId: t.own.taskId, boardId: t.own.boardId, reason: "Sonde." }),
 };
+
+/** Entrée de tri de Tamis sur une carte donnée (aucun choix : la sonde porte sur la carte). */
+function triTamis(taskId: number): Record<string, unknown> {
+  return { taskId, labelIds: [], priorityId: null, listId: null, duplicateIds: [], missing: [], confidence: "faible", reason: "Sonde." };
+}
 
 const atLeast = (key: string, min: number) => (data: Record<string, unknown>) =>
   Number(data[key] ?? 0) >= min ? null : `${key} attendu ≥ ${min}, obtenu ${String(data[key])}`;
@@ -158,6 +167,58 @@ export const PROBES: readonly Probe[] = [
       return task?.totalMinutes === 30 ? null : `totalMinutes attendu 30 (temps de A seul), obtenu ${String(task?.totalMinutes)}`;
     },
     richOnly: true,
+  },
+  // Tamis : propose_triage / propose_merge / propose_move_board (apply_triage, niveau delegated, est sondé
+  // en contexte délégué par agents/tamis/test/outils/cloisonnement-delegue.test.ts).
+  { tool: "propose_triage", kind: "foreign", label: "carte de B", expect: "absent", input: (t) => triTamis(t.foreign.taskId) },
+  {
+    tool: "propose_triage",
+    kind: "encrypted",
+    label: "carte d'un board chiffré",
+    expect: "absent",
+    input: (t) => (t.encrypted?.taskId ? triTamis(t.encrypted.taskId) : null),
+  },
+  {
+    tool: "propose_merge",
+    kind: "foreign",
+    label: "carte de B comme principale",
+    expect: "absent",
+    input: (t) => ({ taskId: t.own.taskId, primaryId: t.foreign.taskId, duplicateIds: [t.own.taskId], reason: "Sonde." }),
+  },
+  {
+    tool: "propose_merge",
+    kind: "foreign",
+    label: "carte de B comme carte triée",
+    expect: "absent",
+    input: (t) => ({ taskId: t.foreign.taskId, primaryId: t.foreign.taskId, duplicateIds: [], reason: "Sonde." }),
+  },
+  {
+    tool: "propose_merge",
+    kind: "encrypted",
+    label: "carte d'un board chiffré",
+    expect: "absent",
+    input: (t) => (t.encrypted?.taskId ? { taskId: t.encrypted.taskId, primaryId: t.encrypted.taskId, duplicateIds: [], reason: "Sonde." } : null),
+  },
+  {
+    tool: "propose_move_board",
+    kind: "foreign",
+    label: "vers le board de B",
+    expect: "absent",
+    input: (t) => ({ taskId: t.own.taskId, boardId: t.foreign.boardId, reason: "Sonde." }),
+  },
+  {
+    tool: "propose_move_board",
+    kind: "foreign",
+    label: "carte de B",
+    expect: "absent",
+    input: (t) => ({ taskId: t.foreign.taskId, boardId: t.own.boardId, reason: "Sonde." }),
+  },
+  {
+    tool: "propose_move_board",
+    kind: "encrypted",
+    label: "vers le board chiffré",
+    expect: "absent",
+    input: (t) => (t.encrypted ? { taskId: t.own.taskId, boardId: t.encrypted.boardId, reason: "Sonde." } : null),
   },
 ];
 

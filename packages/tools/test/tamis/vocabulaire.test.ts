@@ -2,9 +2,10 @@
  * Liste fermée : les schémas n'offrent que des ids du board (première garantie),
  * et `analyserChoixTri` refuse tout id hors du vocabulaire relu (seconde garantie).
  */
-import { listesCibles, schemaChangementBoard, schemaFusion, schemaTri } from "./schemas.js";
-import type { CadreTri } from "./vocabulaire.js";
-import { analyserChoixTri, ETIQUETTES_MAX } from "./vocabulaire.js";
+import { describe, expect, it } from "vitest";
+import { listesCibles, schemaChangementBoard, schemaFusion, schemaTri } from "../../src/tamis/schemas.ts";
+import type { CadreTri } from "../../src/tamis/vocabulaire.ts";
+import { analyserChoixTri, ETIQUETTES_MAX } from "../../src/tamis/vocabulaire.ts";
 
 const BOARD = 10;
 
@@ -45,6 +46,7 @@ describe("schemaTri", () => {
 
   it("n'offre que des ids du board, en enum", () => {
     expect(schema.additionalProperties).toBe(false);
+    expect(schema.properties["taskId"]?.enum).toEqual([4001]);
     expect(schema.properties["labelIds"]?.items?.enum).toEqual([201, 202, 203, 204, 205, 206, 207]);
     expect(schema.properties["labelIds"]?.maxItems).toBe(ETIQUETTES_MAX);
     expect(schema.properties["priorityId"]?.enum).toEqual([301, 302, null]);
@@ -64,8 +66,9 @@ describe("schemaTri", () => {
   it("borne la fusion à la carte et à ses candidats, et le routage aux boards fournis", () => {
     const fusion = schemaFusion(4001, [1001, 1002]) as { properties: { primaryId: { enum: number[] } } };
     expect(fusion.properties.primaryId.enum).toEqual([4001, 1001, 1002]);
-    const routage = schemaChangementBoard([11]) as { properties: { boardId: { enum: number[] } } };
+    const routage = schemaChangementBoard(4001, [11]) as { properties: { taskId: { enum: number[] }; boardId: { enum: number[] } } };
     expect(routage.properties.boardId.enum).toEqual([11]);
+    expect(routage.properties.taskId.enum).toEqual([4001]);
   });
 });
 

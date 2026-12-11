@@ -2,6 +2,7 @@
  * Textes de Tamis : la raison (seul texte libre du modèle, SEC-10) et
  * l'encadrement des données non fiables remises au modèle (SEC-09).
  */
+import { describe, expect, it } from "vitest";
 import {
   BALISE_DONNEES,
   contientContenuActif,
@@ -12,7 +13,7 @@ import {
   RAISON_PAR_DEFAUT,
   requeteDoublons,
   tronquer,
-} from "./texte.js";
+} from "../../src/tamis/texte.ts";
 
 describe("nettoyerRaison", () => {
   it("garde une phrase simple intacte", () => {
