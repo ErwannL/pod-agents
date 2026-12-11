@@ -1,7 +1,7 @@
 /** Comportement des outils de lecture et de propose_plan contre le faux Orqea. */
 import { describe, expect, it } from "vitest";
-import type { PlanProposal } from "../../../packages/tools/src/maestro/index.js";
-import { callTool, forModel, inDays, NOW, seedTwoUsers } from "./support/harness.js";
+import type { PlanProposal } from "../../../packages/tools/src/maestro/index.ts";
+import { callTool, forModel, inDays, NOW, seedTwoUsers } from "./support/harness.ts";
 
 describe("list_board_tasks", () => {
   it("résume les cartes sans description longue ni adresse", async () => {

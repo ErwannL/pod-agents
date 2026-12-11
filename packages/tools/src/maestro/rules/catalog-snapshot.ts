@@ -3,7 +3,7 @@
  * seule. Sert à décrire l'outil au modèle (description stable) et de secours si le catalogue
  * vivant ne peut pas être lu. La validation utilise le catalogue vivant dès qu'il est lisible.
  */
-import type { RulesCatalog } from "./catalog.js";
+import type { RulesCatalog } from "./catalog.ts";
 
 export const RULES_CATALOG_SNAPSHOT: RulesCatalog = {
   "triggers": [

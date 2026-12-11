@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { LIMITS } from "../limits.js";
-import { ARCHIVE_LIST_REF, assertBulkLimits, compilePlan } from "./compile.js";
-import type { BulkBody, Change, CompiledStep, PlanRow } from "./types.js";
+import { LIMITS } from "../../../../packages/tools/src/maestro/limits.ts";
+import { ARCHIVE_LIST_REF, assertBulkLimits, compilePlan } from "../../../../packages/tools/src/maestro/plan/compile.ts";
+import type { BulkBody, Change, CompiledStep, PlanRow } from "../../../../packages/tools/src/maestro/plan/types.ts";
 
 const CTX = { boardId: 1, archiveList: { id: 13 }, archiveListTitle: "Archives" } as const;
 

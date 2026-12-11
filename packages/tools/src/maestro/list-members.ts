@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { failureFromError, isFailure, openBoard, parseMembers, type MemberInfo } from "./board-data.js";
-import { defineMaestroTool, type ToolFailure } from "./ports.js";
-import { ROUTES } from "./routes.js";
+import { failureFromError, isFailure, openBoard, parseMembers, type MemberInfo } from "./board-data.ts";
+import { defineMaestroTool, type ToolFailure } from "./ports.ts";
+import { ROUTES } from "./routes.ts";
 
 export const listMembersSchema = z
   .object({

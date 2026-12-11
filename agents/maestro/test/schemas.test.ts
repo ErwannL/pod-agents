@@ -6,9 +6,9 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import agent from "../agent.js";
-import { maestroTools } from "../src/socle.js";
-import { callTool, seedTwoUsers } from "./support/harness.js";
+import agent from "../agent.ts";
+import { maestroTools } from "../src/socle.ts";
+import { callTool, seedTwoUsers } from "./support/harness.ts";
 
 /** Noms de propriétés interdits dans un schéma d'outil (identité d'exécution, propriétaire, secrets). */
 const FORBIDDEN = /(^|_)(user|owner)(_?ids?)?$|^(user|owner|boardOwner)Ids?$|token|password|secret|api_?key|session|e?mail/i;

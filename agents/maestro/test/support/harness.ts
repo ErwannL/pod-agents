@@ -2,8 +2,8 @@
  * Outillage commun des tests sans modèle : appel direct d'un outil Maestro avec le jeton d'un
  * utilisateur, contre le faux Orqea, comme le ferait la passerelle.
  */
-import { createOrqeaReader, maestroTools, type SocleToolResult, type UserContext } from "../../src/socle.js";
-import { FakeOrqea } from "./fake-orqea.js";
+import { createOrqeaReader, maestroTools, type SocleToolResult } from "../../src/socle.ts";
+import { FakeOrqea } from "./fake-orqea.ts";
 
 export const NOW = new Date("2026-12-10T09:00:00.000Z");
 export const BASE_URL = "http://orqea.test";
@@ -19,7 +19,6 @@ let idCounter = 0;
 
 export function runtimeFor(fake: FakeOrqea, token: string) {
   return {
-    user: {} as UserContext,
     orqea: createOrqeaReader({ baseUrl: BASE_URL, token, fetch: fake.fetch }),
     now: () => NOW,
     newId: () => `prop-${++idCounter}`,

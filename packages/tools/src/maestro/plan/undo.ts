@@ -10,12 +10,12 @@
  * titre. Non rétablis (signalés dans la vue de plan) : éléments de checklist ajoutés, cartes
  * créées (archivées, pas supprimées), liste d'archives créée, effets des règles du board.
  */
-import type { CardState } from "../board-data.js";
-import { LIMITS } from "../limits.js";
-import { WRITE_ROUTES } from "../routes.js";
-import { ARCHIVE_LIST_REF, groupBulk, groupMoves } from "./compile.js";
-import { applyChange, sameInstant } from "./simulate.js";
-import type { BulkOperation, CompiledStep, IdOrRef, IrreversiblePart, PlanContext, PlanRow, UndoPlan } from "./types.js";
+import type { CardState } from "../board-data.ts";
+import { LIMITS } from "../limits.ts";
+import { WRITE_ROUTES } from "../routes.ts";
+import { ARCHIVE_LIST_REF, groupBulk, groupMoves } from "./compile.ts";
+import { applyChange, sameInstant } from "./simulate.ts";
+import type { BulkOperation, CompiledStep, IdOrRef, IrreversiblePart, PlanContext, PlanRow, UndoPlan } from "./types.ts";
 
 export const UNDO_ARCHIVE_LIST_REF = "undo-archive-list";
 

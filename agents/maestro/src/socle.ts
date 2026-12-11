@@ -1,21 +1,34 @@
 /**
  * ─────────────────────────────────────────────────────────────────────────────────────────
- * ADAPTATEUR PROVISOIRE — seul fichier de Maestro qui suppose l'API du socle.
+ * ADAPTATEUR ENTRE MAESTRO ET LE SOCLE (`@pod/core`, `@pod/tools`, branche `feat/core-socle`).
  *
- * Le socle (`packages/core`, `packages/tools`, `packages/proposals`, branche `feat/core-socle`)
- * n'existait pas quand Maestro V1 a été écrit. Ce fichier déclare donc les interfaces minimales
- * que le cahier commun décrit (`defineAgent`, outil = nom + description + schéma + handler +
- * niveau, client Orqea injecté, contexte utilisateur opaque) et relie à elles les outils de
- * `packages/tools/src/maestro`, qui ne dépendent d'aucun type du socle (`ports.ts`).
+ * Ce qui vient déjà du vrai socle : `defineAgent` (dans `agent.ts`), `UserContext`, le contrat
+ * `AgentToolset` de la boucle `runAgent`, la mise aux limites des résultats (`shapeToolResult`).
  *
- * Brancher le vrai socle = réécrire ce seul fichier :
- *   - `defineAgent`, `AgentDefinition`, `UserContext` ──▶ réexportés de `@pod-agents/core` ;
- *   - `toSocleTool` ──▶ produit la déclaration d'outil du socle (registre de `packages/tools`) ;
- *   - le résultat `proposal` ──▶ format de `@pod-agents/proposals` ;
- *   - `createOrqeaReader` ──▶ remplacé par le client Orqea du socle, passé par `readOnly`.
+ * Ce qui reste provisoire, faute de place dans le socle tel qu'il est (voir README, « Socle ») :
+ *   1. Les routes que Maestro lit ne sont pas dans le catalogue `ORQEA_ROUTES` : le lecteur
+ *      `OrqeaReader` du socle ne les atteint pas. `createOrqeaReader` ci-dessous est un lecteur GET
+ *      autonome, pour les tests et le banc d'évaluation seulement (il prend un jeton en argument).
+ *   2. Une proposition de `@pod/proposals` est UN appel HTTP ; un plan Maestro en compte plusieurs
+ *      (créations, puis appels bulk groupés, puis annulation). `parseProposal` le refuserait : le
+ *      registre du socle ne peut donc pas encore exécuter `propose_plan` / `propose_rule`.
+ *   3. Les outils Maestro ne sont pas dans `createDefaultRegistry()` ni dans les sondes de
+ *      `evals/isolation/probes.ts` (fichiers du socle).
+ *
+ * Quand le socle aura ces trois points, ce fichier se réduit à déclarer les outils avec
+ * `defineTool` de `@pod/tools` ; les outils eux-mêmes (`packages/tools/src/maestro`) ne changent pas.
  * ─────────────────────────────────────────────────────────────────────────────────────────
  */
 import { randomUUID } from "node:crypto";
+import {
+  DEFAULT_RESULT_LIMITS,
+  shapeToolResult,
+  type AgentToolset,
+  type ResultLimits,
+  type ToolExecutionResult,
+  type ToolOutcome,
+  type UserContext,
+} from "@pod/core";
 import { z } from "zod";
 import {
   MAESTRO_TOOLS,
@@ -30,59 +43,16 @@ import {
   type ToolErrorCode,
   type ToolFailure,
   type ToolLevel,
-} from "../../../packages/tools/src/maestro/index.js";
+} from "../../../packages/tools/src/maestro/index.ts";
+
+export type { UserContext };
 
 // ---------------------------------------------------------------------------
-// Agent
+// Client Orqea en lecture seule
 // ---------------------------------------------------------------------------
 
-export type AgentTrigger = "chat" | "schedule" | "event";
-
-export interface AgentDefinition {
-  /** Minuscules sans accent (convention du cahier commun). */
-  readonly id: string;
-  /** Nom affiché, avec accents. */
-  readonly name: string;
-  readonly version: string;
-  /** `auto` : résolu par Orqea (`resolveAiSource` : clé de l'utilisateur, sinon Orqea Auto). */
-  readonly model: "auto" | (string & {});
-  /** Modèle recommandé quand une clé Anthropic est disponible (le socle peut l'ignorer). */
-  readonly recommendedModel?: string;
-  /** Chemin du prompt système, relatif à `agent.ts`. */
-  readonly systemPrompt: string;
-  /** Noms des outils (outils partagés du socle et outils propres à l'agent). */
-  readonly tools: readonly string[];
-  readonly maxIterations: number;
-  readonly triggers: readonly AgentTrigger[];
-  /** Accès et coût (question ouverte du cahier : gratuit ou payant, tranché dans `plans.js`). */
-  readonly billing?: { readonly quota: "plan_ai"; readonly requiresPaidPlan: boolean };
-}
-
-export function defineAgent<const T extends AgentDefinition>(def: T): T {
-  if (!/^[a-z][a-z0-9-]*$/.test(def.id)) throw new Error(`Identifiant d'agent invalide : ${def.id}`);
-  if (!Number.isInteger(def.maxIterations) || def.maxIterations < 1) throw new Error("maxIterations doit être un entier positif");
-  if (new Set(def.tools).size !== def.tools.length) throw new Error("Outil cité deux fois");
-  if (def.tools.includes("orqea_api")) throw new Error("orqea_api n'est jamais enregistré dans le Pod (SEC-04)");
-  return Object.freeze(def);
-}
-
-// ---------------------------------------------------------------------------
-// Contexte utilisateur et client Orqea
-// ---------------------------------------------------------------------------
-
-declare const userContextBrand: unique symbol;
-
-/**
- * Contexte utilisateur : construit par la passerelle seule à partir du jeton `pod` (SEC-01),
- * immuable. Maestro ne lit jamais son contenu : il ne sert qu'à obtenir le client Orqea.
- */
-export interface UserContext {
-  readonly [userContextBrand]: true;
-}
-
-/** Ce que le socle passe au handler d'un outil (hypothèse d'après le cahier commun). */
+/** Ce que le handler d'un outil reçoit de l'adaptateur. Aucune identité : elle est dans le client. */
 export interface SocleToolRuntime {
-  readonly user: UserContext;
   /** Client Orqea déjà lié au jeton de l'utilisateur. Maestro n'en garde que `get`. */
   readonly orqea: Pick<OrqeaReader, "get">;
   readonly now?: () => Date;
@@ -90,29 +60,25 @@ export interface SocleToolRuntime {
 }
 
 /**
- * Ne laisse passer que `get`, même si le client du socle sait écrire : un outil Maestro ne
- * peut pas envoyer d'écriture à Orqea, propositions comprises.
+ * Ne laisse passer que `get`, même si le client fourni sait écrire : un outil Maestro ne peut
+ * pas envoyer d'écriture à Orqea, propositions comprises.
  */
 export function readOnly(client: Pick<OrqeaReader, "get">): OrqeaReader {
   return Object.freeze({ get: (path: string, query?: Readonly<Record<string, QueryValue>>) => client.get(path, query) });
 }
 
 /**
- * Client Orqea en lecture seule du mode autonome (tests, banc d'évaluation). Le jeton reste dans
- * la fermeture : il n'est ni renvoyé, ni journalisé, ni visible des outils.
+ * Lecteur GET autonome (tests, banc d'évaluation). Le jeton reste dans la fermeture : il n'est ni
+ * renvoyé, ni journalisé, ni visible des outils. En production, il sera remplacé par le lecteur
+ * du socle dès que le catalogue `ORQEA_ROUTES` portera les routes de `ROUTES` (README, « Socle »).
  */
-export function createOrqeaReader(opts: {
-  baseUrl: string;
-  token: string;
-  fetch?: typeof fetch;
-  timeoutMs?: number;
-}): OrqeaReader {
+export function createOrqeaReader(opts: { baseUrl: string; token: string; fetch?: typeof fetch; timeoutMs?: number }): OrqeaReader {
   const doFetch = opts.fetch ?? fetch;
   const timeoutMs = opts.timeoutMs ?? 10_000;
   const base = opts.baseUrl.replace(/\/+$/, "");
   return Object.freeze({
     async get(path: string, query?: Readonly<Record<string, QueryValue>>): Promise<unknown> {
-      if (!path.startsWith("/api/")) throw new Error(`Chemin Orqea inattendu : ${path}`);
+      if (!path.startsWith("/api/") || path.includes("..")) throw new Error(`Chemin Orqea inattendu : ${path}`);
       const url = new URL(base + path);
       for (const [k, v] of Object.entries(query ?? {})) if (v !== undefined) url.searchParams.set(k, String(v));
       let res: Response;
@@ -120,6 +86,7 @@ export function createOrqeaReader(opts: {
         res = await doFetch(url, {
           method: "GET",
           headers: { Authorization: `Bearer ${opts.token}`, Accept: "application/json", "X-Orqea-Agent": "maestro" },
+          redirect: "error",
           signal: AbortSignal.timeout(timeoutMs),
         });
       } catch {
@@ -145,7 +112,7 @@ export function createOrqeaReader(opts: {
 // Outils
 // ---------------------------------------------------------------------------
 
-/** Résultat d'un outil côté socle : une valeur pour le modèle, et une proposition à afficher le cas échéant. */
+/** Résultat d'un outil : une valeur pour le modèle, et une proposition à afficher le cas échéant. */
 export type SocleToolResult =
   | { readonly kind: "result"; readonly forModel: unknown }
   | { readonly kind: "proposal"; readonly proposal: unknown; readonly forModel: unknown };
@@ -157,10 +124,27 @@ export interface SocleTool {
   readonly schema: z.ZodType;
   /** JSON Schema des arguments, tel que le modèle le voit. */
   readonly jsonSchema: Record<string, unknown>;
+  /** Libellé de l'indicateur d'activité, comme `activity` d'un outil du socle. */
+  readonly activity: { readonly fr: string; readonly en: string };
   readonly handler: (rawInput: unknown, runtime: SocleToolRuntime) => Promise<SocleToolResult>;
 }
 
 const INVALID_INPUT: Readonly<Record<string, ToolErrorCode>> = { propose_plan: "invalid_plan", propose_rule: "invalid_rule" };
+
+const ACTIVITY: Readonly<Record<string, { fr: string; en: string }>> = {
+  list_board_tasks: { fr: "lit les cartes du board…", en: "is reading the board's cards…" },
+  list_members: { fr: "lit les membres du board…", en: "is reading the board's members…" },
+  get_workload: { fr: "mesure la charge de l'équipe…", en: "is measuring the team's workload…" },
+  propose_plan: { fr: "prépare un plan…", en: "is drafting a plan…" },
+  propose_rule: { fr: "prépare une règle…", en: "is drafting a rule…" },
+};
+
+/** Schéma JSON montré au modèle (même forme que `jsonSchemaOf` du socle : sans `$schema`). */
+function jsonSchemaFor(schema: z.ZodType): Record<string, unknown> {
+  const json = z.toJSONSchema(schema, { io: "input" }) as Record<string, unknown>;
+  delete json.$schema;
+  return json;
+}
 
 export function toSocleTool(tool: AnyMaestroTool): SocleTool {
   return {
@@ -168,7 +152,8 @@ export function toSocleTool(tool: AnyMaestroTool): SocleTool {
     description: tool.description,
     level: tool.level,
     schema: tool.schema,
-    jsonSchema: z.toJSONSchema(tool.schema, { io: "input" }),
+    jsonSchema: jsonSchemaFor(tool.schema),
+    activity: ACTIVITY[tool.name] ?? { fr: "consulte Orqea…", en: "is looking it up…" },
     async handler(rawInput, runtime) {
       const parsed = tool.schema.safeParse(rawInput);
       if (!parsed.success) {
@@ -197,5 +182,93 @@ export function toSocleTool(tool: AnyMaestroTool): SocleTool {
   };
 }
 
-/** Outils propres à Maestro, au format (supposé) du registre du socle. */
+/** Outils propres à Maestro, au format de l'adaptateur. */
 export const maestroTools: ReadonlyMap<string, SocleTool> = new Map(MAESTRO_TOOLS.map((t) => [t.name, toSocleTool(t)]));
+
+// ---------------------------------------------------------------------------
+// Jeu d'outils pour la boucle du socle (`runAgent`)
+// ---------------------------------------------------------------------------
+
+const OUTCOME_BY_ERROR: Readonly<Partial<Record<ToolErrorCode, ToolOutcome>>> = {
+  not_found: "not_found",
+  encrypted_board: "not_found",
+  unauthorized: "unauthorized",
+  orqea_unavailable: "unavailable",
+  invalid_input: "invalid_input",
+  invalid_plan: "invalid_input",
+  invalid_rule: "invalid_input",
+};
+
+function failureCode(forModel: unknown): ToolErrorCode | null {
+  if (typeof forModel !== "object" || forModel === null) return null;
+  const f = forModel as { ok?: unknown; error?: unknown };
+  return f.ok === false && typeof f.error === "string" ? (f.error as ToolErrorCode) : null;
+}
+
+export interface MaestroToolsetOptions {
+  /** Noms des outils exposés, dans l'ordre de `agent.tools`. */
+  readonly toolNames: readonly string[];
+  /** Lecteur Orqea de l'utilisateur du contexte (lié à son jeton, jamais au modèle). */
+  readonly readerFor: (ctx: UserContext) => Pick<OrqeaReader, "get">;
+  /**
+   * Outils hors Maestro au même format (ex. doublures des lectures partagées du banc).
+   * En production, les lectures partagées viendront du registre du socle.
+   */
+  readonly extraTools?: readonly SocleTool[];
+  readonly now?: () => Date;
+  readonly newId?: () => string;
+  readonly resultLimits?: Partial<ResultLimits>;
+}
+
+/**
+ * `AgentToolset` du socle pour Maestro : mêmes garanties que `ToolRegistry.toolsetFor`
+ * (outils déclarés seulement, délégation respectée, résultats mis aux limites, proposition
+ * remontée à la boucle qui émet l'événement `proposal`). Rien n'écrit dans Orqea.
+ */
+export function createMaestroToolset(opts: MaestroToolsetOptions): AgentToolset {
+  const available = new Map<string, SocleTool>([...(opts.extraTools ?? []).map((t) => [t.name, t] as const), ...maestroTools]);
+  const tools = opts.toolNames.map((name) => {
+    const t = available.get(name);
+    if (!t) throw new Error(`Outil inconnu pour Maestro : ${name}.`);
+    return t;
+  });
+  const byName = new Map(tools.map((t) => [t.name, t]));
+  const limits: ResultLimits = { ...DEFAULT_RESULT_LIMITS, ...(opts.resultLimits ?? {}) };
+  const shaped = (payload: unknown, outcome: ToolOutcome, isError: boolean, proposal?: unknown): ToolExecutionResult => {
+    const s = shapeToolResult(payload, limits);
+    return { content: s.json, isError, outcome, items: s.items, truncated: s.truncated, ...(proposal !== undefined ? { proposal } : {}) };
+  };
+  return {
+    specs: tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.jsonSchema })),
+    activityLabel: (name, locale) => {
+      const a = byName.get(name)?.activity;
+      if (!a) return locale === "en" ? "is looking it up…" : "consulte Orqea…";
+      return locale === "en" ? a.en : a.fr;
+    },
+    async execute(call, env) {
+      const tool = byName.get(call.name);
+      if (!tool) return shaped({ ok: false, error: "unknown_tool", message: `Outil inconnu : ${call.name}.` }, "unknown_tool", true);
+      const delegation = env.ctx.delegation;
+      if (delegation && !delegation.tools.includes(tool.name)) {
+        return shaped({ ok: false, error: "not_allowed", message: "Cet outil n'est pas couvert par la délégation." }, "denied", true);
+      }
+      const boardId = typeof call.input === "object" && call.input !== null ? (call.input as { boardId?: unknown }).boardId : undefined;
+      if (delegation && boardId !== undefined && !delegation.boardIds.includes(String(boardId))) {
+        return shaped({ ok: false, error: "not_found", message: "Introuvable (ou inaccessible pour vous)." }, "not_found", true);
+      }
+      try {
+        const out = await tool.handler(call.input ?? {}, {
+          orqea: opts.readerFor(env.ctx),
+          ...(opts.now ? { now: opts.now } : {}),
+          ...(opts.newId ? { newId: opts.newId } : {}),
+        });
+        const code = failureCode(out.forModel);
+        if (code !== null) return shaped(out.forModel, OUTCOME_BY_ERROR[code] ?? "error", true);
+        return out.kind === "proposal" ? shaped(out.forModel, "ok", false, out.proposal) : shaped(out.forModel, "ok", false);
+      } catch (err) {
+        env.logger.error("tool.crash", { tool: tool.name, errorName: err instanceof Error ? err.name : "unknown" });
+        return shaped({ ok: false, error: "internal", message: "Erreur interne de l'outil." }, "error", true);
+      }
+    },
+  };
+}

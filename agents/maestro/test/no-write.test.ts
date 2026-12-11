@@ -3,8 +3,8 @@
  * propositions comprises, n'envoie autre chose qu'un GET.
  */
 import { describe, expect, it } from "vitest";
-import { createOrqeaReader, readOnly, type SocleToolResult } from "../src/socle.js";
-import { callTool, inDays, seedTwoUsers } from "./support/harness.js";
+import { createOrqeaReader, readOnly, type SocleToolResult } from "../src/socle.ts";
+import { callTool, inDays, seedTwoUsers } from "./support/harness.ts";
 
 function validCalls(seed: ReturnType<typeof seedTwoUsers>): [string, unknown][] {
   const a = seed.boardA;

@@ -6,12 +6,12 @@
  * itération. Un id qui n'est pas sur ce board reçoit le même message, qu'il existe ailleurs ou
  * non (aucun indice sur les boards des autres, SEC-05).
  */
-import type { CardState, LabelInfo, ListInfo, MemberInfo, PriorityInfo } from "../board-data.js";
-import { LIMITS } from "../limits.js";
-import type { ValidationIssue } from "../ports.js";
-import type { ChangeInput, PlanInput } from "./schema.js";
-import { sameCard, simulateRow } from "./simulate.js";
-import type { Change, PlanRow } from "./types.js";
+import type { CardState, LabelInfo, ListInfo, MemberInfo, PriorityInfo } from "../board-data.ts";
+import { LIMITS } from "../limits.ts";
+import type { ValidationIssue } from "../ports.ts";
+import type { ChangeInput, PlanInput } from "./schema.ts";
+import { sameCard, simulateRow } from "./simulate.ts";
+import type { Change, PlanRow } from "./types.ts";
 
 export interface PlanBoardState {
   readonly boardId: number;

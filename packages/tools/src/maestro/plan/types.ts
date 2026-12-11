@@ -8,7 +8,7 @@
  * exception près : les personnes s'appellent `member_ids` (et non `user_ids`) côté modèle, pour
  * qu'aucun argument d'outil ne ressemble à une identité d'exécution. Le compilateur traduit.
  */
-import type { CardState } from "../board-data.js";
+import type { CardState } from "../board-data.ts";
 
 export type Placement = "top" | "bottom";
 

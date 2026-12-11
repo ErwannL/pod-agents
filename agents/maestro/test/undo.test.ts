@@ -4,10 +4,10 @@
  * (archivées) et liste d'archives créée.
  */
 import { describe, expect, it } from "vitest";
-import { compileSelection, type PlanProposal } from "../../../packages/tools/src/maestro/index.js";
-import type { FakeCard, FakeOrqea } from "./support/fake-orqea.js";
-import { executeSteps } from "./support/front-executor.js";
-import { callTool, inDays, seedTwoUsers } from "./support/harness.js";
+import { compileSelection, type PlanProposal } from "../../../packages/tools/src/maestro/index.ts";
+import type { FakeCard, FakeOrqea } from "./support/fake-orqea.ts";
+import { executeSteps } from "./support/front-executor.ts";
+import { callTool, inDays, seedTwoUsers } from "./support/harness.ts";
 
 type Seed = ReturnType<typeof seedTwoUsers>;
 

@@ -12,9 +12,9 @@
  *
  * Chaque appel bulk respecte 200 cartes et 20 opérations au plus (`POST /api/cards/bulk`).
  */
-import { LIMITS } from "../limits.js";
-import { WRITE_ROUTES } from "../routes.js";
-import type { BulkOperation, Change, CompiledStep, CreateCardBody, IdOrRef, PlanRow } from "./types.js";
+import { LIMITS } from "../limits.ts";
+import { WRITE_ROUTES } from "../routes.ts";
+import type { BulkOperation, Change, CompiledStep, CreateCardBody, IdOrRef, PlanRow } from "./types.ts";
 
 export const ARCHIVE_LIST_REF = "archive-list";
 

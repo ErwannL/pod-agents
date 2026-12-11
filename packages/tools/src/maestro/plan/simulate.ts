@@ -3,8 +3,8 @@
  * (transformations de titre idempotentes, `labels.set` absolu, etc.). Sert à chiffrer
  * l'avant/après, à détecter les lignes sans effet et à calculer l'annulation.
  */
-import type { CardState } from "../board-data.js";
-import type { Change, PlanRow } from "./types.js";
+import type { CardState } from "../board-data.ts";
+import type { Change, PlanRow } from "./types.ts";
 
 const union = (a: readonly number[], b: readonly number[]) => [...a, ...b.filter((x) => !a.includes(x))];
 const minus = (a: readonly number[], b: readonly number[]) => a.filter((x) => !b.includes(x));

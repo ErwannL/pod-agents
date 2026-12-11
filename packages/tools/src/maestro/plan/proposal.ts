@@ -2,13 +2,13 @@
  * La proposition de plan : ce que le front affiche (vue de plan), exécute et sait annuler.
  * Elle est autonome : décocher des lignes se recalcule sans relire le board (`compileSelection`).
  */
-import type { BoardSnapshot, CardState } from "../board-data.js";
-import { LIMITS } from "../limits.js";
-import { compilePlan } from "./compile.js";
-import { addMetrics, boardMetrics, rowDelta } from "./metrics.js";
-import { buildUndo } from "./undo.js";
-import { DEFAULT_ARCHIVE_TITLE, type ValidatedPlan } from "./validate.js";
-import type { Change, CompiledStep, MetricsVector, PlanContext, PlanRow, UndoPlan } from "./types.js";
+import type { BoardSnapshot, CardState } from "../board-data.ts";
+import { LIMITS } from "../limits.ts";
+import { compilePlan } from "./compile.ts";
+import { addMetrics, boardMetrics, rowDelta } from "./metrics.ts";
+import { buildUndo } from "./undo.ts";
+import { DEFAULT_ARCHIVE_TITLE, type ValidatedPlan } from "./validate.ts";
+import type { Change, CompiledStep, MetricsVector, PlanContext, PlanRow, UndoPlan } from "./types.ts";
 
 export const MAESTRO_AGENT_HEADER = "X-Orqea-Agent";
 export const MAESTRO_PROPOSAL_HEADER = "X-Orqea-Agent-Proposal";

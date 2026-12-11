@@ -3,8 +3,8 @@
  * La validation **sémantique** (ids du board, dates, limites…) est dans `validate.ts`.
  */
 import { z } from "zod";
-import { LIMITS } from "../limits.js";
-import type { ValidationIssue } from "../ports.js";
+import { LIMITS } from "../limits.ts";
+import type { ValidationIssue } from "../ports.ts";
 
 const id = () => z.number().int().positive();
 const ids = () => z.array(id()).min(1).max(50);

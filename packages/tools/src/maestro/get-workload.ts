@@ -12,10 +12,10 @@ import {
   parseMembers,
   type BoardSnapshot,
   type MemberInfo,
-} from "./board-data.js";
-import { LIMITS } from "./limits.js";
-import { OrqeaHttpError, defineMaestroTool, type MaestroToolContext, type ToolFailure } from "./ports.js";
-import { ROUTES } from "./routes.js";
+} from "./board-data.ts";
+import { LIMITS } from "./limits.ts";
+import { OrqeaHttpError, defineMaestroTool, type MaestroToolContext, type ToolFailure } from "./ports.ts";
+import { ROUTES } from "./routes.ts";
 
 export const getWorkloadSchema = z
   .object({

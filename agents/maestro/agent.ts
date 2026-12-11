@@ -1,14 +1,16 @@
 // agents/maestro/agent.ts — Maestro, l'agent d'organisation du Pod (cahier : docs/agents/maestro.md).
-import { defineAgent } from "./src/socle.js";
+import { defineAgent } from "@pod/core";
 
 export default defineAgent({
   id: "maestro",
   name: "Maestro",
   version: "1.0.0",
+  description: "Organise le travail : découpe, échéances, charge, priorités, ménage et règles, en plans que vous validez d'un geste.",
   // Résolu par Orqea (clé de l'utilisateur, sinon Orqea Auto). La qualité du plan est tout le
   // produit : avec une clé Anthropic, le meilleur modèle de raisonnement disponible est recommandé.
   model: "auto",
   recommendedModel: "claude-opus-5-5",
+  effort: "high",
   systemPrompt: "./prompt.md",
   tools: [
     // Lecture, outils partagés du socle (packages/tools) : cités par leur nom.
@@ -26,7 +28,11 @@ export default defineAgent({
     "propose_rule",
   ],
   maxIterations: 10,
+  // SEC-16 : un plan complet (lectures, puis un plan de 50 opérations au plus, éventuellement
+  // corrigé une fois) dépasse les 120 s et 150 000 jetons par défaut du socle avec un modèle de
+  // raisonnement. Plafonds relevés, toujours bornés (README, « Décisions »).
+  limits: { maxDurationMs: 240_000, maxTotalTokens: 250_000 },
   triggers: ["chat"],
-  // Question ouverte (README) : par défaut, tout Maestro suit le quota IA du plan, sans plan payant requis.
-  billing: { quota: "plan_ai", requiresPaidPlan: false },
+  // Question ouverte (README) : par défaut, Maestro suit le quota IA du plan (décompté par la
+  // passerelle), sans plan payant requis. Restreindre = renseigner `plans` (ex. ["pro", "team"]).
 });

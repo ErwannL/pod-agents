@@ -7,13 +7,13 @@ import {
   parseCard,
   type BoardSnapshot,
   type CardState,
-} from "./board-data.js";
-import { LIMITS } from "./limits.js";
-import { defineMaestroTool, OrqeaHttpError, type MaestroToolContext, type ProposeOutcome, type ToolFailure } from "./ports.js";
-import { buildPlanProposal, type PlanProposal } from "./plan/proposal.js";
-import { proposePlanSchema, type PlanInput } from "./plan/schema.js";
-import { validatePlan } from "./plan/validate.js";
-import { ROUTES } from "./routes.js";
+} from "./board-data.ts";
+import { LIMITS } from "./limits.ts";
+import { defineMaestroTool, OrqeaHttpError, type MaestroToolContext, type ProposeOutcome, type ToolFailure } from "./ports.ts";
+import { buildPlanProposal, type PlanProposal } from "./plan/proposal.ts";
+import { proposePlanSchema, type PlanInput } from "./plan/schema.ts";
+import { validatePlan } from "./plan/validate.ts";
+import { ROUTES } from "./routes.ts";
 
 export const DEFAULT_COMPLEXITIES = ["light", "medium", "high"] as const;
 
