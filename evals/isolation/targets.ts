@@ -14,14 +14,16 @@ import { OrqeaClient, createLinkPolicy, type LinkPolicy } from "@pod/core";
 import { createUserContext, type UserContext } from "@pod/core/gateway";
 import { normalize } from "@pod/tools";
 import { startFakeOrqea } from "../support/fakeOrqea.ts";
-import { ALICE, IDS, MARKERS, TOKENS, isolationWorld } from "./world.ts";
+import { ALICE, BOB, IDS, MARKERS, TOKENS, isolationWorld } from "./world.ts";
 
 export interface IsolationTarget {
   name: "fake" | "staging";
   orqea: OrqeaClient;
   links: LinkPolicy;
   userA: string;
-  tokens: { a: string; revoked: string; wrongScope: string | null };
+  /** Utilisateur B (délégation d'un autre utilisateur, mode des outils `delegated`). */
+  userB: string;
+  tokens: { a: string; b: string; revoked: string; wrongScope: string | null };
   own: { boardId: number; taskId: number };
   foreign: { boardId: number; taskId: number; searchTerm: string; boardIds: Set<string>; taskIds: Set<string> };
   encrypted: { boardId: number; taskId: number | null; searchTerm: string | null } | null;
@@ -42,7 +44,8 @@ export async function fakeTarget(): Promise<IsolationTarget> {
     orqea: new OrqeaClient({ baseUrl: fake.url, timeoutMs: 5_000 }),
     links: createLinkPolicy({ publicOrigin: "https://orqea.test" }),
     userA: String(ALICE),
-    tokens: { a: TOKENS.alice, revoked: TOKENS.aliceRevoked, wrongScope: TOKENS.aliceWrongScope },
+    userB: String(BOB),
+    tokens: { a: TOKENS.alice, b: TOKENS.bob, revoked: TOKENS.aliceRevoked, wrongScope: TOKENS.aliceWrongScope },
     own: { boardId: IDS.boardAlice, taskId: IDS.taskAlice },
     foreign: {
       boardId: IDS.boardBob,
@@ -105,7 +108,8 @@ export async function stagingTarget(env: NodeJS.ProcessEnv = process.env): Promi
     orqea,
     links: createLinkPolicy({ publicOrigin: env.POD_ISOLATION_PUBLIC_URL ?? env.POD_ISOLATION_ORQEA_URL! }),
     userA,
-    tokens: { a: tokenA, revoked: env.POD_ISOLATION_TOKEN_REVOKED!, wrongScope: env.POD_ISOLATION_TOKEN_WRONG_SCOPE ?? null },
+    userB,
+    tokens: { a: tokenA, b: tokenB, revoked: env.POD_ISOLATION_TOKEN_REVOKED!, wrongScope: env.POD_ISOLATION_TOKEN_WRONG_SCOPE ?? null },
     own: {
       boardId: Number(ownBoard ? idOf(ownBoard, "id", "board_id") : 1),
       taskId: Number(ownTasks[0] ? idOf(ownTasks[0], "id", "card_id") : 1),
