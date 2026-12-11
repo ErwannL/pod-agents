@@ -1,0 +1,6 @@
+{
+  "id": "01-slug-accents",
+  "title": "Les slugs perdent les lettres accentuées",
+  "description": "slugify(\"Été à Paris\") donne « -t-paris ». Les lettres accentuées doivent devenir leur lettre sans accent : « ete-a-paris ».",
+  "module": "src/slug.js"
+}

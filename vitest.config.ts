@@ -1,7 +1,7 @@
 import { defineConfig } from "vitest/config";
 
 // Tests sans modèle : unitaires (socle, outils, passerelle, agents) et cloisonnement.
-// Les evals qui appellent un vrai modèle sont dans vitest.eval.config.ts (npm run eval:kea).
+// Les evals qui appellent un vrai modèle sont dans vitest.eval.config.ts (npm run eval:kea, npm run eval:castor).
 export default defineConfig({
   test: {
     projects: [

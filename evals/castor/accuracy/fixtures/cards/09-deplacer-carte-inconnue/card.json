@@ -1,0 +1,6 @@
+{
+  "id": "09-deplacer-carte-inconnue",
+  "title": "moveCard ignore silencieusement une carte inconnue",
+  "description": "moveCard(cards, cardId, list) ne dit rien quand aucune carte n'a cet identifiant. Il doit lever une erreur « Carte introuvable : <id> ».",
+  "module": "src/cards.js"
+}

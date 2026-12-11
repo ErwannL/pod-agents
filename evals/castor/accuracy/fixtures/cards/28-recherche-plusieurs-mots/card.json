@@ -1,0 +1,6 @@
+{
+  "id": "28-recherche-plusieurs-mots",
+  "title": "Rechercher plusieurs mots",
+  "description": "searchCards(cards, \"CSV Export\") ne trouve pas « Export CSV des commandes ». Une carte doit correspondre si son titre contient tous les mots de la requête, dans n'importe quel ordre.",
+  "module": "src/search.js"
+}

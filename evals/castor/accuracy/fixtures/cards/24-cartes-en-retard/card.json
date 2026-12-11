@@ -1,0 +1,6 @@
+{
+  "id": "24-cartes-en-retard",
+  "title": "Compter les cartes en retard",
+  "description": "Ajouter overdueCount(cards, now) dans src/stats.js : nombre de cartes dont l'échéance est passée et qui ne sont pas terminées.",
+  "module": "src/stats.js"
+}

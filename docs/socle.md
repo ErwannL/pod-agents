@@ -32,6 +32,7 @@ Node 22.18 ou plus exécute le TypeScript directement : il n'y a pas d'étape de
 | `npm run test:isolation` | Cloisonnement seul (ce que la CI rend bloquant) |
 | `npm run check` | Les trois à la suite |
 | `npm run eval:kea` | Evals de Kéa avec un vrai modèle (`evals/kea/*.eval.ts`), sautées sans clé |
+| `npm run eval:castor` | Evals de Castor avec un vrai modèle (`evals/castor/castor.eval.ts`), sautées sans clé |
 | `npm start` | Démarre la passerelle (`gateway/src/main.ts`) |
 
 Après un échec, relancer seulement ce qui a échoué : `npx vitest run chemin/du/test.ts -t "nom du test"`.
@@ -72,6 +73,13 @@ défaut), `dailyLimit` (30 messages par jour et par utilisateur par défaut, sur
 `POD_DAILY_LIMIT_<ID>`), `plans` (plans Orqea qui y ont accès ; absent = tous), `limits` (plafonds de
 l'exécution), `resultLimits` (garde-fous des résultats d'outils).
 
+Pour un agent différé (voir « Exécutions différées » plus bas) : `toolsByTrigger` (`{ schedule?: [...],
+event?: [...] }`, outils de ce déclencheur, qui **remplacent** `tools` pour lui ; `tools` reste la liste du
+`chat`) et `runDeferred` (traitement propre à l'agent, sinon la boucle par défaut). `defineAgent` refuse une
+clé autre que `schedule`/`event`, un déclencheur absent de `triggers`, une liste vide, et `runDeferred`
+sans déclencheur différé. `toolsFor(agent, trigger)` rend la liste effective ; la passerelle vérifie au
+démarrage tous les outils de l'agent (`allToolsOf`).
+
 ## Déclarer un outil
 
 Un outil vit dans `packages/tools/src/` (`read.ts` pour une lecture partagée, ou un fichier à lui) :
@@ -106,6 +114,11 @@ Ce que le registre impose par le code :
   vous) »), jamais `forbidden` ; un jeton révoqué arrête l'exécution ; une erreur métier se lève avec
   `ToolError(code, message, outcome)` (ex. board chiffré : `outcome: "denied"`) ;
 - sous délégation (SEC-14), seuls les outils et boards délégués passent.
+  Le registre ne voit que le `boardId` de l'entrée : un outil qui reçoit un `taskId` vérifie lui-même que
+  la carte est sur un board délégué. `get_task` le fait : en `schedule`/`event`, une carte hors des boards
+  de la délégation rend `not_found` (SEC-05), comme une carte inexistante. Les lectures sans board
+  (`list_my_tasks`, `list_boards`, `search_tasks` sans `boardId`, `list_notifications`, `get_timer`) ne sont
+  pas encore filtrées par la délégation : ne les mettre dans un déclencheur différé qu'après l'avoir fait.
 
 Règles de contenu : passer chaque réponse par une liste blanche de champs (`normalize.ts`), écarter et
 compter les boards chiffrés (`isEncrypted`, note « N boards chiffrés ne sont pas consultés »), ne jamais
@@ -172,6 +185,21 @@ checklist `{ total, done }`).
 | `getRulesCatalog` | `GET /api/mcp/rules/catalog` (Maestro) | à créer | `GET /api/rules/catalog` |
 | `consumeAiExecution` | `POST /api/pod/ai-executions` | à créer | — (même règle que `/api/assistant/chat` : fonctionnalité `aiAgents` + quota mensuel) |
 | `getAiSource` | `GET /api/pod/ai-source` | à créer | — |
+| `redeemDelegation` | `POST /api/pod/delegations/:delegationId/token` (service) | à créer | — |
+| `stopDelegation` | `POST /api/pod/delegations/:delegationId/stop` (service) | à créer | — |
+| `castor*` | `/api/mcp/castor/…`, `POST /api/agent-runs/:runId/push-ci-fix` | à créer | — (contrat : [`agents/castor-contrat-orqea.md`](agents/castor-contrat-orqea.md)) |
+
+Les deux dernières sont des **routes de service** (`service: true`) : la passerelle seule les appelle, avec
+le secret `ORQEA_POD_SERVICE_SECRET` (`OrqeaClient.serviceRequest`), jamais avec un jeton d'utilisateur ;
+`request()` les refuse. Contrat attendu :
+
+- `redeemDelegation`, corps `{ agentId }` → 200 `{ token, delegation: { id, agentId, userId?, boardIds,
+  listId?, tools, writesWithoutConfirmation, options? } }` : un jeton `pod` **délégué** (même portée, lié à
+  la délégation, révoqué avec elle) et la délégation telle qu'enregistrée ; 404 inconnue ; 410
+  `DELEGATION_REVOKED` ou `DELEGATION_EXPIRED`. `options` : réglages de l'agent saisis à l'écran de
+  délégation (clés préfixées par l'id de l'agent, valeurs scalaires).
+- `stopDelegation`, corps `{ agentId, reason }` (code court) → 204 : le Pod demande d'arrêter la
+  programmation (accès perdu, réglage invalide) ; Orqea prévient l'utilisateur.
 
 ## Exécutions différées, délégation et écritures sans clic
 
@@ -181,17 +209,101 @@ Pour les agents qui agissent sans l'utilisateur (Écho programmé, Tamis) :
   `POST /agents/:agentId/runs` avec le secret de service `POD_RUNS_SECRET` et le corps
   `{ trigger, delegationId, idempotencyKey, event? }`. `event` est exigé pour `trigger: "event"` et
   refusé sinon ; c'est un objet strict de faits typés (`runEventSchema` de `@pod/gateway`) :
-  `{ type, boardId, listId?, cardId?, revision?, actor?, source? }`, jamais le contenu d'une carte.
+  `{ type, boardId, listId?, cardId?, ciRunId?, revision?, actor?, source? }`, jamais le contenu
+  d'une carte (`ciRunId` : l'exécution de CI d'un `ci_run.failed`, pour Castor).
 - **Délégation** (`UserContext.delegation`, SEC-14) : `{ id, agentId, boardIds, listId?, tools,
-  writesWithoutConfirmation }`, fournie par la passerelle à partir d'Orqea, jamais par le modèle. Sous
-  délégation, un outil absent de `tools` est refusé (`denied`) et un `boardId` hors de `boardIds` rend
-  `not_found`.
+  writesWithoutConfirmation, repo?, branchPattern? }`, fournie par la passerelle à partir d'Orqea,
+  jamais par le modèle. Sous délégation, un outil absent de `tools` est refusé (`denied`) et un
+  `boardId` hors de `boardIds` rend `not_found`. `repo` (`propriétaire/nom`) et `branchPattern`
+  (ex. `agent/*`) sont facultatifs : ils bornent une délégation qui touche au code (Castor) ; l'outil
+  qui écrit les vérifie, et Orqea les revérifie.
 - **Niveau `delegated`** : la seule écriture que le Pod fait lui-même. Le registre la refuse (`denied`)
   en `chat`, sans délégation, ou si l'outil n'est pas dans `writesWithoutConfirmation`. Son handler
   reçoit alors `tc.writer.post(route, params, body)`, limité aux routes du catalogue marquées
   `delegatedWrite: true` (POST, `tool: false`). Un outil `read` ou `propose` ne reçoit jamais d'écrivain.
-  Aucune route n'est marquée `delegatedWrite` aujourd'hui : l'agent qui en a besoin l'ajoute, avec la
+  Routes marquées `delegatedWrite` aujourd'hui : `depositReportCard` et `notifyAuthor` (dépôt du rapport
+  programmé d'Écho V3, contrat dans [`agents/echo-orqea-contract.md`](agents/echo-orqea-contract.md)),
+  `addTaskLabel`, `setTaskPriority` et `moveTask` (`apply_triage` de Tamis V2) et `castorPushCiFix` (réparation
+  de CI de Castor V3). Toutes sont à créer dans Orqea. Un autre agent qui en a besoin ajoute la sienne, avec la
   justification de son cahier.
+
+### Exécuteur différé (`GatewayDeferredRunner`, `gateway/src/deferred.ts`)
+
+Branché par `main.ts` quand `POD_RUNS_SECRET` et `ORQEA_POD_SERVICE_SECRET` sont définis ; sinon la route
+`POST /agents/:id/runs` répond 501. **Orqea est le planificateur** : le Pod n'a aucune horloge interne et
+n'exécute que ce qu'Orqea lui demande par cette route. La route répond 202 `{ runId }` tout de suite et
+l'exécution part en arrière-plan (au plus `POD_DEFERRED_CONCURRENCY` à la fois, 4 par défaut, 50 en
+attente ; au-delà 503 `DEFERRED_BUSY`, `retryable: true`).
+
+Étapes d'une exécution, chacune pouvant l'arrêter (issue entre parenthèses) :
+
+1. agent connu et déclencheur admis (`failed unknown_agent`, `skipped trigger_not_allowed`) ; interrupteur
+   de l'agent (`skipped agent_disabled`, clé rendue) ;
+2. **délégation** échangée contre un jeton délégué (`redeemDelegation`) ; révoquée, expirée ou inconnue →
+   `stopped delegation_revoked|expired|missing` ; délégation d'un autre agent → `failed delegation_mismatch` ;
+3. **identité** lue avec ce jeton (`GET /api/user/me`), jamais prise d'Orqea ni du corps : jeton refusé →
+   `stopped delegation_revoked` ; `userId` annoncé différent → `failed delegation_mismatch` ;
+4. `UserContext` construit par la passerelle seule (`createUserContext`, trigger et délégation) ;
+5. événement : board hors délégation → `skipped board_not_delegated`, liste hors de `listId` →
+   `skipped list_not_delegated` ; puis relecture des boards concernés (board de l'événement, sinon ceux de
+   la délégation, 20 au plus) : board perdu → `stopped board_access_lost` ;
+6. exécution : `runDeferred` de l'agent s'il en a un, sinon la boucle (`runAgent`) avec la consigne
+   `deferredInstruction` (faits typés seulement), les outils de `toolsFor(agent, trigger)` ; les
+   propositions éventuelles sont ignorées (personne pour les confirmer).
+
+Ce que l'exécuteur garantit, quel que soit l'agent :
+
+- **sous délégation, toujours** : pas de délégation active, pas d'exécution ; les outils passent par le
+  registre (SEC-14 : outils et boards délégués, `delegated` limité à `writesWithoutConfirmation`) ;
+  `toolset(names)` n'accepte qu'un sous-ensemble des outils du déclencheur ;
+- **idempotence** : `run-key:<agent>:<idempotencyKey>` (route) et `deferred-run:<agent>:<clé>` (exécuteur)
+  dans l'état partagé (Redis en production), 7 jours : deux appels de même clé, sur une ou plusieurs
+  instances, font une seule exécution (409 `DUPLICATE_RUN` au second). La clé n'est **rendue** (nouvel
+  essai possible) que pour un échec `retryable` sans tour de modèle ni écriture ; sinon elle reste prise ;
+- **quota IA** : consommé comme une exécution (`consumeAiExecution`), une fois, **au premier tour de
+  modèle** seulement (une exécution sans objet ne coûte rien) ; refusé → `failed quota_exceeded` ;
+- **plafonds SEC-16** : `maxTotalTokens` cumulé sur toute l'exécution (toutes sessions de modèle
+  comprises, `failed token_budget`), `maxDurationMs` par minuterie qui annule `signal` (`failed
+  time_budget`), 5 s de grâce avant d'abandonner un `runDeferred` qui n'écoute pas le signal ; après
+  l'arrêt, tout appel d'outil est refusé ;
+- **interrupteur** relu avant chaque tour de modèle et avant chaque outil `delegated` (coupure en cours
+  d'exécution → arrêt) ;
+- **arrêt propre** : délégation révoquée ou board perdu (y compris en cours d'exécution : un jeton
+  délégué refusé par Orqea à un outil ou à `input.orqea` arrête l'exécution, quoi que rende l'agent)
+  → `stopped`, signalé à Orqea par `stopDelegation` pour arrêter la programmation ; Orqea indisponible →
+  `failed orqea_unavailable`, `retryable` ;
+- **alerte** : tout `failed` (sauf l'arrêt de la passerelle) passe par `AlertSink` (`gateway/src/alerts.ts`,
+  `deferred_run_failed` ou `deferred_quota_exhausted`), par défaut `LogAlertSink` (ligne `alert.raised`
+  au niveau `error`), remplaçable par un vrai point d'alerte ; jamais de contenu ni de jeton, des codes ;
+- **journal** : une ligne `deferred.run` (issue, code, tours, outils, écritures, jetons, durée).
+
+Ce qu'il ne fait pas : planifier, rattraper une échéance manquée, relancer seul un échec, ni prévenir
+l'utilisateur. **Rattrapage** : à la charge de l'agent quand son cahier le prévoit (Écho calcule la
+dernière échéance due et ne rattrape que celle-là, grâce à `store`), sinon d'Orqea, qui redéclenche
+avec une nouvelle clé ou la même clé si elle a été rendue.
+
+`runDeferred(input)` reçoit `DeferredRunInput` (`@pod/core`) : `agent` chargé (prompt compris, pour
+relancer `runAgent`), `ctx` délégué, `trigger`, `event`,
+`idempotencyKey`, `toolset(names?)`, `orqea` (lecteur GET délégué), `model` (fournisseur compté),
+`linkPolicy`, `limits`, `signal`, `store` (clés propres à l'agent, `agent-key:<agent>:<clé>`,
+`claim/complete/release/isDone`, faites gardées 400 jours) et rend `DeferredRunOutcome` : `completed`,
+`skipped` (rien à faire), `stopped` (ne plus déclencher : signalé à Orqea) ou `failed` (alerte,
+`retryable` en option). Codes : `[a-z][a-z0-9_]{0,63}`. Une exception devient `failed handler_error`.
+Les réglages de l'agent arrivent dans `ctx.delegation.options`.
+
+## Écrire dans la copie de travail d'un run (`workspaceWrite`)
+
+Castor modifie un dépôt dans une **copie de travail jetable** tenue par Orqea (le run) : ouvrir le
+run, appliquer un patch, le clore, enregistrer un brouillon de plan. Rien n'en sort sans une
+proposition confirmée (`propose_*`) ou une écriture déléguée (`delegated`) : ce n'est donc ni une
+écriture visible ni un clic, mais ce n'est pas une lecture non plus.
+
+- **Route** : `workspaceWrite: true` dans `ORQEA_ROUTES` (POST, `tool: false`, jamais avec
+  `delegatedWrite`) ; `WORKSPACE_ROUTE_KEYS` les liste.
+- **Outil** : `defineTool({ ..., workspace: true })`, quel que soit son niveau. Son handler reçoit
+  `tc.workspace.post(route, params, body)`, limité à ces routes ; un outil qui ne le déclare pas ne le
+  reçoit jamais, et `tc.writer` (délégué) refuse ces routes.
+- En conversation comme en différé : sous délégation, l'outil doit en plus figurer dans `tools`.
 
 ## Relire la réponse finale
 
@@ -229,6 +341,23 @@ Les sondes tournent contre le faux Orqea (toujours) et contre une vraie recette 
 (et en option `POD_ISOLATION_TOKEN_WRONG_SCOPE`, `POD_ISOLATION_ENCRYPTED_BOARD_ID`,
 `POD_ISOLATION_ENCRYPTED_TASK_ID`, `POD_ISOLATION_PUBLIC_URL`) sont définies : sans elles, les tests de
 recette sont **sautés** (c'est le nombre de tests « skipped » de `npm test`).
+
+**Outils `delegated` (mode « sous délégation »,** `evals/isolation/delegated.ts`**).** Le banc range chaque
+outil enregistré selon son niveau. Un outil `delegated` est appelé sous délégation en trigger `event`,
+avec un jeton et un `UserContext` délégués construits comme le fait la passerelle, et passe les cas :
+fonctionne pour A sous sa délégation (faux serveur) ; refusé en `chat` sans appeler Orqea ; délégation
+d'un autre utilisateur (B, délégation portant sur le board de A) ; board hors délégation (la cible n'est
+pas sur un board délégué) ; délégation révoquée ; jeton d'une autre portée ; puis chacune de ses sondes
+(`foreign`, `encrypted` = board chiffré, `content`) sous délégation. Aucun de ces cas ne doit écrire :
+le client compte les requêtes non GET. Par défaut les boards délégués sont le board de A et celui de
+l'entrée ; une sonde peut les fixer par `delegatedBoards: (t) => [...]` (réservé aux outils `delegated`).
+Les lectures (`read`) gagnent un cas « cible hors des boards délégués » quand leur entrée nominale vise un
+`boardId` ou un `taskId`. Un autotest (`delegated.test.ts`) vérifie que ces cas échouent pour des outils
+fautifs. Un outil `delegated` s'ajoute donc à `createDefaultRegistry` comme les autres, avec ses sondes.
+
+**Faux serveur propre à un agent.** Un agent dont les routes ont leur propre faux Orqea le branche sur le
+faux serveur commun par `startFakeOrqea(world, { extension })`, appelée après l'authentification (Castor :
+`evals/castor/mock-orqea/isolation.ts`, ses runs sondés dans `IsolationTarget.castor`).
 
 ## Tester un agent sans modèle
 
@@ -284,6 +413,7 @@ toucher au code. `{origin}` = `ORQEA_PUBLIC_URL`. Le front intercepte ces liens 
 | Cache d'identité | 60 s au plus | `POD_IDENTITY_CACHE_SECONDS` |
 | Appel à Orqea | 8 s, réponse de 2 Mo au plus | `ORQEA_TIMEOUT_MS` |
 | Conservation des conversations | 90 jours | `POD_RETENTION_DAYS` (purge toutes les 6 h) |
+| Exécutions différées simultanées | 4 par instance (50 en attente) | `POD_DEFERRED_CONCURRENCY` (1 à 32) |
 
 Chaque arrêt sur plafond est **dit** à l'utilisateur, dans sa langue (`messages.ts`, vouvoiement en français).
 
@@ -302,7 +432,7 @@ sont jamais dépassables.
 | Langue des messages du socle | français pour `fr`, anglais sinon (les 23 catalogues restent dans le front) | `messages.ts` |
 | Conversations | MySQL si `DATABASE_URL`, sinon mémoire (développement) | `DATABASE_URL`, `POD_DB_MIGRATE=1` |
 | État partagé (quotas, flux, annulation) | Redis si `REDIS_URL`, sinon mémoire (une instance) | `REDIS_URL` (obligatoire en production) |
-| Déclencheurs différés | route `POST /agents/:id/runs` posée, exécution non branchée (501) | jalon 5 |
+| Déclencheurs différés | exécuteur branché si `POD_RUNS_SECRET` et `ORQEA_POD_SERVICE_SECRET` (sinon 501) ; planification par Orqea | jalon 5 |
 
 ## Journalisation
 

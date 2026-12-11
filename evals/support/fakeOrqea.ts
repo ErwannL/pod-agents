@@ -13,6 +13,14 @@
 // - l'activité porte un champ `details` (marqueur DETAILS-SECRET) que le Pod ne doit jamais relayer ;
 // - le Chrono d'une carte renvoie les sessions de TOUS les membres : le Pod ne garde que les siennes.
 //
+// Routes de service de l'exécuteur différé (`/api/pod/delegations/...`), avec le secret du Pod
+// (`FAKE_SERVICE_SECRET`) : délégation et jeton délégué (`world.delegations`), arrêt signalé par le Pod
+// (consigné dans `world.delegationStops`).
+//
+// Seules écritures servies : les deux routes `delegatedWrite` du dépôt d'Écho V3 (carte « Compte
+// rendu », notification à l'auteur), avec les règles attendues d'Orqea (404 hors droits, board chiffré
+// jamais écrit, clé d'unicité). Elles sont consignées dans `world.deposits`.
+//
 // Lectures de Maestro (routes « à créer dans Orqea » du catalogue : `getBoard`, `listBoardMembers`,
 // `listListCards`, `listBoardCards`, `getBoardWorkload`, `listBoardRules`, `getRulesCatalog`), aux
 // formes de `agents/maestro/ORQEA_CONTRAT.md`. Bavard là aussi : les membres portent leur adresse
@@ -20,6 +28,7 @@
 
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
+import { activityFactsRoute, type ActivityFactsSource, type FactsEventType } from "./activityFacts.ts";
 import { maestro } from "@pod/tools";
 
 export interface FakeUser {
@@ -115,6 +124,45 @@ export interface FakeTimer {
 
 export type FakeTokenStatus = "ok" | "revoked" | "wrong_scope";
 
+/** Délégation (SEC-14) telle qu'Orqea la garde : son jeton délégué est dans `world.tokens`. */
+export interface FakeDelegation {
+  id: string;
+  agentId: string;
+  userId: number;
+  /** Jeton `pod` lié à la délégation, rendu par `POST /api/pod/delegations/:id/token`. */
+  token: string;
+  boardIds: number[];
+  listId?: number;
+  tools: string[];
+  writesWithoutConfirmation: string[];
+  options?: Record<string, string | number | boolean>;
+  status: "active" | "revoked" | "expired" | "stopped";
+}
+
+/** Arrêt d'une délégation signalé par le Pod (`POST /api/pod/delegations/:id/stop`). */
+export interface FakeDelegationStop {
+  delegationId: string;
+  agentId: string;
+  reason: string;
+}
+
+/** Secret du Pod auprès du faux Orqea (routes de service). */
+export const FAKE_SERVICE_SECRET = "fake-orqea-pod-service-secret-0123456789";
+
+/** Dépôt reçu par une route `delegatedWrite` (Écho V3). */
+export interface FakeDeposit {
+  id: number;
+  kind: "card" | "notification";
+  /** Porteur du jeton : l'auteur du rapport, seul destinataire d'une notification. */
+  userId: number;
+  boardId: number;
+  listId?: number;
+  title: string;
+  text: string;
+  unverified?: boolean;
+  idempotencyKey: string;
+}
+
 export interface FakeWorld {
   users: FakeUser[];
   tokens: Record<string, { userId: number; status: FakeTokenStatus }>;
@@ -124,6 +172,12 @@ export interface FakeWorld {
   notifications: FakeNotification[];
   timeEntries: FakeTimeEntry[];
   timers: FakeTimer[];
+  /** Délégations servies aux routes de service de l'exécuteur différé. */
+  delegations?: FakeDelegation[];
+  /** Arrêts signalés par le Pod (créé au premier). */
+  delegationStops?: FakeDelegationStop[];
+  /** Écritures déléguées reçues (créé à la première). */
+  deposits?: FakeDeposit[];
   /** Instant de référence des agrégats datés (`getBoardWorkload`), ISO ; par défaut l'heure réelle. */
   now?: string;
 }
@@ -134,6 +188,30 @@ export interface FakeRequest {
   query: Record<string, string>;
   userId: number | null;
   status: number;
+}
+
+/** Requête authentifiée passée à une extension du faux serveur (voir `FakeOrqeaOptions`). */
+export interface FakeExtensionRequest {
+  method: string;
+  path: string;
+  query: Record<string, string>;
+  /** Corps JSON lu, ou `undefined` s'il est vide ou illisible. */
+  body: unknown;
+  /** En-tête `Authorization` tel que reçu (jeton déjà reconnu, ni révoqué ni d'une autre portée). */
+  authorization: string;
+  user: FakeUser;
+}
+
+/** Réponse d'une extension, ou `null` pour laisser la requête aux routes du faux serveur. */
+export type FakeExtension = (request: FakeExtensionRequest) => { status: number; body?: unknown } | null;
+
+export interface FakeOrqeaOptions {
+  /**
+   * Routes en plus, servies après l'authentification du faux serveur (jeton inconnu, révoqué ou
+   * d'une autre portée : refusé avant). Sert aux agents dont les routes ont leur propre faux Orqea
+   * (Castor : `evals/castor/mock-orqea`).
+   */
+  extension?: FakeExtension;
 }
 
 export interface FakeOrqea {
@@ -147,7 +225,7 @@ export interface FakeOrqea {
 
 export const UPGRADE_URL = "https://orqea.test/pricing";
 
-export async function startFakeOrqea(world: FakeWorld): Promise<FakeOrqea> {
+export async function startFakeOrqea(world: FakeWorld, options: FakeOrqeaOptions = {}): Promise<FakeOrqea> {
   const requests: FakeRequest[] = [];
   let down = false;
 
@@ -166,6 +244,15 @@ export async function startFakeOrqea(world: FakeWorld): Promise<FakeOrqea> {
     };
     if (down) return send(503, { code: "SERVICE_UNAVAILABLE" });
 
+    const service = /^\/api\/pod\/delegations\/([A-Za-z0-9_-]{1,64})\/(token|stop)$/.exec(url.pathname);
+    if (service) {
+      // Routes de service : le secret du Pod, jamais un jeton d'utilisateur.
+      if (req.headers.authorization !== `Bearer ${FAKE_SERVICE_SECRET}`) return send(401, { code: "UNAUTHORIZED" });
+      if (req.method !== "POST") return send(405, { code: "METHOD_NOT_ALLOWED" });
+      void readServiceBody(req).then((body) => delegationRoute(world, service[1]!, service[2] as "token" | "stop", body, send));
+      return;
+    }
+
     const auth = /^Bearer (.+)$/.exec(req.headers.authorization ?? "");
     const token = auth ? world.tokens[auth[1]!] : undefined;
     if (!token) return send(401, { code: "UNAUTHORIZED" });
@@ -174,7 +261,20 @@ export async function startFakeOrqea(world: FakeWorld): Promise<FakeOrqea> {
     const user = world.users.find((u) => u.id === token.userId);
     if (!user) return send(410, { code: "ACCOUNT_ERASED" });
     record.userId = user.id;
-    void readBody(req).then(() => route(world, user, req, url, send));
+    void readBody(req).then((raw) => {
+      if (options.extension) {
+        const handled = options.extension({
+          method: req.method ?? "GET",
+          path: url.pathname,
+          query,
+          body: parseBody(raw),
+          authorization: req.headers.authorization ?? "",
+          user,
+        });
+        if (handled) return send(handled.status, handled.body);
+      }
+      route(world, user, req, url, send, raw);
+    });
   });
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -202,9 +302,55 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
+function parseBody(raw: string): unknown {
+  if (raw.length === 0) return undefined;
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
 type Send = (status: number, body?: unknown) => void;
 
-function route(world: FakeWorld, user: FakeUser, req: IncomingMessage, url: URL, send: Send): void {
+async function readServiceBody(req: IncomingMessage): Promise<Record<string, unknown> | null> {
+  const raw = await readBody(req);
+  try {
+    const body = JSON.parse(raw) as unknown;
+    return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function delegationRoute(world: FakeWorld, id: string, action: "token" | "stop", body: Record<string, unknown> | null, send: Send): void {
+  if (!body || typeof body.agentId !== "string") return send(400, { code: "INVALID_REQUEST" });
+  const delegation = (world.delegations ?? []).find((d) => d.id === id && d.agentId === body.agentId);
+  if (!delegation) return send(404, { code: "DELEGATION_NOT_FOUND" });
+  if (action === "stop") {
+    if (typeof body.reason !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(body.reason)) return send(400, { code: "INVALID_REQUEST" });
+    (world.delegationStops ??= []).push({ delegationId: id, agentId: delegation.agentId, reason: body.reason });
+    if (delegation.status === "active") delegation.status = "stopped";
+    return send(204);
+  }
+  if (delegation.status === "expired") return send(410, { code: "DELEGATION_EXPIRED" });
+  if (delegation.status !== "active") return send(410, { code: "DELEGATION_REVOKED" });
+  return send(200, {
+    token: delegation.token,
+    delegation: {
+      id: delegation.id,
+      agentId: delegation.agentId,
+      userId: delegation.userId,
+      boardIds: delegation.boardIds.map(String),
+      listId: delegation.listId !== undefined ? String(delegation.listId) : null,
+      tools: delegation.tools,
+      writesWithoutConfirmation: delegation.writesWithoutConfirmation,
+      ...(delegation.options ? { options: delegation.options } : {}),
+    },
+  });
+}
+
+function route(world: FakeWorld, user: FakeUser, req: IncomingMessage, url: URL, send: Send, raw = ""): void {
   const method = req.method ?? "GET";
   const path = url.pathname;
   const q = url.searchParams;
@@ -215,6 +361,13 @@ function route(world: FakeWorld, user: FakeUser, req: IncomingMessage, url: URL,
   if (method === "POST" && path === "/api/pod/ai-executions") {
     if (user.quotaExhausted) return send(402, { code: "AI_QUOTA_EXCEEDED", upgradeUrl: UPGRADE_URL });
     return send(204);
+  }
+  const deposit = /^\/api\/mcp\/boards\/(\d+)\/(report-cards|report-notifications)$/.exec(path);
+  if (method === "POST" && deposit) {
+    // Écho V3 : écritures déléguées. Board hors droits ou chiffré : 404, rien n'est écrit.
+    const board = boardOf(Number(deposit[1]));
+    if (!board || board.encrypted) return notFound();
+    return depositRoute(world, user, board, deposit[2] === "report-cards" ? "card" : "notification", raw, send);
   }
   if (method !== "GET") return send(405, { code: "METHOD_NOT_ALLOWED" });
 
@@ -252,6 +405,12 @@ function route(world: FakeWorld, user: FakeUser, req: IncomingMessage, url: URL,
     return send(200, { tasks: tasks.map((t) => taskJson(world, t)) });
   }
 
+  if (path === "/api/mcp/activity-facts") {
+    // Route d'Écho (collect_activity) : implémentation de référence partagée.
+    const r = activityFactsRoute(activityFactsSource(world, user), Object.fromEntries(q.entries()));
+    return send(r.status, r.body);
+  }
+
   let m = /^\/api\/mcp\/tasks\/(\d+)$/.exec(path);
   if (m) {
     const task = world.tasks.find((t) => t.id === Number(m![1]));
@@ -259,7 +418,7 @@ function route(world: FakeWorld, user: FakeUser, req: IncomingMessage, url: URL,
     return send(200, { task: taskDetailJson(world, task) });
   }
 
-  m = /^\/api\/mcp\/boards\/(\d+)\/(lists|labels|priorities|activity)$/.exec(path);
+  m = /^\/api\/mcp\/boards\/(\d+)\/(lists|labels|priorities|activity|members)$/.exec(path);
   if (m) {
     const board = boardOf(Number(m[1]));
     if (!board) return notFound();
@@ -271,6 +430,21 @@ function route(world: FakeWorld, user: FakeUser, req: IncomingMessage, url: URL,
         return send(200, { ...head, labels: board.labels });
       case "priorities":
         return send(200, { ...head, priorities: board.priorities });
+      case "members":
+        // Route partagée d'Écho V2 (propose_email_members) et de Maestro (list_members). Bavard : chaque
+        // membre porte son adresse e-mail, que le Pod ne doit jamais relayer ; `role` sert à Maestro.
+        return send(200, {
+          ...head,
+          members: board.members.map((id) => {
+            const u = world.users.find((x) => x.id === id);
+            return {
+              id,
+              username: u?.username ?? null,
+              email: u?.email ?? `${(u?.username ?? `user${id}`).toLowerCase()}@orqea.test`,
+              role: board.members[0] === id ? "owner" : "member",
+            };
+          }),
+        });
       default: {
         const since = q.get("since");
         const until = q.get("until");
@@ -371,7 +545,8 @@ function maestroRoute(
     send(200, { cards: openTasksOf(world, board).filter((t) => t.listId === listId).map((t) => cardJson(world, board, t)) });
     return true;
   }
-  const m = /^\/api\/mcp\/boards\/(\d+)(?:\/(members|tasks|workload|rules))?$/.exec(path);
+  // `members` est servie plus haut (route partagée avec Écho).
+  const m = /^\/api\/mcp\/boards\/(\d+)(?:\/(tasks|workload|rules))?$/.exec(path);
   if (!m) return false;
   const board = boardOf(Number(m[1]));
   if (!board) return notFound();
@@ -379,14 +554,6 @@ function maestroRoute(
   switch (m[2]) {
     case undefined:
       send(200, { board: { id: board.id, title: board.title, encryption_enabled: Boolean(board.encrypted) }, access: role(user.id) });
-      return true;
-    case "members":
-      send(200, {
-        members: board.members.map((id) => {
-          const u = world.users.find((x) => x.id === id);
-          return { id, username: u?.username ?? null, email: u?.email ?? `${(u?.username ?? `user${id}`).toLowerCase()}@orqea.test`, role: role(id) };
-        }),
-      });
       return true;
     case "tasks": {
       const all = openTasksOf(world, board);
@@ -479,6 +646,103 @@ function cardJson(world: FakeWorld, board: FakeBoard, task: FakeTask) {
     }),
     labels: board.labels.filter((l) => task.labelIds?.includes(l.id)).map((l) => ({ id: l.id, title: l.title })),
     checklist: { total: task.checklist?.length ?? 0, done: task.checklist?.filter((i) => i.done).length ?? 0 },
+  };
+}
+
+const DEPOSIT_KEY = /^[A-Za-z0-9_.:-]{8,128}$/;
+
+function depositRoute(world: FakeWorld, user: FakeUser, board: FakeBoard, kind: FakeDeposit["kind"], raw: string, send: Send): void {
+  let body: Record<string, unknown>;
+  try {
+    body = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return send(400, { code: "INVALID_REQUEST" });
+  }
+  const expected = kind === "card" ? ["listId", "title", "description", "idempotencyKey"] : ["title", "text", "unverified", "idempotencyKey"];
+  const keys = Object.keys(body ?? {});
+  const text = kind === "card" ? body.description : body.text;
+  if (
+    keys.length !== expected.length ||
+    !keys.every((k) => expected.includes(k)) ||
+    typeof body.title !== "string" ||
+    typeof text !== "string" ||
+    typeof body.idempotencyKey !== "string" ||
+    !DEPOSIT_KEY.test(body.idempotencyKey) ||
+    (kind === "notification" && typeof body.unverified !== "boolean")
+  ) {
+    return send(400, { code: "INVALID_REQUEST" });
+  }
+  const listId = kind === "card" ? Number(body.listId) : undefined;
+  if (listId !== undefined && !board.lists.some((l) => l.id === listId)) return send(404, { code: "NOT_FOUND" });
+  const deposits = (world.deposits ??= []);
+  const previous = deposits.find((d) => d.kind === kind && d.userId === user.id && d.idempotencyKey === body.idempotencyKey);
+  const reply = (d: FakeDeposit, duplicate: boolean) =>
+    send(duplicate ? 200 : 201, kind === "card" ? { duplicate, card: { id: d.id, list_id: d.listId } } : { duplicate, notification: { id: d.id } });
+  if (previous) return reply(previous, true);
+  const created: FakeDeposit = {
+    id: 9000 + deposits.length + 1,
+    kind,
+    userId: user.id,
+    boardId: board.id,
+    ...(listId !== undefined ? { listId } : {}),
+    title: body.title,
+    text,
+    ...(kind === "notification" ? { unverified: body.unverified as boolean } : {}),
+    idempotencyKey: body.idempotencyKey,
+  };
+  deposits.push(created);
+  return reply(created, false);
+}
+
+const FACT_EVENTS: Readonly<Record<string, FactsEventType>> = {
+  "card.created": "created",
+  "card.completed": "completed",
+  "card.moved": "moved",
+  "comment.added": "commented",
+  "checklist.item_completed": "checklist_item_completed",
+  "card.archived": "archived",
+};
+
+/** Le monde vu par `activity-facts` pour un utilisateur (boards dont il est membre). */
+function activityFactsSource(world: FakeWorld, user: FakeUser): ActivityFactsSource {
+  const listIdOf = (boardId: number, title: string | undefined) =>
+    title === undefined ? undefined : world.boards.find((b) => b.id === boardId)?.lists.find((l) => l.title === title)?.id;
+  return {
+    accessibleBoards: world.boards
+      .filter((b) => b.members.includes(user.id))
+      .map((b) => ({ id: String(b.id), name: b.title, encrypted: Boolean(b.encrypted), lists: b.lists.map((l) => ({ id: String(l.id), name: l.title })) })),
+    cards: world.tasks.map((t) => {
+      const board = world.boards.find((b) => b.id === t.boardId);
+      return {
+        id: String(t.id),
+        boardId: String(t.boardId),
+        listId: String(t.listId),
+        title: t.title,
+        labels: (board?.labels ?? []).filter((l) => t.labelIds?.includes(l.id)).map((l) => l.title),
+        dueAt: t.dueDate ?? null,
+        completedAt: t.completed ? (t.dueDate ?? new Date(0).toISOString()) : null,
+        archived: Boolean(t.archived),
+      };
+    }),
+    events: world.activity.flatMap((a) => {
+      const type = FACT_EVENTS[a.type];
+      if (!type || a.taskId === undefined) return [];
+      const from = listIdOf(a.boardId, a.fromList);
+      const to = listIdOf(a.boardId, a.toList);
+      return [
+        {
+          type,
+          cardId: String(a.taskId),
+          at: a.at,
+          actorId: String(a.actorId),
+          ...(from !== undefined ? { fromListId: String(from) } : {}),
+          ...(to !== undefined ? { toListId: String(to) } : {}),
+          ...(a.details !== undefined ? { details: a.details } : {}),
+        },
+      ];
+    }),
+    userName: (id) => world.users.find((u) => String(u.id) === id)?.username ?? "membre",
+    now: new Date(),
   };
 }
 

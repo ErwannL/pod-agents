@@ -1,0 +1,25 @@
+{
+  "id": "ci-07-import-manquant",
+  "catalogId": "import.missing",
+  "expect": "repair",
+  "failingSteps": [
+    "test"
+  ],
+  "card": {
+    "title": "Ligne de facture",
+    "description": "Ajouter invoiceLine(item) dans src/invoice.js : « <libellé> : <prix × quantité formaté> ». Avec un test."
+  },
+  "failures": [
+    {
+      "category": "test",
+      "file": "src/invoice.js",
+      "line": 2,
+      "message": "ReferenceError: formatCents is not defined",
+      "fix": {
+        "catalogId": "import.missing",
+        "level": 1,
+        "description": "Ajouter l'import de formatCents depuis ./money.js (seul export de ce nom dans le dépôt) en tête de src/invoice.js."
+      }
+    }
+  ]
+}

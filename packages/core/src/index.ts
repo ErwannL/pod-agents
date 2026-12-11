@@ -7,10 +7,12 @@ export { TRIGGERS, isUserContext } from "./context.ts";
 export {
   DEFAULT_DAILY_LIMIT,
   FORBIDDEN_TOOL_NAMES,
+  allToolsOf,
   defineAgent,
   isAgentDefinition,
   loadAgent,
   loadAgentsFromDirectory,
+  toolsFor,
   type AgentConfig,
   type AgentDefinition,
   type AnswerReview,
@@ -18,6 +20,17 @@ export {
   type AnswerToReview,
   type LoadedAgent,
 } from "./agent.ts";
+
+export {
+  DEFERRED_REASON,
+  DEFERRED_TRIGGERS,
+  type DeferredEvent,
+  type DeferredHandler,
+  type DeferredKeyStore,
+  type DeferredRunInput,
+  type DeferredRunOutcome,
+  type DeferredTrigger,
+} from "./deferred.ts";
 
 export { runAgent, buildSystemPrompt, type AgentEvent, type RunAgentOptions, type RunResult, type RunUsage, type StopKind } from "./run.ts";
 export { DEFAULT_RUN_LIMITS, HARD_RUN_LIMITS, STANDARD_RUN_LIMITS, type RunLimits } from "./limits.ts";
@@ -65,7 +78,7 @@ export {
 export { ConfigError, ModelError, OrqeaError, type OrqeaErrorCode } from "./errors.ts";
 
 export { OrqeaClient, type OrqeaClientOptions, type OrqeaReader, type OrqeaWriter, type RouteParams } from "./orqea/client.ts";
-export { ORQEA_ROUTES, TOOL_ROUTE_KEYS, type OrqeaRoute, type OrqeaRouteKey, type OrqeaRouteStatus, type ToolRouteKey } from "./orqea/routes.ts";
+export { ORQEA_ROUTES, TOOL_ROUTE_KEYS, WORKSPACE_ROUTE_KEYS, type OrqeaRoute, type OrqeaRouteKey, type OrqeaRouteStatus, type ToolRouteKey } from "./orqea/routes.ts";
 
 export type {
   Effort,

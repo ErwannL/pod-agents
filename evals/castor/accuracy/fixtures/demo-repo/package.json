@@ -1,0 +1,10 @@
+{
+  "name": "tablo",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "Petites fonctions utilitaires pour un tableau de cartes.",
+  "scripts": {
+    "test": "node --test \"tests/*.check.js\""
+  }
+}

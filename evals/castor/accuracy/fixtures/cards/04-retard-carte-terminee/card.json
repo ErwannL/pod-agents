@@ -1,0 +1,6 @@
+{
+  "id": "04-retard-carte-terminee",
+  "title": "Une carte terminée apparaît en retard",
+  "description": "isOverdue renvoie vrai pour une carte terminée dont l'échéance est passée. Une carte terminée (done: true) n'est jamais en retard.",
+  "module": "src/dates.js"
+}

@@ -29,6 +29,14 @@ export interface GatewayConfig {
   databaseUrl?: string;
   migrateDatabase: boolean;
   secrets: { runs?: string; erasure?: string; admin?: string };
+  /**
+   * Secret du Pod auprès d'Orqea (`ORQEA_POD_SERVICE_SECRET`) : routes de service de l'exécuteur
+   * différé (délégation et jeton délégué, arrêt). Sans lui (ou sans `POD_RUNS_SECRET`), pas d'exécuteur :
+   * `POST /agents/:id/runs` répond 501.
+   */
+  orqeaServiceSecret?: string;
+  /** Exécutions différées simultanées par instance (`POD_DEFERRED_CONCURRENCY`, 4 par défaut). */
+  deferredConcurrency: number;
   disabledAgents: string[];
   dailyLimits: Record<string, number>;
   retentionDays: number;
@@ -96,6 +104,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     retentionDays: int("POD_RETENTION_DAYS", 90, 1, 90),
     identityCacheMs: int("POD_IDENTITY_CACHE_SECONDS", 60, 0, 60) * 1_000,
     maxStreamsPerUser: int("POD_MAX_STREAMS_PER_USER", 2, 1, 10),
+    deferredConcurrency: int("POD_DEFERRED_CONCURRENCY", 4, 1, 32),
     logLevel: oneOf("LOG_LEVEL", ["debug", "info", "warn", "error"] as const, "info"),
   };
   const optional: Array<[keyof GatewayConfig, string]> = [
@@ -118,7 +127,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
   if (runs) config.secrets.runs = runs;
   if (erasure) config.secrets.erasure = erasure;
   if (admin) config.secrets.admin = admin;
-  const distinct = [runs, erasure, admin].filter(Boolean);
+  const service = secret("ORQEA_POD_SERVICE_SECRET");
+  if (service) config.orqeaServiceSecret = service;
+  const distinct = [runs, erasure, admin, service].filter(Boolean);
   if (new Set(distinct).size !== distinct.length) throw new ConfigError("Chaque route de service a son propre secret.");
   if (!config.anthropicApiKey && !config.orqeaAutoUrl && config.aiSource === "env") {
     throw new ConfigError("Aucune source de modèle : définir ANTHROPIC_API_KEY ou ORQEA_AUTO_URL.");
@@ -139,5 +150,6 @@ export function describeConfig(c: GatewayConfig): string {
     `runs=${yes(c.secrets.runs)}`,
     `erasure=${yes(c.secrets.erasure)}`,
     `admin=${yes(c.secrets.admin)}`,
+    `deferred=${yes(c.secrets.runs && c.orqeaServiceSecret)}`,
   ].join(" ");
 }

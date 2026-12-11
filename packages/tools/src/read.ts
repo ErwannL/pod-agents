@@ -50,6 +50,10 @@ function encryptedCount(body: unknown, rows: Raw[], boardKey: (r: Raw) => unknow
   return Math.max(ids.size, Number.isFinite(reported) ? reported : 0);
 }
 
+function notFoundMessage(locale: string): string {
+  return locale === "en" ? "Not found (or not accessible to you)." : "Introuvable (ou inaccessible pour vous).";
+}
+
 /** Refuse le contenu d'un board chiffré (SEC-13) : aucune donnée n'en sort, aucune phrase de passe demandée. */
 function assertNotEncrypted(body: unknown, locale: string): void {
   const board = isRecord(body) && isRecord(body.board) ? body.board : null;
@@ -219,9 +223,14 @@ export const getTask = defineTool({
   async handler(input, tc) {
     const body = await tc.orqea.get("getTask", { taskId: input.taskId });
     const raw = isRecord(body) && isRecord(body.task) ? body.task : isRecord(body) && isRecord(body.card) ? body.card : body;
+    const task = normalizeTaskDetail(body, tc.links);
+    // Sous délégation (SEC-14), une carte hors des boards délégués n'existe pas (SEC-05) : vérifié avant
+    // tout le reste, board chiffré compris, et rien de la carte ne sort.
+    if (tc.delegation !== null && (task === null || task.boardId === null || !tc.delegation.boardIds.includes(String(task.boardId)))) {
+      throw new ToolError("not_found", notFoundMessage(tc.user.locale), "not_found");
+    }
     assertNotEncrypted(body, tc.user.locale);
     assertNotEncrypted(raw, tc.user.locale);
-    const task = normalizeTaskDetail(body, tc.links);
     if (!task) throw new ToolError("not_found", "Introuvable.", "not_found");
     return { task };
   },

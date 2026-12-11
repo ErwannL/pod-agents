@@ -1,0 +1,6 @@
+{
+  "id": "07-semaine-iso",
+  "title": "Numéro de semaine ISO",
+  "description": "Ajouter isoWeek(date) dans src/dates.js : numéro de semaine ISO 8601 de la date (en UTC). Par exemple le 1er janvier 2021 est en semaine 53.",
+  "module": "src/dates.js"
+}

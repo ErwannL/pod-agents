@@ -1,0 +1,25 @@
+{
+  "id": "ci-02-import-inutilise",
+  "catalogId": "lint.unused_import",
+  "expect": "repair",
+  "failingSteps": [
+    "lint"
+  ],
+  "card": {
+    "title": "Ligne de rapport par commande",
+    "description": "Ajouter reportLine(order) dans src/report.js : « Commande <id> : <total formaté> », en réutilisant formatCents. Avec un test."
+  },
+  "failures": [
+    {
+      "category": "lint",
+      "file": "src/report.js",
+      "line": 1,
+      "message": "'readFileSync' is defined but never used (no-unused-vars)",
+      "fix": {
+        "catalogId": "lint.unused_import",
+        "level": 1,
+        "description": "Retirer l'import inutilisé readFileSync (src/report.js, ligne 1)."
+      }
+    }
+  ]
+}

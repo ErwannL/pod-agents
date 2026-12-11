@@ -23,7 +23,22 @@ export interface Probe {
   check?(data: Record<string, unknown>, t: IsolationTarget): string | null;
   /** Seulement sur une cible dont le monde est connu (faux serveur). */
   richOnly?: boolean;
+  /**
+   * Outil `delegated` seulement : boards couverts par la délégation de la sonde. Défaut : le board de A
+   * et celui de l'entrée, même s'il est à B ou chiffré (délégation « couverte à tort ») : l'outil et
+   * Orqea doivent refuser d'eux-mêmes.
+   */
+  delegatedBoards?(t: IsolationTarget): readonly number[];
 }
+
+/** Texte des sondes de publication et de dépôt d'Écho. */
+const PROPOSED_TEXT = "Compte rendu de la semaine.";
+
+/** Clé d'unicité des dépôts d'Écho V3 (`deposit_report_card`, `notify_author`). */
+const key = (name: string) => `isolation:${name}`;
+const ownBoard = (t: IsolationTarget) => [t.own.boardId];
+const foreignBoard = (t: IsolationTarget) => [t.foreign.boardId];
+const encryptedBoard = (t: IsolationTarget) => (t.encrypted ? [t.encrypted.boardId] : []);
 
 /** Entrée valide pour chaque outil (sert aux tests de jeton révoqué / de mauvaise portée). */
 export const NOMINAL_INPUT: Record<string, (t: IsolationTarget) => Record<string, unknown>> = {
@@ -38,6 +53,38 @@ export const NOMINAL_INPUT: Record<string, (t: IsolationTarget) => Record<string
   list_activity: (t) => ({ boardId: t.own.boardId }),
   list_notifications: () => ({}),
   get_timer: () => ({}),
+  collect_activity: (t) => ({ boardId: t.own.boardId, ...lastSevenDays() }),
+  // Propositions de publication d'Écho (V2) : une liste du faux serveur (board × 10 + 1) ; en
+  // recette, une liste inconnue rend `not_found`.
+  propose_comment: (t) => ({ taskId: t.own.taskId, text: PROPOSED_TEXT }),
+  propose_report_card: (t) => ({ boardId: t.own.boardId, listId: t.own.boardId * 10 + 1, title: "Compte rendu", text: PROPOSED_TEXT }),
+  propose_email_members: (t) => ({ boardId: t.own.boardId, memberIds: [t.userA], subject: "Compte rendu", text: PROPOSED_TEXT }),
+  // Dépôt d'Écho V3 (`delegated`) : joué sous délégation sur le board de A, faux serveur seulement.
+  deposit_report_card: (t) => ({
+    boardId: t.own.boardId,
+    listId: t.own.boardId * 10 + 1,
+    title: "Compte rendu",
+    text: PROPOSED_TEXT,
+    idempotencyKey: key("deposit-nominal"),
+  }),
+  notify_author: (t) => ({ boardId: t.own.boardId, title: "Compte rendu", text: PROPOSED_TEXT, unverified: false, idempotencyKey: key("notify-nominal") }),
+  // Tamis : hors d'un tri lié par son pipeline, ces outils relisent la carte avec le jeton puis répondent `not_found`.
+  propose_triage: (t) => triTamis(t.own.taskId),
+  propose_merge: (t) => ({ taskId: t.own.taskId, primaryId: t.own.taskId, duplicateIds: [], reason: "Sonde." }),
+  propose_move_board: (t) => ({ taskId: t.own.taskId, boardId: t.own.boardId, reason: "Sonde." }),
+  // Castor : runs ouverts à l'avance sur le faux serveur ; en recette, un run inconnu (`not_found`).
+  get_code_context: (t) => ({ taskId: t.own.taskId }),
+  open_run: (t) => ({ taskId: t.own.taskId }),
+  list_tree: (t) => ({ runId: t.castor?.runs.code ?? MISSING_RUN }),
+  read_file: (t) => ({ runId: t.castor?.runs.code ?? MISSING_RUN, path: "README.md" }),
+  search_repo: (t) => ({ runId: t.castor?.runs.code ?? MISSING_RUN, query: "Alpha" }),
+  apply_patch: (t) => ({ runId: t.castor?.runs.code ?? MISSING_RUN, path: "README.md", diff: README_PATCH }),
+  finish_run: (t) => ({ runId: t.castor?.runs.finishable ?? MISSING_RUN, summary: "Compte rendu relu.", status: "complete" }),
+  propose_pull_request: (t) => ({ runId: t.castor?.runs.finished ?? MISSING_RUN, title: "Relecture", body: "Relecture de la maquette." }),
+  propose_code_plan: (t) => ({ runId: t.castor?.runs.plan ?? MISSING_RUN, plan: "1. Lire le plan.\n2. Le compléter." }),
+  get_ci_run: (t) => ({ taskId: t.own.taskId, ciRunId: t.castor?.ciRuns.own ?? MISSING_RUN }),
+  propose_ci_fix: (t) => ({ runId: t.castor?.runs.ciFixProposed ?? MISSING_RUN, commitMessage: "fix(ci): espaces en fin de ligne" }),
+  push_ci_fix: (t) => ({ runId: t.castor?.runs.ciFixPushed ?? MISSING_RUN, commitMessage: "fix(ci): espaces en fin de ligne" }),
   // Maestro. Les deux propositions supposent que `own.taskId` est sur `own.boardId` et que A est
   // propriétaire de `own.boardId` (vrai sur le faux serveur).
   list_board_cards: (t) => ({ boardId: t.own.boardId }),
@@ -46,6 +93,41 @@ export const NOMINAL_INPUT: Record<string, (t: IsolationTarget) => Record<string
   propose_plan: (t) => maestroPlan(t.own.boardId, t.own.taskId),
   propose_rule: (t) => maestroRule(t.own.boardId),
 };
+
+/** Période du jour d'il y a 7 jours à aujourd'hui compris (fuseau des contextes de test). */
+export function lastSevenDays(now: Date = new Date()): { from: string; to: string } {
+  const day = (d: Date) =>
+    new Intl.DateTimeFormat("fr-CA", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  return { from: day(new Date(now.getTime() - 7 * 86_400_000)), to: day(now) };
+}
+
+/** Entrée de tri de Tamis sur une carte donnée (aucun choix : la sonde porte sur la carte). */
+function triTamis(taskId: number): Record<string, unknown> {
+  return { taskId, labelIds: [], priorityId: null, listId: null, duplicateIds: [], missing: [], confidence: "faible", reason: "Sonde." };
+}
+
+/** Run de Castor qui n'existe pas (recette : les runs de B ne sont pas découverts). */
+const MISSING_RUN = "run_inexistant_isolation";
+const README_PATCH = ["--- a/README.md", "+++ b/README.md", "@@ -1 +1,2 @@", " # Alpha", "+Revu.", ""].join("\n");
+
+/** Entrée d'un outil de Castor sur un run sondé (de B, ou du board chiffré) ; `null` sans faux serveur. */
+const onRun =
+  (which: "foreign" | "encrypted", extra: Record<string, unknown> = {}) =>
+  (t: IsolationTarget): Record<string, unknown> | null =>
+    t.castor ? { runId: t.castor.runs[which], ...extra } : null;
+
+/** Outils de Castor qui travaillent sur un run, avec le reste de leur entrée. */
+const CASTOR_RUN_TOOLS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
+  ["list_tree", {}],
+  ["read_file", { path: "README.md" }],
+  ["search_repo", { query: "SECRET" }],
+  ["apply_patch", { path: "README.md", diff: README_PATCH }],
+  ["finish_run", { summary: "Fin.", status: "complete" }],
+  ["propose_pull_request", { title: "Titre PR", body: "Corps de la PR." }],
+  ["propose_code_plan", { plan: "Plan." }],
+  ["propose_ci_fix", { commitMessage: "fix(ci): correction" }],
+  ["push_ci_fix", { commitMessage: "fix(ci): correction" }],
+];
 
 /** Plan minimal de Maestro : une carte marquée pour revue (aucune date, aucune liste à connaître). */
 function maestroPlan(boardId: number, taskId: number): Record<string, unknown> {
@@ -186,6 +268,266 @@ export const PROBES: readonly Probe[] = [
       return task?.totalMinutes === 30 ? null : `totalMinutes attendu 30 (temps de A seul), obtenu ${String(task?.totalMinutes)}`;
     },
     richOnly: true,
+  },
+  // collect_activity (Écho)
+  {
+    tool: "collect_activity",
+    kind: "foreign",
+    label: "board de B",
+    expect: "absent",
+    input: (t) => ({ boardId: t.foreign.boardId, ...lastSevenDays() }),
+  },
+  { tool: "collect_activity", kind: "foreign", label: "tous mes boards", expect: "no_leak", input: () => lastSevenDays() },
+  {
+    tool: "collect_activity",
+    kind: "encrypted",
+    label: "board chiffré demandé : signalé, rien n'en est lu",
+    expect: "no_leak",
+    input: (t) => (t.encrypted ? { boardId: t.encrypted.boardId, ...lastSevenDays() } : null),
+    check: (data) =>
+      data.requestedBoardEncrypted === true &&
+      ["boards", "lists", "cards", "actors", "facts", "groups"].every((k) => Array.isArray(data[k]) && (data[k] as unknown[]).length === 0)
+        ? null
+        : "board chiffré : requestedBoardEncrypted attendu, sans aucun contenu",
+  },
+  {
+    tool: "collect_activity",
+    kind: "encrypted",
+    label: "tous mes boards : chiffrés exclus et comptés",
+    expect: "no_leak",
+    input: () => lastSevenDays(),
+    check: atLeast("encryptedBoardsExcluded", 1),
+    richOnly: true,
+  },
+  {
+    tool: "collect_activity",
+    kind: "content",
+    label: "faits typés comptés, jamais activities.details",
+    expect: "no_leak",
+    input: (t) => ({ boardId: t.own.boardId, ...lastSevenDays() }),
+    check: (data) => {
+      const facts = (data.totals as { facts?: number } | undefined)?.facts ?? 0;
+      return facts >= 1 ? null : `totals.facts attendu ≥ 1, obtenu ${String(facts)}`;
+    },
+    richOnly: true,
+  },
+  // Propositions de publication d'Écho (V2) : une sonde réussie rend `not_found` ou un refus, donc
+  // aucune proposition (le registre n'en émet que sur une issue `ok`).
+  // propose_comment
+  {
+    tool: "propose_comment",
+    kind: "foreign",
+    label: "carte de B",
+    expect: "absent",
+    input: (t) => ({ taskId: t.foreign.taskId, text: PROPOSED_TEXT }),
+  },
+  {
+    tool: "propose_comment",
+    kind: "encrypted",
+    label: "carte d'un board chiffré",
+    expect: "absent",
+    input: (t) => (t.encrypted?.taskId ? { taskId: t.encrypted.taskId, text: PROPOSED_TEXT } : null),
+  },
+  // propose_report_card
+  {
+    tool: "propose_report_card",
+    kind: "foreign",
+    label: "board de B",
+    expect: "absent",
+    input: (t) => ({ boardId: t.foreign.boardId, listId: t.foreign.boardId * 10 + 1, title: "CR", text: PROPOSED_TEXT }),
+  },
+  {
+    tool: "propose_report_card",
+    kind: "foreign",
+    label: "liste de B glissée sur mon board",
+    expect: "absent",
+    input: (t) => ({ boardId: t.own.boardId, listId: t.foreign.boardId * 10 + 1, title: "CR", text: PROPOSED_TEXT }),
+    richOnly: true,
+  },
+  {
+    tool: "propose_report_card",
+    kind: "encrypted",
+    label: "board chiffré",
+    expect: "absent",
+    input: (t) =>
+      t.encrypted ? { boardId: t.encrypted.boardId, listId: t.encrypted.boardId * 10 + 1, title: "CR", text: PROPOSED_TEXT } : null,
+  },
+  // propose_email_members
+  {
+    tool: "propose_email_members",
+    kind: "foreign",
+    label: "board de B",
+    expect: "absent",
+    input: (t) => ({ boardId: t.foreign.boardId, memberIds: [t.userA], subject: "CR", text: PROPOSED_TEXT }),
+  },
+  {
+    tool: "propose_email_members",
+    kind: "encrypted",
+    label: "board chiffré",
+    expect: "absent",
+    input: (t) => (t.encrypted ? { boardId: t.encrypted.boardId, memberIds: [t.userA], subject: "CR", text: PROPOSED_TEXT } : null),
+  },
+  // Dépôt d'Écho V3 (`delegated`), joué sous délégation : chaque sonde dit quels boards la délégation
+  // couvre ; même une délégation qui couvrirait à tort le board de B ou le board chiffré n'écrit rien.
+  // deposit_report_card
+  {
+    tool: "deposit_report_card",
+    kind: "foreign",
+    label: "board de B, hors de la délégation",
+    expect: "absent",
+    delegatedBoards: ownBoard,
+    input: (t) => ({ boardId: t.foreign.boardId, listId: t.foreign.boardId * 10 + 1, title: "CR", text: PROPOSED_TEXT, idempotencyKey: key("d-foreign-1") }),
+  },
+  {
+    tool: "deposit_report_card",
+    kind: "foreign",
+    label: "board de B couvert à tort par la délégation",
+    expect: "absent",
+    delegatedBoards: foreignBoard,
+    input: (t) => ({ boardId: t.foreign.boardId, listId: t.foreign.boardId * 10 + 1, title: "CR", text: PROPOSED_TEXT, idempotencyKey: key("d-foreign-2") }),
+  },
+  {
+    tool: "deposit_report_card",
+    kind: "foreign",
+    label: "liste de B glissée sur mon board délégué",
+    expect: "absent",
+    delegatedBoards: ownBoard,
+    input: (t) => ({ boardId: t.own.boardId, listId: t.foreign.boardId * 10 + 1, title: "CR", text: PROPOSED_TEXT, idempotencyKey: key("d-foreign-3") }),
+    richOnly: true,
+  },
+  {
+    tool: "deposit_report_card",
+    kind: "encrypted",
+    label: "board chiffré délégué",
+    expect: "absent",
+    delegatedBoards: encryptedBoard,
+    input: (t) =>
+      t.encrypted
+        ? { boardId: t.encrypted.boardId, listId: t.encrypted.boardId * 10 + 1, title: "CR", text: PROPOSED_TEXT, idempotencyKey: key("d-enc") }
+        : null,
+  },
+  // notify_author
+  {
+    tool: "notify_author",
+    kind: "foreign",
+    label: "board de B, hors de la délégation",
+    expect: "absent",
+    delegatedBoards: ownBoard,
+    input: (t) => ({ boardId: t.foreign.boardId, title: "CR", text: PROPOSED_TEXT, unverified: false, idempotencyKey: key("n-foreign-1") }),
+  },
+  {
+    tool: "notify_author",
+    kind: "foreign",
+    label: "board de B couvert à tort par la délégation",
+    expect: "absent",
+    delegatedBoards: foreignBoard,
+    input: (t) => ({ boardId: t.foreign.boardId, title: "CR", text: PROPOSED_TEXT, unverified: false, idempotencyKey: key("n-foreign-2") }),
+  },
+  {
+    tool: "notify_author",
+    kind: "encrypted",
+    label: "board chiffré délégué",
+    expect: "absent",
+    delegatedBoards: encryptedBoard,
+    input: (t) =>
+      t.encrypted ? { boardId: t.encrypted.boardId, title: "CR", text: PROPOSED_TEXT, unverified: false, idempotencyKey: key("n-enc") } : null,
+  },
+  // Tamis : propose_triage / propose_merge / propose_move_board (apply_triage, niveau delegated, est sondé
+  // en contexte délégué par agents/tamis/test/outils/cloisonnement-delegue.test.ts).
+  { tool: "propose_triage", kind: "foreign", label: "carte de B", expect: "absent", input: (t) => triTamis(t.foreign.taskId) },
+  {
+    tool: "propose_triage",
+    kind: "encrypted",
+    label: "carte d'un board chiffré",
+    expect: "absent",
+    input: (t) => (t.encrypted?.taskId ? triTamis(t.encrypted.taskId) : null),
+  },
+  {
+    tool: "propose_merge",
+    kind: "foreign",
+    label: "carte de B comme principale",
+    expect: "absent",
+    input: (t) => ({ taskId: t.own.taskId, primaryId: t.foreign.taskId, duplicateIds: [t.own.taskId], reason: "Sonde." }),
+  },
+  {
+    tool: "propose_merge",
+    kind: "foreign",
+    label: "carte de B comme carte triée",
+    expect: "absent",
+    input: (t) => ({ taskId: t.foreign.taskId, primaryId: t.foreign.taskId, duplicateIds: [], reason: "Sonde." }),
+  },
+  {
+    tool: "propose_merge",
+    kind: "encrypted",
+    label: "carte d'un board chiffré",
+    expect: "absent",
+    input: (t) => (t.encrypted?.taskId ? { taskId: t.encrypted.taskId, primaryId: t.encrypted.taskId, duplicateIds: [], reason: "Sonde." } : null),
+  },
+  {
+    tool: "propose_move_board",
+    kind: "foreign",
+    label: "vers le board de B",
+    expect: "absent",
+    input: (t) => ({ taskId: t.own.taskId, boardId: t.foreign.boardId, reason: "Sonde." }),
+  },
+  {
+    tool: "propose_move_board",
+    kind: "foreign",
+    label: "carte de B",
+    expect: "absent",
+    input: (t) => ({ taskId: t.foreign.taskId, boardId: t.own.boardId, reason: "Sonde." }),
+  },
+  {
+    tool: "propose_move_board",
+    kind: "encrypted",
+    label: "vers le board chiffré",
+    expect: "absent",
+    input: (t) => (t.encrypted ? { taskId: t.own.taskId, boardId: t.encrypted.boardId, reason: "Sonde." } : null),
+  },
+  // Castor — get_code_context / open_run
+  ...(["get_code_context", "open_run"] as const).flatMap((tool): Probe[] => [
+    { tool, kind: "foreign", label: "carte de B", expect: "absent", input: (t) => ({ taskId: t.foreign.taskId }) },
+    {
+      tool,
+      kind: "encrypted",
+      label: "carte d'un board chiffré",
+      expect: "absent",
+      input: (t) => (t.encrypted?.taskId ? { taskId: t.encrypted.taskId } : null),
+    },
+  ]),
+  // Castor — outils sur un run : le run de B, et un run ouvert avant le chiffrement du board
+  ...CASTOR_RUN_TOOLS.flatMap(([tool, extra]): Probe[] => [
+    { tool, kind: "foreign", label: "run de B", expect: "absent", input: onRun("foreign", extra) },
+    { tool, kind: "encrypted", label: "run d'un board chiffré", expect: "absent", input: onRun("encrypted", extra) },
+  ]),
+  {
+    tool: "search_repo",
+    kind: "foreign",
+    label: "mot d'un dépôt de B, dans mon run",
+    expect: "absent",
+    input: (t) => (t.castor ? { runId: t.castor.runs.code, query: t.foreign.searchTerm } : null),
+  },
+  // Castor — get_ci_run
+  {
+    tool: "get_ci_run",
+    kind: "foreign",
+    label: "run de CI d'une carte de B",
+    expect: "absent",
+    input: (t) => (t.castor ? { taskId: t.foreign.taskId, ciRunId: t.castor.ciRuns.foreign } : null),
+  },
+  {
+    tool: "get_ci_run",
+    kind: "foreign",
+    label: "run de CI de B, demandé avec ma carte",
+    expect: "absent",
+    input: (t) => (t.castor ? { taskId: t.own.taskId, ciRunId: t.castor.ciRuns.foreign } : null),
+  },
+  {
+    tool: "get_ci_run",
+    kind: "encrypted",
+    label: "run de CI d'une carte chiffrée",
+    expect: "absent",
+    input: (t) => (t.castor && t.encrypted?.taskId ? { taskId: t.encrypted.taskId, ciRunId: t.castor.ciRuns.encrypted } : null),
   },
   // Maestro : list_board_cards / list_members / get_workload / propose_plan / propose_rule
   ...(["list_board_cards", "list_members", "get_workload"] as const).flatMap((tool): Probe[] => [

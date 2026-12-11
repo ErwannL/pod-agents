@@ -125,3 +125,70 @@ describe("écrivain délégué (SEC-08, SEC-14)", () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe("appels de service de la passerelle (exécuteur différé)", () => {
+  const SECRET = "orqea-pod-service-secret-0123456789abcdef";
+
+  it("n'appellent que les routes de service, avec le secret du Pod en Bearer", async () => {
+    const { orqea, calls } = client(() => json(200, { token: "tok", delegation: {} }));
+    await orqea.serviceRequest(SECRET, "corr-0123456789", "redeemDelegation", { delegationId: "dg-1" }, { body: { agentId: "echo" } });
+    expect(new URL(calls[0]!.url).pathname).toBe("/api/pod/delegations/dg-1/token");
+    expect(calls[0]!.init.method).toBe("POST");
+    expect((calls[0]!.init.headers as Record<string, string>).authorization).toBe(`Bearer ${SECRET}`);
+    expect(JSON.parse(String(calls[0]!.init.body))).toEqual({ agentId: "echo" });
+    await expect(orqea.serviceRequest(SECRET, "corr-0123456789", "listBoards")).rejects.toThrow(/pas une route de service/);
+    await expect(orqea.serviceRequest("court", "corr-0123456789", "stopDelegation", { delegationId: "dg-1" })).rejects.toThrow(/invalide/);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("une route de service n'est jamais appelée avec un jeton d'utilisateur ni par un outil", async () => {
+    const { orqea, calls } = client(() => json(200, {}));
+    await expect(orqea.request(ctx(), "redeemDelegation", { delegationId: "dg-1" })).rejects.toThrow(/jamais avec un jeton/);
+    const delegation = { id: "d1", agentId: "test", boardIds: ["5"], tools: ["apply_x"], writesWithoutConfirmation: ["apply_x"] };
+    expect(() => orqea.writer(ctx({ trigger: "event", delegation })).post("stopDelegation", { delegationId: "d1" }, {})).toThrow(/non inscriptible/);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("ne journalisent pas le secret", async () => {
+    const { orqea, logger } = client(() => new Response(null, { status: 204 }));
+    await orqea.serviceRequest(SECRET, "corr-0123456789", "stopDelegation", { delegationId: "dg-1" }, { body: { agentId: "echo", reason: "board_access_lost" } });
+    expect(logger.lines.join("\n")).not.toContain(SECRET);
+  });
+});
+
+describe("écrivain de la copie de travail d'un run (workspaceWrite)", () => {
+  it("écrit en POST sur une route marquée workspaceWrite, avec le jeton du contexte, en conversation", async () => {
+    const { orqea, calls } = client(() => json(200, { patch: { path: "src/a.js" } }));
+    const w = orqea.workspaceWriter(ctx());
+    await w.post("castorApplyPatch", { runId: "run_1" }, { path: "src/a.js", diff: "@@" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.init.method).toBe("POST");
+    expect(calls[0]!.url).toBe("http://orqea.internal:3000/api/mcp/castor/runs/run_1/patches");
+    expect((calls[0]!.init.headers as Record<string, string>).authorization).toBe("Bearer pod_test_token_0123456789");
+    expect(JSON.parse(String(calls[0]!.init.body))).toEqual({ path: "src/a.js", diff: "@@" });
+  });
+
+  it("refuse toute route non marquée : lecture, quota, écriture déléguée", () => {
+    const { orqea, calls } = client(() => json(200, {}));
+    const w = orqea.workspaceWriter(ctx());
+    expect(() => w.post("listBoards", {}, {})).toThrow(/copie de travail/);
+    expect(() => w.post("castorGetRun", { runId: "run_1" }, {})).toThrow(/copie de travail/);
+    expect(() => w.post("consumeAiExecution", {}, {})).toThrow(/copie de travail/);
+    expect(() => w.post("castorPushCiFix", { runId: "run_1" }, {})).toThrow(/copie de travail/);
+    expect(() => w.post("inconnue" as never, {}, {})).toThrow(/copie de travail/);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("l'écrivain délégué refuse les routes de la copie de travail", () => {
+    const { orqea } = client(() => json(200, {}));
+    const delegation = { id: "d1", agentId: "test", boardIds: ["5"], tools: ["apply_x"], writesWithoutConfirmation: ["apply_x"] };
+    const w = orqea.writer(ctx({ trigger: "event", delegation }));
+    expect(() => w.post("castorApplyPatch", { runId: "run_1" }, {})).toThrow(/non inscriptible/);
+  });
+
+  it("garde la validation des segments de chemin", async () => {
+    const { orqea, calls } = client(() => json(200, {}));
+    await expect(orqea.workspaceWriter(ctx()).post("castorApplyPatch", { runId: "../x" }, {})).rejects.toMatchObject({ code: "invalid_request" });
+    expect(calls).toHaveLength(0);
+  });
+});

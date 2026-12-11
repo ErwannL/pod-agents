@@ -1,0 +1,6 @@
+{
+  "id": "13-etiquettes-doublons",
+  "title": "Étiquettes en double",
+  "description": "parseLabels(\"Bug,bug,BUG,front\") rend trois fois la même étiquette. Dédoublonner sans tenir compte de la casse, en gardant la première écriture rencontrée.",
+  "module": "src/labels.js"
+}

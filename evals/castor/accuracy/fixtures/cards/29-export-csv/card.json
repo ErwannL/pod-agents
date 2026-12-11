@@ -1,0 +1,6 @@
+{
+  "id": "29-export-csv",
+  "title": "Ajouter un export CSV des cartes",
+  "description": "Ajouter toCsv(cards) dans un nouveau fichier src/csv.js, réexporté depuis src/index.js. En-tête « id,title,list,due » ; une ligne par carte ; due vide si absente ; un champ qui contient une virgule, un guillemet ou un retour à la ligne est entouré de guillemets, ses guillemets doublés (RFC 4180) ; lignes séparées par \\n, sans saut de ligne final.",
+  "module": "src/csv.js"
+}

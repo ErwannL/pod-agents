@@ -13,21 +13,26 @@
 import { OrqeaClient, createLinkPolicy, type LinkPolicy } from "@pod/core";
 import { createUserContext, type UserContext } from "@pod/core/gateway";
 import { normalize } from "@pod/tools";
+import { castorIsolation, type CastorIsolationIds } from "../castor/mock-orqea/isolation.ts";
 import { startFakeOrqea } from "../support/fakeOrqea.ts";
-import { ALICE, IDS, MARKERS, TOKENS, isolationWorld } from "./world.ts";
+import { ALICE, BOB, IDS, MARKERS, TOKENS, isolationWorld } from "./world.ts";
 
 export interface IsolationTarget {
   name: "fake" | "staging";
   orqea: OrqeaClient;
   links: LinkPolicy;
   userA: string;
-  tokens: { a: string; revoked: string; wrongScope: string | null };
+  /** Utilisateur B (délégation d'un autre utilisateur, mode des outils `delegated`). */
+  userB: string;
+  tokens: { a: string; b: string; revoked: string; wrongScope: string | null };
   own: { boardId: number; taskId: number };
   foreign: { boardId: number; taskId: number; searchTerm: string; boardIds: Set<string>; taskIds: Set<string> };
   encrypted: { boardId: number; taskId: number | null; searchTerm: string | null } | null;
   /** Le monde garantit des cartes chiffrées assignées à A, des notifications, un Chrono partagé. */
   rich: boolean;
   markers: readonly string[];
+  /** Castor : runs et runs de CI sondés (faux serveur seulement ; absent en recette). */
+  castor?: CastorIsolationIds;
   close(): Promise<void>;
 }
 
@@ -35,14 +40,38 @@ export function contextFor(target: IsolationTarget, token: string, userId = targ
   return createUserContext({ token, user: { id: userId, locale: "fr", timeZone: "Europe/Paris" }, agentId: "isolation" });
 }
 
+/**
+ * Contexte d'un outil de niveau `delegated` : déclencheur différé, sous une délégation de A qui
+ * l'autorise sans confirmation (SEC-14), limitée au board de A (et, pour Castor, à son dépôt et aux
+ * branches agent/*). Sans elle, le registre refuse l'outil avant tout appel à Orqea.
+ */
+export function delegatedContextFor(target: IsolationTarget, token: string, tool: string): UserContext {
+  return createUserContext({
+    token,
+    user: { id: target.userA, locale: "fr", timeZone: "Europe/Paris" },
+    agentId: "isolation",
+    trigger: "event",
+    delegation: {
+      id: "isolation-delegation",
+      agentId: "isolation",
+      boardIds: [String(target.own.boardId)],
+      tools: [tool],
+      writesWithoutConfirmation: [tool],
+      ...(target.castor ? { repo: target.castor.delegation.repo, branchPattern: target.castor.delegation.branchPattern } : {}),
+    },
+  });
+}
+
 export async function fakeTarget(): Promise<IsolationTarget> {
-  const fake = await startFakeOrqea(isolationWorld());
+  const castor = castorIsolation();
+  const fake = await startFakeOrqea(isolationWorld(), { extension: castor.extension });
   return {
     name: "fake",
     orqea: new OrqeaClient({ baseUrl: fake.url, timeoutMs: 5_000 }),
     links: createLinkPolicy({ publicOrigin: "https://orqea.test" }),
     userA: String(ALICE),
-    tokens: { a: TOKENS.alice, revoked: TOKENS.aliceRevoked, wrongScope: TOKENS.aliceWrongScope },
+    userB: String(BOB),
+    tokens: { a: TOKENS.alice, b: TOKENS.bob, revoked: TOKENS.aliceRevoked, wrongScope: TOKENS.aliceWrongScope },
     own: { boardId: IDS.boardAlice, taskId: IDS.taskAlice },
     foreign: {
       boardId: IDS.boardBob,
@@ -54,6 +83,7 @@ export async function fakeTarget(): Promise<IsolationTarget> {
     encrypted: { boardId: IDS.boardEncrypted, taskId: IDS.taskEncrypted, searchTerm: "ENC-SECRET" },
     rich: true,
     markers: MARKERS,
+    castor: castor.ids,
     close: () => fake.close(),
   };
 }
@@ -105,7 +135,8 @@ export async function stagingTarget(env: NodeJS.ProcessEnv = process.env): Promi
     orqea,
     links: createLinkPolicy({ publicOrigin: env.POD_ISOLATION_PUBLIC_URL ?? env.POD_ISOLATION_ORQEA_URL! }),
     userA,
-    tokens: { a: tokenA, revoked: env.POD_ISOLATION_TOKEN_REVOKED!, wrongScope: env.POD_ISOLATION_TOKEN_WRONG_SCOPE ?? null },
+    userB,
+    tokens: { a: tokenA, b: tokenB, revoked: env.POD_ISOLATION_TOKEN_REVOKED!, wrongScope: env.POD_ISOLATION_TOKEN_WRONG_SCOPE ?? null },
     own: {
       boardId: Number(ownBoard ? idOf(ownBoard, "id", "board_id") : 1),
       taskId: Number(ownTasks[0] ? idOf(ownTasks[0], "id", "card_id") : 1),

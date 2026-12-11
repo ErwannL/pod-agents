@@ -1,0 +1,6 @@
+{
+  "id": "23-taux-de-completion",
+  "title": "Taux de cartes terminées",
+  "description": "Ajouter completionRate(cards) dans src/stats.js : pourcentage entier (arrondi) de cartes terminées (done: true) ; 0 s'il n'y a aucune carte.",
+  "module": "src/stats.js"
+}

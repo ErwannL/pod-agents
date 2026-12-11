@@ -1,0 +1,6 @@
+{
+  "id": "26-nom-affiche",
+  "title": "Nom affiché d'un membre",
+  "description": "Ajouter displayName(user) dans src/users.js : « Prénom N. » (initiale du nom suivie d'un point) ; « Prénom » s'il n'y a pas de nom ; « Nom » s'il n'y a pas de prénom ; « Anonyme » sans prénom ni nom.",
+  "module": "src/users.js"
+}

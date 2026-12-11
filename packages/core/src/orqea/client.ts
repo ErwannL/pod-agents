@@ -2,7 +2,9 @@
 //
 // - Chaque appel porte le jeton `pod` du contexte, lu dans la WeakMap privée (jamais un paramètre).
 // - Seules les routes du catalogue `ORQEA_ROUTES` sont appelables ; les outils ne reçoivent qu'un
-//   lecteur GET (`OrqeaReader`) limité aux routes `tool: true`.
+//   lecteur GET (`OrqeaReader`) limité aux routes `tool: true`, plus, s'ils le déclarent, un écrivain
+//   limité à la copie de travail d'un run (`workspaceWrite`) ou, sous délégation, aux routes
+//   `delegatedWrite`.
 // - Délais bornés sur chaque appel, aucune redirection suivie, taille de réponse plafonnée.
 // - Aucune base de données, aucun cache de données (fraîcheur : chaque question relit Orqea).
 // - Un 403 qui n'est pas TOKEN_SCOPE devient `not_found` (SEC-05).
@@ -94,13 +96,51 @@ export class OrqeaClient {
     };
   }
 
+  /**
+   * Écrivain de la copie de travail d'un run (routes `workspaceWrite: true`, POST seulement), donné
+   * aux seuls outils qui le déclarent. Il ne touche que la copie jetable tenue par Orqea : en
+   * conversation comme en différé, rien n'en sort sans proposition confirmée ni délégation.
+   */
+  workspaceWriter(ctx: UserContext, signal?: AbortSignal): OrqeaWriter {
+    return {
+      post: <T>(key: OrqeaRouteKey, params: RouteParams, body: Record<string, unknown>) => {
+        const r = ORQEA_ROUTES[key] as OrqeaRoute | undefined;
+        if (!r || r.workspaceWrite !== true || r.method !== "POST" || r.tool || r.delegatedWrite === true) {
+          throw new Error(`Route ${String(key)} hors de la copie de travail d'un run.`);
+        }
+        return this.request<T>(ctx, key, params, { signal, body });
+      },
+    };
+  }
+
   async request<T = unknown>(
     ctx: UserContext,
     key: OrqeaRouteKey,
     params: RouteParams = {},
     options: RequestOptions = {},
   ): Promise<T> {
+    if ((ORQEA_ROUTES[key] as OrqeaRoute | undefined)?.service === true) {
+      throw new Error(`Route de service ${String(key)} : jamais avec un jeton d'utilisateur.`);
+    }
     return this.send<T>(tokenOf(ctx), ctx.correlationId, key, params, options);
+  }
+
+  /**
+   * Appel de service de la passerelle (exécuteur différé) : routes `service: true` seulement, avec le
+   * secret du Pod auprès d'Orqea, jamais un jeton d'utilisateur. Sert à obtenir une délégation et son
+   * jeton, ou à signaler l'arrêt d'une délégation.
+   */
+  async serviceRequest<T = unknown>(
+    secret: string,
+    correlationId: string,
+    key: OrqeaRouteKey,
+    params: RouteParams = {},
+    options: RequestOptions = {},
+  ): Promise<T> {
+    const r = ORQEA_ROUTES[key] as OrqeaRoute | undefined;
+    if (!r || r.service !== true) throw new Error(`Route ${String(key)} : pas une route de service.`);
+    if (typeof secret !== "string" || secret.length < 32 || /\s/.test(secret)) throw new Error("Secret de service invalide.");
+    return this.send<T>(secret, correlationId, key, params, options);
   }
 
   /**

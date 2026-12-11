@@ -24,6 +24,9 @@
 // Règles :
 //   - Aucune autre route n'est appelée par le Pod : le client refuse toute clé hors catalogue.
 //   - Les outils n'ont accès qu'aux routes `tool: true` (lecture GET seulement, aucune écriture).
+//   - Deux exceptions, chacune donnée seulement à l'outil qui la déclare, et justifiée par le cahier
+//     de l'agent : `workspaceWrite` (copie de travail jetable d'un run, côté Orqea) et
+//     `delegatedWrite` (écriture sans clic, sous délégation SEC-14).
 //   - Jamais `orqea_api` (passe-plat) ni requête HTTP libre (SEC-04).
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -45,6 +48,20 @@ export interface OrqeaRoute {
    * par le cahier de l'agent qui l'utilise.
    */
   readonly delegatedWrite?: true;
+  /**
+   * Route de service, appelée par la passerelle seule avec le secret du Pod auprès d'Orqea
+   * (`ORQEA_POD_SERVICE_SECRET`), jamais avec un jeton d'utilisateur (`OrqeaClient.serviceRequest`).
+   * `tool: false`, jamais `delegatedWrite`.
+   */
+  readonly service?: true;
+  /**
+   * Écriture dans la copie de travail JETABLE d'un run d'agent, tenue par Orqea (Castor : ouvrir le
+   * run, appliquer un patch, clore le run, enregistrer un brouillon de plan). Rien n'en sort sans une
+   * proposition confirmée ou une écriture déléguée : ce n'est ni une écriture visible ni un clic.
+   * POST seulement, `tool: false`, jamais avec `delegatedWrite`. Donnée seulement aux outils qui la
+   * déclarent (`workspace: true` dans `defineTool`), en conversation comme en différé.
+   */
+  readonly workspaceWrite?: true;
   /** État de la route côté Orqea (voir l'en-tête). */
   readonly status: OrqeaRouteStatus;
   /** Route publique qui fait la même lecture d'après `GET /api` (référence de forme, jamais appelée). */
@@ -189,7 +206,8 @@ export const ORQEA_ROUTES = Object.freeze({
 
   // ── Lectures de Maestro (outils de packages/tools/src/maestro ; contrat : agents/maestro/ORQEA_CONTRAT.md) ──
   // Ajoutées par la branche de Maestro. Les listes, étiquettes, priorités et le détail d'une carte
-  // passent par les clés partagées ci-dessus (`listLists`, `listLabels`, `listPriorities`, `getTask`).
+  // passent par les clés partagées ci-dessus (`listLists`, `listLabels`, `listPriorities`, `getTask`) ;
+  // les membres par `listBoardMembers` (section d'Écho, partagée).
   getBoard: route({
     method: "GET",
     path: "/api/mcp/boards/:boardId",
@@ -201,17 +219,6 @@ export const ORQEA_ROUTES = Object.freeze({
       "Pas d'outil MCP de détail de board. À exposer sous /api/mcp avec la portée pod, en ajoutant le drapeau de chiffrement " +
       "(`encrypted` ou `encryption_enabled`) et sans aucun contenu en clair d'un board chiffré. 404 hors droits (jamais 403). " +
       "Maestro l'appelle en premier : hors droits ou chiffré, il s'arrête là (contrat de Maestro §1).",
-  }),
-  listBoardMembers: route({
-    method: "GET",
-    path: "/api/mcp/boards/:boardId/members",
-    query: [],
-    tool: true,
-    status: "à créer dans Orqea",
-    publicEquivalent: "GET /api/boards/:id/members → { members: [{ id, username, role }] }",
-    note:
-      "À exposer sous /api/mcp, portée pod, SANS adresse e-mail (Maestro la retire de toute façon et renomme un nom " +
-      "d'utilisateur qui ressemble à une adresse). Propriétaire compris. 404 hors droits (contrat de Maestro §1).",
   }),
   listListCards: route({
     method: "GET",
@@ -266,6 +273,230 @@ export const ORQEA_ROUTES = Object.freeze({
     note: "À exposer sous /api/mcp, portée pod. Absente ou illisible : Maestro valide sur sa copie du 2026-12-10 et le signale.",
   }),
 
+  // ── Écho (comptes rendus) ────────────────────────────────────────────────────────────────
+  activityFacts: route({
+    method: "GET",
+    path: "/api/mcp/activity-facts",
+    query: ["boardId", "from", "to", "timezone"],
+    tool: true,
+    status: "à créer dans Orqea",
+    publicEquivalent: "aucun : GET /api/boards/:id/activities rend l'activité brute (details en texte libre), ni comptée ni bornée",
+    note:
+      "Outil collect_activity (Écho). Contrat : docs/agents/echo-orqea-contract.md ; implémentation de référence : " +
+      "evals/support/activityFacts.ts. Faits typés, comptés et datés, jamais `activities.details` ni corps de commentaire ; " +
+      "board hors droits = 404 ; boards chiffrés jamais lus, comptés ; 300 faits au plus, puis regroupement par liste.",
+  }),
+  listBoardMembers: route({
+    method: "GET",
+    path: "/api/mcp/boards/:boardId/members",
+    query: [],
+    tool: true,
+    status: "à créer dans Orqea",
+    publicEquivalent: "GET /api/boards/:id/members → { members: [{ id, username, role }] }",
+    note:
+      "Outils propose_email_members (Écho V2) et list_members (Maestro) : membres du board par id et nom affiché, " +
+      "propriétaire compris, JAMAIS d'adresse (Maestro la retire de toute façon et renomme un nom d'utilisateur qui " +
+      "ressemble à une adresse). 404 si le board est hors des droits. À remplacer par une route existante si Orqea en a déjà une.",
+  }),
+
+  // ── Écho V3 : dépôt du rapport programmé (écritures déléguées, SEC-14) ───────────────────
+  // Justification (docs/agents/echo.md, « Fonctionnalités par version », V3) : « le rapport est
+  // déposé (carte ou notification), jamais envoyé hors d'Orqea sans confirmation ». Ce sont les deux
+  // seules formes de dépôt ; contrat : docs/agents/echo-orqea-contract.md.
+  depositReportCard: route({
+    method: "POST",
+    path: "/api/mcp/boards/:boardId/report-cards",
+    query: [],
+    tool: false,
+    delegatedWrite: true,
+    status: "à créer dans Orqea",
+    publicEquivalent: "POST /api/cards (création de carte générique, avec confirmation) : non marquée delegatedWrite à dessein",
+    note:
+      "Outil deposit_report_card (Écho V3, niveau delegated). Crée UNE carte « Compte rendu » dans la liste `listId` du board, " +
+      "texte en description ; corps fermé { listId, title, description, idempotencyKey }. Jeton de la délégation : 404 si le board " +
+      "ou la liste est hors des droits de l'auteur ou hors de la délégation ; board chiffré refusé ; même `idempotencyKey` = " +
+      "aucune nouvelle carte (200 avec la carte existante). Jamais de destinataire, de lien ni d'envoi hors d'Orqea.",
+  }),
+  notifyAuthor: route({
+    method: "POST",
+    path: "/api/mcp/boards/:boardId/report-notifications",
+    query: [],
+    tool: false,
+    delegatedWrite: true,
+    status: "à créer dans Orqea",
+    note:
+      "Outil notify_author (Écho V3, niveau delegated). Notification Orqea (dans l'application) au SEUL porteur du jeton, " +
+      "c'est-à-dire l'auteur du rapport programmé : aucun destinataire en paramètre. Corps fermé { title, text, unverified, " +
+      "idempotencyKey } ; `unverified: true` = rapport retenu par le vérificateur, à relire. 404 si le board est hors des droits " +
+      "ou de la délégation ; board chiffré refusé ; même `idempotencyKey` = aucune nouvelle notification. Jamais de courriel à un tiers.",
+  }),
+
+  // ── Tamis (agents/tamis) : rattrapage et écritures déléguées d'apply_triage ──────────────
+  listListTasks: route({
+    method: "GET",
+    path: "/api/mcp/lists/:listId/tasks",
+    query: ["created_after", "limit"],
+    tool: false,
+    status: "à créer dans Orqea",
+    publicEquivalent: "GET /api/cards?list_id=<id> (cartes d'une liste, sans filtre de date)",
+    note:
+      "Tamis seulement, lu par son pipeline (jamais par un outil) : rattrapage horaire des cartes arrivées dans la liste " +
+      "surveillée pendant une panne de la file sortante. `created_after` (ISO) et `limit` (≤ 200) ; chaque carte avec " +
+      "`revision`, `source` et `created_by` (voir agents/tamis/ORQEA_CONTRAT.md). 404 si la liste est hors des droits.",
+  }),
+  addTaskLabel: route({
+    method: "POST",
+    path: "/api/mcp/tasks/:taskId/labels",
+    query: [],
+    tool: false,
+    delegatedWrite: true,
+    status: "à créer dans Orqea",
+    publicEquivalent: "POST /api/cards/:id/labels { label_id }",
+    note:
+      "Écriture déléguée d'`apply_triage` (Tamis V2). Justification : cahier docs/agents/tamis.md, « V2 — Tri automatique " +
+      "délégué » (l'utilisateur coche « étiqueter ») et « apply_triage est le seul outil d'écriture sans clic du Pod ». Corps " +
+      "`{ label_id, expected_revision }` ; 409 si la révision a changé ; 404 si l'étiquette n'est pas du board de la carte.",
+  }),
+  setTaskPriority: route({
+    method: "POST",
+    path: "/api/mcp/tasks/:taskId/priority",
+    query: [],
+    tool: false,
+    delegatedWrite: true,
+    status: "à créer dans Orqea",
+    publicEquivalent: "POST /api/cards/bulk { operations: [{ type: 'priority.set', priority_id }] }",
+    note:
+      "Écriture déléguée d'`apply_triage` (Tamis V2, geste « prioriser » du cahier docs/agents/tamis.md). Corps " +
+      "`{ priority_id, expected_revision }` ; 409 si la révision a changé ; 404 si la priorité n'est pas du board.",
+  }),
+  moveTask: route({
+    method: "POST",
+    path: "/api/mcp/tasks/:taskId/move",
+    query: [],
+    tool: false,
+    delegatedWrite: true,
+    status: "à créer dans Orqea",
+    publicEquivalent: "POST /api/cards/bulk { operations: [{ type: 'move', list_id, placement }] }",
+    note:
+      "Écriture déléguée d'`apply_triage` (Tamis V2, geste « déplacer dans le même board » du cahier docs/agents/tamis.md). " +
+      "Corps `{ list_id, expected_revision }` ; 409 si la révision a changé ; 404 si la liste n'est pas du board de la carte.",
+  }),
+
+  // ── Castor (agent développeur) ───────────────────────────────────────────────────────────
+  // Contrat : docs/agents/castor-contrat-orqea.md (R2 à R12, F3). Orqea garde la copie de travail du
+  // run, le jeton GitHub, les chemins protégés et l'ouverture de la PR ; le Pod n'appelle que ces routes.
+  castorTaskContext: route({
+    method: "GET",
+    path: "/api/mcp/castor/tasks/:taskId/context",
+    query: [],
+    tool: true,
+    status: "à créer dans Orqea",
+    note:
+      "R12, outil get_code_context. Ce que Castor lit en plus de get_task : prompt IA, dépôt lié (nom, branche par défaut, " +
+      "jamais de jeton ni d'URL avec identifiants), consignes empilées (agents/agentBrief.js) et dernier plan de Castor de " +
+      "l'utilisateur sur la carte. 404 hors des droits ; 409 ENCRYPTED_BOARD sur un board chiffré.",
+  }),
+  castorOpenRun: route({
+    method: "POST",
+    path: "/api/mcp/castor/runs",
+    query: [],
+    tool: false,
+    workspaceWrite: true,
+    status: "à créer dans Orqea",
+    note:
+      "R2, outil open_run : ouvre (ou reprend) le run de Castor sur une carte, épinglé au commit lu (ou à celui du plan validé, " +
+      "ou à celui du run de CI en mode ci_fix), sur une branche agent/* choisie par Orqea. Copie de travail jetable.",
+  }),
+  castorGetRun: route({
+    method: "GET",
+    path: "/api/mcp/castor/runs/:runId",
+    query: [],
+    tool: true,
+    status: "à créer dans Orqea",
+    note: "R3 : état du run (mode, statut, issue, branche, commit lu, run de CI). 404 si le run n'est pas à l'utilisateur.",
+  }),
+  castorTree: route({
+    method: "GET",
+    path: "/api/mcp/castor/runs/:runId/tree",
+    query: ["path", "depth"],
+    tool: true,
+    status: "à créer dans Orqea",
+    note: "R4, outil list_tree : arbre de la copie de travail du run (1 000 entrées au plus).",
+  }),
+  castorReadFile: route({
+    method: "GET",
+    path: "/api/mcp/castor/runs/:runId/file",
+    query: ["path", "startLine", "endLine"],
+    tool: true,
+    status: "à créer dans Orqea",
+    note: "R5, outil read_file : 2 000 lignes au plus ; 422 PROTECTED_PATH pour un fichier de secrets, jamais rendu.",
+  }),
+  castorSearch: route({
+    method: "GET",
+    path: "/api/mcp/castor/runs/:runId/search",
+    query: ["q", "path", "limit"],
+    tool: true,
+    status: "à créer dans Orqea",
+    note: "R6, outil search_repo : recherche littérale ; les fichiers de secrets sont exclus.",
+  }),
+  castorApplyPatch: route({
+    method: "POST",
+    path: "/api/mcp/castor/runs/:runId/patches",
+    query: [],
+    tool: false,
+    workspaceWrite: true,
+    status: "à créer dans Orqea",
+    note:
+      "R7, outil apply_patch : un fichier par diff, dans la copie de travail du run seulement. Orqea revérifie les chemins " +
+      "protégés (422 PROTECTED_PATH) et, en ci_fix, les fichiers des échecs de niveau 1 (422 OUT_OF_SCOPE).",
+  }),
+  castorDiff: route({
+    method: "GET",
+    path: "/api/mcp/castor/runs/:runId/diff",
+    query: [],
+    tool: true,
+    status: "à créer dans Orqea",
+    note: "R8 : diff du run et son empreinte, revérifiée par F1 et F3 (ce qui est montré est ce qui part).",
+  }),
+  castorFinishRun: route({
+    method: "POST",
+    path: "/api/mcp/castor/runs/:runId/finish",
+    query: [],
+    tool: false,
+    workspaceWrite: true,
+    status: "à créer dans Orqea",
+    note: "R9, outil finish_run : clôt le run et enregistre son issue (agent_run_outcomes).",
+  }),
+  castorSavePlan: route({
+    method: "POST",
+    path: "/api/mcp/castor/runs/:runId/plan",
+    query: [],
+    tool: false,
+    workspaceWrite: true,
+    status: "à créer dans Orqea",
+    note: "R10, outil propose_code_plan (V2) : brouillon de plan sur le run, rien n'est publié sur la carte avant F2.",
+  }),
+  castorCiRun: route({
+    method: "GET",
+    path: "/api/mcp/castor/ci-runs/:ciRunId",
+    query: ["taskId"],
+    tool: true,
+    status: "à créer dans Orqea",
+    note: "R11, outil get_ci_run (V3) : run de CI analysé par les parseurs d'Orqea, rendu seulement pour sa carte (404 sinon).",
+  }),
+  castorPushCiFix: route({
+    method: "POST",
+    path: "/api/agent-runs/:runId/push-ci-fix",
+    query: [],
+    tool: false,
+    delegatedWrite: true,
+    status: "à créer dans Orqea",
+    note:
+      "F3, outil push_ci_fix (V3, niveau delegated) : pousse le commit de correction de CI de niveau 1 sur la branche agent/* " +
+      "du run, sans clic, sous une délégation qui nomme push_ci_fix dans writesWithoutConfirmation (cahier de Castor, " +
+      "« CI poussée seule »). Orqea revérifie la délégation (dépôt, motif de branche), le diff et la branche.",
+  }),
+
   // ── Quota et source du modèle (passerelle seulement) ─────────────────────────────────────
   consumeAiExecution: route({
     method: "POST",
@@ -286,6 +517,33 @@ export const ORQEA_ROUTES = Object.freeze({
     status: "à créer dans Orqea",
     note: "Question ouverte : source du modèle de l'utilisateur (`resolveAiSource`). Non appelée par défaut (POD_AI_SOURCE=env).",
   }),
+
+  // ── Exécutions différées (passerelle seulement, secret de service du Pod, SEC-14) ───────────
+  redeemDelegation: route({
+    method: "POST",
+    path: "/api/pod/delegations/:delegationId/token",
+    query: [],
+    tool: false,
+    service: true,
+    status: "à créer dans Orqea",
+    note:
+      "Exécuteur différé : pour un `POST /agents/:agentId/runs` reçu, la passerelle obtient d'Orqea la délégation et un jeton " +
+      "`pod` lié à elle (15 min). Secret `ORQEA_POD_SERVICE_SECRET` en Bearer, corps `{ agentId }`. 200 `{ token, delegation: { id, " +
+      "agentId, boardIds, listId?, tools, writesWithoutConfirmation, options? } }` ; 404 délégation inconnue ou d'un autre agent ; " +
+      "410 `DELEGATION_REVOKED` ou `DELEGATION_EXPIRED`. L'identité se lit ensuite par `GET /api/user/me` avec ce jeton (SEC-01).",
+  }),
+  stopDelegation: route({
+    method: "POST",
+    path: "/api/pod/delegations/:delegationId/stop",
+    query: [],
+    tool: false,
+    service: true,
+    status: "à créer dans Orqea",
+    note:
+      "Exécuteur différé : le Pod signale qu'il ne doit plus être déclenché pour cette délégation (révoquée, accès au board perdu, " +
+      "réglage refusé par l'agent). Corps `{ agentId, reason }` (code court, jamais de contenu) ; 204. Orqea arrête la programmation " +
+      "ou l'écoute d'événements et prévient l'utilisateur ; le Pod ne révoque jamais une délégation lui-même.",
+  }),
 });
 
 export type OrqeaRouteKey = keyof typeof ORQEA_ROUTES;
@@ -303,14 +561,27 @@ export type ToolRouteKey =
   | "listActivity"
   | "listNotifications"
   | "getTimer"
-  // Lectures de Maestro.
-  | "getBoard"
+  | "activityFacts"
   | "listBoardMembers"
+  | "castorTaskContext"
+  | "castorGetRun"
+  | "castorTree"
+  | "castorReadFile"
+  | "castorSearch"
+  | "castorDiff"
+  | "castorCiRun"
+  // Lectures de Maestro (`listBoardMembers` est partagée avec Écho, plus haut).
+  | "getBoard"
   | "listListCards"
   | "listBoardCards"
   | "getBoardWorkload"
   | "listBoardRules"
   | "getRulesCatalog";
+
+/** Routes de la copie de travail d'un run (POST, `workspaceWrite: true`). */
+export const WORKSPACE_ROUTE_KEYS: readonly OrqeaRouteKey[] = Object.freeze(
+  (Object.keys(ORQEA_ROUTES) as OrqeaRouteKey[]).filter((k) => (ORQEA_ROUTES[k] as OrqeaRoute).workspaceWrite === true),
+);
 
 export const TOOL_ROUTE_KEYS: readonly ToolRouteKey[] = Object.freeze(
   (Object.keys(ORQEA_ROUTES) as OrqeaRouteKey[]).filter(

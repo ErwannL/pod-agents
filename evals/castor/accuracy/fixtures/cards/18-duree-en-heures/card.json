@@ -1,0 +1,6 @@
+{
+  "id": "18-duree-en-heures",
+  "title": "Afficher les heures dans les durées",
+  "description": "formatDuration(65 minutes) affiche « 65 min ». Au-delà de 59 minutes, afficher les heures : « 1 h 05 min », « 2 h 00 min ». En dessous, « 45 min » ne change pas.",
+  "module": "src/duration.js"
+}
