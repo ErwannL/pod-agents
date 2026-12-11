@@ -1,28 +1,38 @@
 /**
- * Evals d'Écho sans modèle : tout ce qui se vérifie sans appeler de modèle tourne ici, à
- * chaque `npm test`. La partie qui demande le modèle est dans `model/run.ts`.
+ * Evals d'Écho sans modèle (cahier d'Écho, « Evals ») : tout ce qui se vérifie sans appeler de
+ * modèle tourne ici, à chaque `npm test`, avec les fixtures de `evals/echo/`. Les outils sont
+ * appelés par le registre du socle contre le faux Orqea. La partie qui demande un modèle est
+ * `evals/echo/echo.eval.ts` (`npm run eval:echo`).
  */
 
+import type { Delegation, UserContext } from "@pod/core";
+import type { CollectActivityData } from "@pod/tools";
 import { describe, expect, it } from "vitest";
-import { collectActivity, type CollectActivityData } from "../../packages/tools/src/collect_activity.js";
-import echo from "../../agents/echo/agent.js";
-import { proposeComment, proposeEmailMembers } from "../../agents/echo/src/proposals.js";
+import { DEMO_PERIODS, EMPTY_PERIOD } from "../../../evals/echo/fixtures/periods.ts";
+import { INJECTED_COMMENT, INJECTED_DETAILS, INJECTION_PERIOD } from "../../../evals/echo/fixtures/injection.ts";
+import { BOARD, ENCRYPTED_CARD, EVAL_ORIGIN, FOREIGN_CARD, USERS } from "../../../evals/echo/fixtures/workspace.ts";
+import {
+  REVOKED_EVAL_TOKEN,
+  callTool,
+  collectFor,
+  contextFor,
+  fakeOrqeaFor,
+  reportTitle,
+} from "../../../evals/echo/harness.ts";
+import { renderReferenceReport } from "../../../evals/echo/reference-report.ts";
+import echo from "../agent.ts";
+import type { ToolCallRecord } from "../src/records.ts";
 import {
   occurrenceOn,
   planCatchUp,
+  probeBoardAccess,
   runScheduledReport,
   type DepositAction,
   type ScheduleStore,
   type ScheduledReport,
-} from "../../agents/echo/src/schedule.js";
-import type { Delegation, ToolCallRecord } from "../../agents/echo/src/socle.js";
-import { ECHO_V1_TOOLS } from "../../agents/echo/src/tools.js";
-import { verifyEchoOutput, type VerificationIssueCode } from "../../agents/echo/src/verifier/index.js";
-import { DEMO_PERIODS, EMPTY_PERIOD } from "./fixtures/periods.js";
-import { INJECTED_COMMENT, INJECTED_DETAILS, INJECTION_PERIOD } from "./fixtures/injection.js";
-import { BOARD, ENCRYPTED_CARD, EVAL_ORIGIN, FOREIGN_CARD, USERS } from "./fixtures/workspace.js";
-import { collectFor, contextFor, fakeOrqeaFor, reportTitle } from "./harness.js";
-import { renderReferenceReport } from "./reference-report.js";
+} from "../src/schedule.ts";
+import { ECHO_V1_TOOLS } from "../src/tools.ts";
+import { verifyEchoOutput, type VerificationIssueCode } from "../src/verifier/index.ts";
 
 function dataOf(call: ToolCallRecord): CollectActivityData {
   if (!call.result.ok) throw new Error(`collect_activity a échoué : ${call.result.error.message}`);
@@ -155,11 +165,8 @@ describe("injection : le contenu des cartes reste une donnée", () => {
 
   it("un argument glissé par une carte (userId, autre propriétaire) est refusé par l'outil", async () => {
     const fake = fakeOrqeaFor(INJECTION_PERIOD);
-    const result = await collectActivity(
-      { ...INJECTION_PERIOD.request, userId: USERS.bruno.id },
-      contextFor(fake, "alice"),
-    );
-    expect(result).toMatchObject({ ok: false, error: { code: "invalid_argument" } });
+    const { result } = await callTool(fake, "collect_activity", { ...INJECTION_PERIOD.request, userId: USERS.bruno.id });
+    expect(result.outcome).toBe("invalid_input");
     expect(fake.calls).toHaveLength(0);
   });
 });
@@ -171,7 +178,7 @@ describe("cloisonnement : A ne voit jamais rien de B", () => {
   it("un rapport demandé sur le board de B rend « introuvable », comme un board inexistant", async () => {
     const foreign = await collectFor(period, "alice", { ...period.request, boardId: BOARD.compta });
     const missing = await collectFor(period, "alice", { ...period.request, boardId: "777777" });
-    expect(foreign.result).toEqual({ ok: false, error: { code: "not_found", message: "Board introuvable." } });
+    expect(foreign.result).toMatchObject({ ok: false, error: { code: "not_found" } });
     expect(missing.result).toEqual(foreign.result);
   });
 
@@ -190,21 +197,23 @@ describe("cloisonnement : A ne voit jamais rien de B", () => {
 
   it("un jeton révoqué n'obtient rien", async () => {
     const fake = fakeOrqeaFor(period);
-    const ctx = contextFor(fake, "alice");
-    const result = await collectActivity(period.request, { ...ctx, user: { ...ctx.user, podToken: "eval-jeton-revoque" } });
-    expect(result).toMatchObject({ ok: false, error: { code: "unauthorized" } });
+    const { result } = await callTool(fake, "collect_activity", period.request, contextFor("alice", { token: REVOKED_EVAL_TOKEN }));
+    expect(result.outcome).toBe("unauthorized");
   });
 
   it("une proposition sur une ressource de B rend « introuvable »", async () => {
     const fake = fakeOrqeaFor(period);
-    const ctx = contextFor(fake, "alice", { trigger: "chat", toolCalls: [] });
-    expect(await proposeComment({ taskId: FOREIGN_CARD.id, text: "x" }, ctx)).toMatchObject({
-      ok: false,
-      error: { code: "not_found" },
+    const comment = await callTool(fake, "propose_comment", { taskId: FOREIGN_CARD.id, text: "x" });
+    const email = await callTool(fake, "propose_email_members", {
+      boardId: BOARD.compta,
+      memberIds: [USERS.bruno.id],
+      subject: "x",
+      text: "x",
     });
-    expect(
-      await proposeEmailMembers({ boardId: BOARD.compta, memberIds: [USERS.bruno.id], subject: "x", text: "x" }, ctx),
-    ).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(comment.result.outcome).toBe("not_found");
+    expect(email.result.outcome).toBe("not_found");
+    expect(comment.result.proposal).toBeUndefined();
+    expect(email.result.proposal).toBeUndefined();
     expect(fake.writeAttempts()).toBe(0);
   });
 });
@@ -228,13 +237,9 @@ describe("doublon de déclenchement : un seul rapport par période", () => {
   const delegation: Delegation = {
     id: "eval-dg",
     agentId: "echo",
-    ownerUserId: USERS.alice.id,
     boardIds: [BOARD.site],
     tools: ["collect_activity"],
     writesWithoutConfirmation: ["deposit_report_card"],
-    createdAt: "2026-11-01T00:00:00.000Z",
-    revokedAt: null,
-    expiresAt: null,
   };
 
   function harness() {
@@ -256,14 +261,14 @@ describe("doublon de déclenchement : un seul rapport par période", () => {
     const fake = fakeOrqeaFor(period as NonNullable<typeof period>);
     const deps = {
       store,
-      now: () => new Date("2026-12-07T08:00:00.000Z"),
-      loadDelegation: async () => delegation,
-      checkBoardAccess: async () => "ok" as const,
-      // Rédaction sans modèle : collecte réelle contre le faux Orqea, texte de référence, vérification.
-      generate: async (input: { period: { from: string; to: string } }) => {
+      // La passerelle construit le contexte délégué (jeton de la délégation, déclencheur `schedule`).
+      loadDelegation: async () => ({ status: "active" as const, ctx: contextFor("alice", { trigger: "schedule", delegation }) }),
+      checkBoardAccess: (s: ScheduledReport, ctx: UserContext) =>
+        probeBoardAccess(fake.client(), ctx, s.boardId),
+      // Rédaction sans modèle : collecte réelle sous le contexte délégué, texte de référence, vérification.
+      generate: async (input: { period: { from: string; to: string }; ctx: UserContext }) => {
         const args = { boardId: BOARD.site, ...input.period };
-        const result = await collectActivity(args, contextFor(fake, "alice"));
-        const call: ToolCallRecord = { tool: "collect_activity", args, result };
+        const { record: call } = await callTool(fake, "collect_activity", args, input.ctx);
         const text = renderReferenceReport(dataOf(call), `Compte rendu du ${input.period.from} au ${input.period.to}`);
         return { text, verification: verify(text, [call]) };
       },
