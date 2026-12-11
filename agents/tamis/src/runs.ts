@@ -92,7 +92,7 @@ export async function lotHoraire(t: ContexteTamis, ctx: UserContext): Promise<Bi
     const curseur = etat.rattrapage;
     const depuis = curseur?.creeeLe ?? politique.creeeLe ?? etat.premiereVue;
     // Lecture plus large que le budget : les cartes déjà triées ou exclues ne coûtent rien.
-    const cartes = await tamis.lireCartesDeListe(t.orqea, ctx, politique.listeId, depuis, Math.min(200, budget * 4));
+    const cartes = await tamis.lireCartesDeListe(t.orqea.reader(ctx), politique.listeId, depuis, Math.min(200, budget * 4));
     let dernier = curseur;
     for (const carte of [...(cartes.ok ? cartes.data : [])].sort(comparerPosition)) {
       if (curseur && comparerPosition(carte, curseur) <= 0) continue;

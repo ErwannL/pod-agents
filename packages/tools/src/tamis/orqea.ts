@@ -3,8 +3,9 @@
  * (`OrqeaClient` de `@pod/core`) et ses routes du catalogue `ORQEA_ROUTES` :
  *
  * - lectures par le lecteur des outils (`OrqeaReader`, routes `tool: true`) :
- *   `listBoards`, `getTask`, `listLists`, `listLabels`, `listPriorities`, `searchTasks` ;
- * - rattrapage horaire par `listListTasks` (route `tool: false`, lue par le pipeline seulement) ;
+ *   `listBoards`, `getTask`, `listLists`, `listLabels`, `listPriorities`, `searchTasks`,
+ *   et `listListTasks` pour le rattrapage horaire (lue par le pipeline seulement : aucun
+ *   outil ne l'expose au modèle) ;
  * - écritures déléguées d'`apply_triage` par l'écrivain du socle (`OrqeaWriter`), sur
  *   les seules routes `delegatedWrite: true` : `addTaskLabel`, `setTaskPriority`, `moveTask`.
  *
@@ -12,7 +13,7 @@
  * au nommage tant que les routes `/api/mcp` sont « à confirmer contre workRoutes.js ».
  * Le contrat attendu d'Orqea est décrit dans `agents/tamis/ORQEA_CONTRAT.md`.
  */
-import { OrqeaError, type OrqeaClient, type OrqeaReader, type OrqeaWriter, type RouteParams, type ToolRouteKey, type UserContext } from "@pod/core";
+import { OrqeaError, type OrqeaReader, type OrqeaWriter, type RouteParams, type ToolRouteKey } from "@pod/core";
 import { asList, bool, boardRows, isEncrypted, isRecord, isoDate, pick, str, taskRows, type Raw } from "../normalize.ts";
 import { fail, ok, type Result } from "./resultat.ts";
 
@@ -305,30 +306,25 @@ export async function rechercherDansBoard(
 }
 
 /**
- * Cartes d'une liste créées depuis une date (rattrapage horaire). Route `tool: false` :
- * seul le pipeline la lit, avec le contexte de la délégation.
+ * Cartes d'une liste créées depuis une date (rattrapage horaire), par le lecteur GET du
+ * socle (`listListTasks`). Aucun outil ne l'expose : seul le pipeline la lit, avec le
+ * contexte de la délégation.
  */
 export async function lireCartesDeListe(
-  orqea: OrqeaClient,
-  ctx: UserContext,
+  lecteur: OrqeaReader,
   listId: number,
   creeesApres: string | undefined,
   limite: number,
-  signal?: AbortSignal,
 ): Promise<Result<CarteDeListe[], ErreurLecture>> {
-  try {
-    const corps = await orqea.request(ctx, "listListTasks", { listId, created_after: creeesApres, limit: limite }, { signal });
-    if (corpsChiffre(corps)) return fail("not_found");
-    return ok(
-      asList(corps, "tasks", "cards")
-        .filter((r) => !isEncrypted(r))
-        .map(lireCarteDeListeJson)
-        .filter((c): c is CarteDeListe => c !== undefined),
-    );
-  } catch (erreur) {
-    const code = versErreurOrqea(erreur);
-    return fail(code === "conflict" ? "unavailable" : code);
-  }
+  const lu = await lire(lecteur, "listListTasks", { listId, created_after: creeesApres, limit: limite });
+  if (!lu.ok) return lu;
+  if (corpsChiffre(lu.data)) return fail("not_found");
+  return ok(
+    asList(lu.data, "tasks", "cards")
+      .filter((r) => !isEncrypted(r))
+      .map(lireCarteDeListeJson)
+      .filter((c): c is CarteDeListe => c !== undefined),
+  );
 }
 
 // ---------------------------------------------------------------------------
