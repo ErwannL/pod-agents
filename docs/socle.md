@@ -32,6 +32,7 @@ Node 22.18 ou plus exécute le TypeScript directement : il n'y a pas d'étape de
 | `npm run test:isolation` | Cloisonnement seul (ce que la CI rend bloquant) |
 | `npm run check` | Les trois à la suite |
 | `npm run eval:kea` | Evals de Kéa avec un vrai modèle (`evals/kea/*.eval.ts`), sautées sans clé |
+| `npm run eval:castor` | Evals de Castor avec un vrai modèle (`evals/castor/castor.eval.ts`), sautées sans clé |
 | `npm start` | Démarre la passerelle (`gateway/src/main.ts`) |
 
 Après un échec, relancer seulement ce qui a échoué : `npx vitest run chemin/du/test.ts -t "nom du test"`.
@@ -240,6 +241,12 @@ Les sondes tournent contre le faux Orqea (toujours) et contre une vraie recette 
 (et en option `POD_ISOLATION_TOKEN_WRONG_SCOPE`, `POD_ISOLATION_ENCRYPTED_BOARD_ID`,
 `POD_ISOLATION_ENCRYPTED_TASK_ID`, `POD_ISOLATION_PUBLIC_URL`) sont définies : sans elles, les tests de
 recette sont **sautés** (c'est le nombre de tests « skipped » de `npm test`).
+
+Un outil de niveau `delegated` est sondé en différé, sous une délégation de A qui l'autorise
+(`delegatedContextFor`) ; en conversation, le test vérifie que le registre le refuse. Un agent dont les
+routes ont leur propre faux Orqea le branche sur le faux serveur commun par `startFakeOrqea(world,
+{ extension })`, appelée après l'authentification (Castor : `evals/castor/mock-orqea/isolation.ts`, ses
+runs sondés dans `IsolationTarget.castor`).
 
 ## Tester un agent sans modèle
 
