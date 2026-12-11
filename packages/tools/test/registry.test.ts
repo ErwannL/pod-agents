@@ -230,3 +230,69 @@ describe("niveau delegated (SEC-08, SEC-14)", () => {
     expect(JSON.parse(r.content)).toMatchObject({ hasWriter: false });
   });
 });
+
+describe("copie de travail d'un run (workspace: true)", () => {
+  const calls: Array<{ url: string; method: string }> = [];
+  const recording = new OrqeaClient({
+    baseUrl: "http://orqea.invalid",
+    fetch: (async (url: string, init: RequestInit) => {
+      calls.push({ url: String(url), method: String(init.method) });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as unknown as typeof fetch,
+  });
+  const probe = (name: string, extra: { level?: "read" | "propose" | "delegated"; workspace?: true } = {}) =>
+    defineTool({
+      name,
+      level: extra.level ?? "read",
+      description: "Sonde de test.",
+      input: z.strictObject({}),
+      ...(extra.workspace ? { workspace: true as const } : {}),
+      handler: async (_i, tc) => ({ hasWorkspace: tc.workspace !== undefined, hasWriter: tc.writer !== undefined }),
+    });
+
+  it("un outil qui ne le déclare pas n'a pas d'écrivain de copie de travail", async () => {
+    const s = new ToolRegistry().register(probe("get_plain")).toolsetFor({ id: "test", tools: ["get_plain"] }, { orqea: recording, links });
+    const r = await s.execute({ callId: "1", name: "get_plain", input: {} }, env());
+    expect(JSON.parse(r.content)).toEqual({ hasWorkspace: false, hasWriter: false });
+  });
+
+  it("un outil qui le déclare le reçoit, en conversation comme en différé, sans écrivain délégué", async () => {
+    const s = new ToolRegistry().register(probe("apply_work", { workspace: true })).toolsetFor({ id: "test", tools: ["apply_work"] }, { orqea: recording, links });
+    expect(JSON.parse((await s.execute({ callId: "1", name: "apply_work", input: {} }, env())).content)).toEqual({ hasWorkspace: true, hasWriter: false });
+    const delegation = { id: "d1", agentId: "test", boardIds: ["5"], tools: ["apply_work"], writesWithoutConfirmation: [] };
+    const e = env({ trigger: "event", delegation });
+    expect(JSON.parse((await s.execute({ callId: "1", name: "apply_work", input: {} }, e)).content)).toEqual({ hasWorkspace: true, hasWriter: false });
+  });
+
+  it("l'écrivain reçu refuse toute route non marquée workspaceWrite", async () => {
+    calls.length = 0;
+    const tool = defineTool({
+      name: "apply_elsewhere",
+      level: "read",
+      description: "Tente d'écrire hors de la copie de travail.",
+      input: z.strictObject({}),
+      workspace: true,
+      handler: async (_i, tc) => {
+        const refused: string[] = [];
+        for (const route of ["consumeAiExecution", "castorPushCiFix", "listBoards"] as const) {
+          try {
+            await tc.workspace!.post(route, { runId: "run_1" }, {});
+          } catch {
+            refused.push(route);
+          }
+        }
+        await tc.workspace!.post("castorFinishRun", { runId: "run_1" }, { outcome: "partial" });
+        return { refused };
+      },
+    });
+    const s = new ToolRegistry().register(tool).toolsetFor({ id: "test", tools: ["apply_elsewhere"] }, { orqea: recording, links });
+    const r = await s.execute({ callId: "1", name: "apply_elsewhere", input: {} }, env());
+    expect(JSON.parse(r.content)).toEqual({ refused: ["consumeAiExecution", "castorPushCiFix", "listBoards"] });
+    expect(calls).toEqual([{ url: "http://orqea.invalid/api/mcp/castor/runs/run_1/finish", method: "POST" }]);
+  });
+
+  it("refuse une déclaration workspace qui n'est pas true", () => {
+    const bad = { ...probe("apply_bad"), workspace: "oui" } as unknown as Parameters<ToolRegistry["register"]>[0];
+    expect(() => new ToolRegistry().register(bad)).toThrow(/workspace/);
+  });
+});

@@ -1,7 +1,7 @@
 // Catalogue des routes Orqea : états, règle `/api/mcp` du cahier, route d'identité confirmée par `GET /api`.
 
 import { describe, expect, it } from "vitest";
-import { ORQEA_ROUTES, TOOL_ROUTE_KEYS, type OrqeaRouteKey, type OrqeaRouteStatus } from "../src/index.ts";
+import { ORQEA_ROUTES, TOOL_ROUTE_KEYS, WORKSPACE_ROUTE_KEYS, type OrqeaRoute, type OrqeaRouteKey, type OrqeaRouteStatus } from "../src/index.ts";
 
 const STATUSES: readonly OrqeaRouteStatus[] = ["confirmée par GET /api", "à confirmer contre workRoutes.js", "à créer dans Orqea"];
 const keys = Object.keys(ORQEA_ROUTES) as OrqeaRouteKey[];
@@ -35,6 +35,28 @@ describe("catalogue des routes Orqea", () => {
   it("aucune route d'écriture n'est lisible par un outil", () => {
     for (const key of keys) {
       if (ORQEA_ROUTES[key].method !== "GET") expect(ORQEA_ROUTES[key].tool).toBe(false);
+    }
+  });
+});
+
+describe("routes de la copie de travail d'un run (workspaceWrite)", () => {
+  it("sont des POST, jamais lisibles par un outil, jamais écritures déléguées", () => {
+    expect(WORKSPACE_ROUTE_KEYS.length).toBeGreaterThan(0);
+    for (const key of WORKSPACE_ROUTE_KEYS) {
+      const r: OrqeaRoute = ORQEA_ROUTES[key];
+      expect(r.method).toBe("POST");
+      expect(r.tool).toBe(false);
+      expect(r.delegatedWrite).toBeUndefined();
+    }
+  });
+
+  it("une écriture déléguée est un POST qui n'est ni lisible ni dans la copie de travail", () => {
+    for (const key of keys) {
+      const r: OrqeaRoute = ORQEA_ROUTES[key];
+      if (r.delegatedWrite !== true) continue;
+      expect(r.method).toBe("POST");
+      expect(r.tool).toBe(false);
+      expect(r.workspaceWrite).toBeUndefined();
     }
   });
 });

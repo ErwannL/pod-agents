@@ -7,6 +7,10 @@
 // qui la nomme dans `writesWithoutConfirmation` (SEC-08, SEC-14), en différé (`schedule` | `event`).
 // Son handler reçoit en plus `tc.writer`, limité aux routes `delegatedWrite: true` du catalogue.
 //
+// `workspace: true` (indépendant du niveau) : l'outil écrit dans la copie de travail JETABLE d'un
+// run d'agent tenue par Orqea (Castor). Son handler reçoit `tc.workspace`, limité aux routes
+// `workspaceWrite: true` du catalogue ; un outil qui ne le déclare pas ne le reçoit jamais.
+//
 // Garanties portées par le CODE (jamais par le prompt) :
 // - SEC-04 : `orqea_api` et tout outil générique sont refusés à l'enregistrement ; un handler ne
 //   reçoit qu'un lecteur GET limité au catalogue `ORQEA_ROUTES` (pas de requête libre, pas d'écriture).
@@ -49,6 +53,8 @@ export interface ToolContext {
   readonly orqea: OrqeaReader;
   /** Présent pour un outil `delegated` seulement, une fois la délégation vérifiée. */
   readonly writer?: OrqeaWriter;
+  /** Présent pour un outil qui déclare `workspace: true` seulement : copie de travail d'un run. */
+  readonly workspace?: OrqeaWriter;
   readonly links: LinkPolicy;
   /** L'utilisateur pour qui l'outil agit : sert seulement à filtrer en défense (ex. le temps Chrono). */
   readonly user: { readonly id: string; readonly locale: string; readonly timeZone: string };
@@ -69,6 +75,11 @@ export interface ToolDefinition<S extends z.ZodObject = z.ZodObject> {
   readonly level: ToolLevel;
   /** Libellé de l'indicateur d'activité (« consulte vos tâches »). */
   readonly activity?: { readonly fr: string; readonly en: string };
+  /**
+   * L'outil écrit dans la copie de travail jetable d'un run (routes `workspaceWrite`) : son handler
+   * reçoit `tc.workspace`. À déclarer seulement si le cahier de l'agent le justifie.
+   */
+  readonly workspace?: true;
   handler(input: z.output<S>, tc: ToolContext): Promise<unknown>;
 }
 
@@ -157,6 +168,7 @@ export class ToolRegistry {
       throw new Error(`Outil ${tool.name} : un outil propose_ doit avoir le niveau « propose ».`);
     }
     if (!tool.description.trim()) throw new Error(`Outil ${tool.name} : description vide.`);
+    if (tool.workspace !== undefined && tool.workspace !== true) throw new Error(`Outil ${tool.name} : workspace vaut true ou est absent.`);
     const schema = jsonSchemaOf(tool as unknown as ToolDefinition);
     if (schema.type !== "object" || schema.additionalProperties !== false) {
       throw new Error(`Outil ${tool.name} : l'entrée doit être un objet strict (z.strictObject).`);
@@ -256,6 +268,7 @@ async function executeTool(
   const tc: ToolContext = {
     orqea: deps.orqea.reader(env.ctx, signal),
     ...(tool.level === "delegated" ? { writer: deps.orqea.writer(env.ctx, signal) } : {}),
+    ...(tool.workspace === true ? { workspace: deps.orqea.workspaceWriter(env.ctx, signal) } : {}),
     links: deps.links,
     user: { id: env.ctx.user.id, locale: env.ctx.user.locale, timeZone: env.ctx.user.timeZone },
     agentId: env.ctx.agentId,

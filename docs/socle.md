@@ -165,6 +165,7 @@ checklist `{ total, done }`).
 | `getTimer` | `GET /api/mcp/timer?task_id` | à confirmer (temps par carte : à créer) | aucune route Chrono |
 | `consumeAiExecution` | `POST /api/pod/ai-executions` | à créer | — (même règle que `/api/assistant/chat` : fonctionnalité `aiAgents` + quota mensuel) |
 | `getAiSource` | `GET /api/pod/ai-source` | à créer | — |
+| `castor*` | `/api/mcp/castor/…`, `POST /api/agent-runs/:runId/push-ci-fix` | à créer | — (contrat : [`agents/castor-contrat-orqea.md`](agents/castor-contrat-orqea.md)) |
 
 ## Exécutions différées, délégation et écritures sans clic
 
@@ -185,6 +186,20 @@ Pour les agents qui agissent sans l'utilisateur (Écho programmé, Tamis) :
   `delegatedWrite: true` (POST, `tool: false`). Un outil `read` ou `propose` ne reçoit jamais d'écrivain.
   Aucune route n'est marquée `delegatedWrite` aujourd'hui : l'agent qui en a besoin l'ajoute, avec la
   justification de son cahier.
+
+## Écrire dans la copie de travail d'un run (`workspaceWrite`)
+
+Castor modifie un dépôt dans une **copie de travail jetable** tenue par Orqea (le run) : ouvrir le
+run, appliquer un patch, le clore, enregistrer un brouillon de plan. Rien n'en sort sans une
+proposition confirmée (`propose_*`) ou une écriture déléguée (`delegated`) : ce n'est donc ni une
+écriture visible ni un clic, mais ce n'est pas une lecture non plus.
+
+- **Route** : `workspaceWrite: true` dans `ORQEA_ROUTES` (POST, `tool: false`, jamais avec
+  `delegatedWrite`) ; `WORKSPACE_ROUTE_KEYS` les liste.
+- **Outil** : `defineTool({ ..., workspace: true })`, quel que soit son niveau. Son handler reçoit
+  `tc.workspace.post(route, params, body)`, limité à ces routes ; un outil qui ne le déclare pas ne le
+  reçoit jamais, et `tc.writer` (délégué) refuse ces routes.
+- En conversation comme en différé : sous délégation, l'outil doit en plus figurer dans `tools`.
 
 ## Relire la réponse finale
 

@@ -24,6 +24,9 @@
 // Règles :
 //   - Aucune autre route n'est appelée par le Pod : le client refuse toute clé hors catalogue.
 //   - Les outils n'ont accès qu'aux routes `tool: true` (lecture GET seulement, aucune écriture).
+//   - Deux exceptions, chacune donnée seulement à l'outil qui la déclare, et justifiée par le cahier
+//     de l'agent : `workspaceWrite` (copie de travail jetable d'un run, côté Orqea) et
+//     `delegatedWrite` (écriture sans clic, sous délégation SEC-14).
 //   - Jamais `orqea_api` (passe-plat) ni requête HTTP libre (SEC-04).
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -45,6 +48,14 @@ export interface OrqeaRoute {
    * par le cahier de l'agent qui l'utilise.
    */
   readonly delegatedWrite?: true;
+  /**
+   * Écriture dans la copie de travail JETABLE d'un run d'agent, tenue par Orqea (Castor : ouvrir le
+   * run, appliquer un patch, clore le run, enregistrer un brouillon de plan). Rien n'en sort sans une
+   * proposition confirmée ou une écriture déléguée : ce n'est ni une écriture visible ni un clic.
+   * POST seulement, `tool: false`, jamais avec `delegatedWrite`. Donnée seulement aux outils qui la
+   * déclarent (`workspace: true` dans `defineTool`), en conversation comme en différé.
+   */
+  readonly workspaceWrite?: true;
   /** État de la route côté Orqea (voir l'en-tête). */
   readonly status: OrqeaRouteStatus;
   /** Route publique qui fait la même lecture d'après `GET /api` (référence de forme, jamais appelée). */
@@ -187,6 +198,121 @@ export const ORQEA_ROUTES = Object.freeze({
       "à créer : uniquement le temps du porteur du jeton (Chrono ne montre à chacun que son temps).",
   }),
 
+  // ── Castor (agent développeur) ───────────────────────────────────────────────────────────
+  // Contrat : docs/agents/castor-contrat-orqea.md (R2 à R12, F3). Orqea garde la copie de travail du
+  // run, le jeton GitHub, les chemins protégés et l'ouverture de la PR ; le Pod n'appelle que ces routes.
+  castorTaskContext: route({
+    method: "GET",
+    path: "/api/mcp/castor/tasks/:taskId/context",
+    query: [],
+    tool: true,
+    status: "à créer dans Orqea",
+    note:
+      "R12, outil get_code_context. Ce que Castor lit en plus de get_task : prompt IA, dépôt lié (nom, branche par défaut, " +
+      "jamais de jeton ni d'URL avec identifiants), consignes empilées (agents/agentBrief.js) et dernier plan de Castor de " +
+      "l'utilisateur sur la carte. 404 hors des droits ; 409 ENCRYPTED_BOARD sur un board chiffré.",
+  }),
+  castorOpenRun: route({
+    method: "POST",
+    path: "/api/mcp/castor/runs",
+    query: [],
+    tool: false,
+    workspaceWrite: true,
+    status: "à créer dans Orqea",
+    note:
+      "R2, outil open_run : ouvre (ou reprend) le run de Castor sur une carte, épinglé au commit lu (ou à celui du plan validé, " +
+      "ou à celui du run de CI en mode ci_fix), sur une branche agent/* choisie par Orqea. Copie de travail jetable.",
+  }),
+  castorGetRun: route({
+    method: "GET",
+    path: "/api/mcp/castor/runs/:runId",
+    query: [],
+    tool: true,
+    status: "à créer dans Orqea",
+    note: "R3 : état du run (mode, statut, issue, branche, commit lu, run de CI). 404 si le run n'est pas à l'utilisateur.",
+  }),
+  castorTree: route({
+    method: "GET",
+    path: "/api/mcp/castor/runs/:runId/tree",
+    query: ["path", "depth"],
+    tool: true,
+    status: "à créer dans Orqea",
+    note: "R4, outil list_tree : arbre de la copie de travail du run (1 000 entrées au plus).",
+  }),
+  castorReadFile: route({
+    method: "GET",
+    path: "/api/mcp/castor/runs/:runId/file",
+    query: ["path", "startLine", "endLine"],
+    tool: true,
+    status: "à créer dans Orqea",
+    note: "R5, outil read_file : 2 000 lignes au plus ; 422 PROTECTED_PATH pour un fichier de secrets, jamais rendu.",
+  }),
+  castorSearch: route({
+    method: "GET",
+    path: "/api/mcp/castor/runs/:runId/search",
+    query: ["q", "path", "limit"],
+    tool: true,
+    status: "à créer dans Orqea",
+    note: "R6, outil search_repo : recherche littérale ; les fichiers de secrets sont exclus.",
+  }),
+  castorApplyPatch: route({
+    method: "POST",
+    path: "/api/mcp/castor/runs/:runId/patches",
+    query: [],
+    tool: false,
+    workspaceWrite: true,
+    status: "à créer dans Orqea",
+    note:
+      "R7, outil apply_patch : un fichier par diff, dans la copie de travail du run seulement. Orqea revérifie les chemins " +
+      "protégés (422 PROTECTED_PATH) et, en ci_fix, les fichiers des échecs de niveau 1 (422 OUT_OF_SCOPE).",
+  }),
+  castorDiff: route({
+    method: "GET",
+    path: "/api/mcp/castor/runs/:runId/diff",
+    query: [],
+    tool: true,
+    status: "à créer dans Orqea",
+    note: "R8 : diff du run et son empreinte, revérifiée par F1 et F3 (ce qui est montré est ce qui part).",
+  }),
+  castorFinishRun: route({
+    method: "POST",
+    path: "/api/mcp/castor/runs/:runId/finish",
+    query: [],
+    tool: false,
+    workspaceWrite: true,
+    status: "à créer dans Orqea",
+    note: "R9, outil finish : clôt le run et enregistre son issue (agent_run_outcomes).",
+  }),
+  castorSavePlan: route({
+    method: "POST",
+    path: "/api/mcp/castor/runs/:runId/plan",
+    query: [],
+    tool: false,
+    workspaceWrite: true,
+    status: "à créer dans Orqea",
+    note: "R10, outil propose_code_plan (V2) : brouillon de plan sur le run, rien n'est publié sur la carte avant F2.",
+  }),
+  castorCiRun: route({
+    method: "GET",
+    path: "/api/mcp/castor/ci-runs/:ciRunId",
+    query: ["taskId"],
+    tool: true,
+    status: "à créer dans Orqea",
+    note: "R11, outil get_ci_run (V3) : run de CI analysé par les parseurs d'Orqea, rendu seulement pour sa carte (404 sinon).",
+  }),
+  castorPushCiFix: route({
+    method: "POST",
+    path: "/api/agent-runs/:runId/push-ci-fix",
+    query: [],
+    tool: false,
+    delegatedWrite: true,
+    status: "à créer dans Orqea",
+    note:
+      "F3, outil push_ci_fix (V3, niveau delegated) : pousse le commit de correction de CI de niveau 1 sur la branche agent/* " +
+      "du run, sans clic, sous une délégation qui nomme push_ci_fix dans writesWithoutConfirmation (cahier de Castor, " +
+      "« CI poussée seule »). Orqea revérifie la délégation (dépôt, motif de branche), le diff et la branche.",
+  }),
+
   // ── Quota et source du modèle (passerelle seulement) ─────────────────────────────────────
   consumeAiExecution: route({
     method: "POST",
@@ -223,7 +349,19 @@ export type ToolRouteKey =
   | "listPriorities"
   | "listActivity"
   | "listNotifications"
-  | "getTimer";
+  | "getTimer"
+  | "castorTaskContext"
+  | "castorGetRun"
+  | "castorTree"
+  | "castorReadFile"
+  | "castorSearch"
+  | "castorDiff"
+  | "castorCiRun";
+
+/** Routes de la copie de travail d'un run (POST, `workspaceWrite: true`). */
+export const WORKSPACE_ROUTE_KEYS: readonly OrqeaRouteKey[] = Object.freeze(
+  (Object.keys(ORQEA_ROUTES) as OrqeaRouteKey[]).filter((k) => (ORQEA_ROUTES[k] as OrqeaRoute).workspaceWrite === true),
+);
 
 export const TOOL_ROUTE_KEYS: readonly ToolRouteKey[] = Object.freeze(
   (Object.keys(ORQEA_ROUTES) as OrqeaRouteKey[]).filter(
