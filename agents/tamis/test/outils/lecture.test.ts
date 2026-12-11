@@ -79,6 +79,26 @@ describe("portée de lecture", () => {
     expect(erreur(await tamis.preparerPorteeLecture(autre.client().reader(ctx2), BOARDS.produit))).toBe("unauthorized");
   });
 
+  it("la seule lecture sans board (listBoards) ne rend que les boards demandés", async () => {
+    // Un Orqea qui rendrait tous les boards, même ceux d'autres utilisateurs : rien d'autre ne sort.
+    const lecteur: OrqeaReader = {
+      get: async <T,>() =>
+        ({
+          boards: [
+            { id: BOARDS.produit, title: "Produit", encrypted: false },
+            { id: BOARDS.juridique, title: "Juridique (Léa)", encrypted: false },
+            { id: BOARDS.coffre, title: null, encrypted: true },
+            { id: BOARDS.compta, title: "Compta", encrypted: false },
+          ],
+        }) as T,
+    };
+    const lus = await tamis.lireBoardsParmi(lecteur, [BOARDS.produit, BOARDS.compta, BOARDS.produit]);
+    expect(lus.ok && lus.data.map((b) => b.id)).toEqual([BOARDS.produit, BOARDS.compta]);
+    expect(JSON.stringify(lus)).not.toContain("Juridique");
+    expect(await tamis.lireBoardsParmi(lecteur, [])).toEqual({ ok: true, data: [] });
+    expect(erreur(await tamis.lireBoard(lecteur, BOARDS.supportLea))).toBe("not_found");
+  });
+
   it("une panne d'Orqea donne unavailable, jamais une portée vide", async () => {
     const { orqea, lecteur } = await banc();
     orqea.options.indisponible = true;

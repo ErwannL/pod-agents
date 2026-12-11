@@ -232,15 +232,27 @@ function corpsChiffre(corps: unknown): boolean {
 // Lectures
 // ---------------------------------------------------------------------------
 
-/** Boards de l'utilisateur (owner ou membre), chiffrés compris mais marqués et sans titre. */
-export async function lireBoards(lecteur: OrqeaReader): Promise<Result<Board[], ErreurLecture>> {
+/**
+ * Les boards demandés parmi ceux de l'utilisateur (owner ou membre), chiffrés compris mais
+ * marqués et sans titre. `listBoards` est la seule lecture de Tamis qui ne vise pas un board :
+ * elle est bornée ici, à la lecture même, aux ids demandés (le board de la délégation et ses
+ * boards de routage). Les autres boards de l'utilisateur ne sortent jamais de cette fonction.
+ */
+export async function lireBoardsParmi(lecteur: OrqeaReader, ids: readonly number[]): Promise<Result<Board[], ErreurLecture>> {
+  const demandes = new Set(ids);
+  if (demandes.size === 0) return ok([]);
   const lu = await lire(lecteur, "listBoards");
   if (!lu.ok) return lu;
-  return ok(boardRows(lu.data).map(lireBoardJson).filter((b): b is Board => b !== undefined));
+  const boards: Board[] = [];
+  for (const brut of boardRows(lu.data)) {
+    const board = lireBoardJson(brut);
+    if (board && demandes.has(board.id) && !boards.some((b) => b.id === board.id)) boards.push(board);
+  }
+  return ok(boards);
 }
 
 export async function lireBoard(lecteur: OrqeaReader, boardId: number): Promise<Result<Board, ErreurLecture>> {
-  const boards = await lireBoards(lecteur);
+  const boards = await lireBoardsParmi(lecteur, [boardId]);
   if (!boards.ok) return boards;
   const board = boards.data.find((b) => b.id === boardId);
   return board ? ok(board) : fail("not_found");

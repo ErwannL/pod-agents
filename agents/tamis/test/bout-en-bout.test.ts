@@ -304,6 +304,34 @@ describe("Tamis sous l'exécuteur différé : POST /agents/tamis/runs", () => {
     expect(s.notifications.every((n) => n.userId === String(A.id))).toBe(true);
   });
 
+  it("aucune lecture sans board : chaque lecture vise un board, la liste ou la carte de la délégation", async () => {
+    const s = await monter();
+    delegationTamis(s.orqea, { allowedWrites: TOUS_LES_GESTES, options: { "tamis.passer_essai": true } });
+    const carte = nouvelleCarte(s.orqea);
+    await s.executer(evenement(carte));
+    s.horloge.avancer(60_000);
+    const perdue = nouvelleCarte(s.orqea, "Export CSV vide depuis la mise à jour");
+    s.horloge.avancer(3_600_000);
+    await s.executer(horaire("2026-12-10T10"));
+    expect(await s.stockage.journal.parCarte(perdue.id)).toHaveLength(1);
+
+    const boards = new Set([BOARDS.produit, BOARDS.compta, BOARDS.marketing].map(String));
+    const cartes = new Set([carte.id, perdue.id].map(String));
+    const lectures = s.orqea.appels.filter((a) => a.method === "GET");
+    for (const a of lectures) {
+      const vise =
+        a.path === "/api/user/me" || // identité du jeton, lue par l'exécuteur
+        a.path === "/api/mcp/boards" || // bornée aux boards demandés (`lireBoardsParmi`)
+        boards.has(a.path.match(/^\/api\/mcp\/boards\/(\d+)\/(?:lists|labels|priorities)$/)?.[1] ?? "") ||
+        cartes.has(a.path.match(/^\/api\/mcp\/tasks\/(\d+)$/)?.[1] ?? "") ||
+        (a.path === "/api/mcp/search" && a.query["board_id"] === String(BOARDS.produit)) ||
+        a.path === `/api/mcp/lists/${LISTES.aTrier}/tasks`;
+      expect(vise, `${a.path} ${JSON.stringify(a.query)}`).toBe(true);
+    }
+    // Ni tâches de l'utilisateur, ni notifications, ni minuteur.
+    expect(lectures.some((a) => ["/api/mcp/tasks", "/api/mcp/notifications", "/api/mcp/timer"].includes(a.path))).toBe(false);
+  });
+
   it("délégation invalide pour Tamis : arrêtée, et Orqea en est prévenu", async () => {
     const s = await monter();
     delegationTamis(s.orqea, { tools: ["propose_merge"] }); // sans propose_triage
