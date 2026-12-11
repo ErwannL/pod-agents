@@ -109,7 +109,7 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
       process.exitCode = code;
     },
     (caught: unknown) => {
-      console.error(caught instanceof Error ? caught.message : "erreur inattendue");
+      process.stderr.write(`${caught instanceof Error ? caught.message : "erreur inattendue"}\n`);
       process.exitCode = 1;
     },
   );
