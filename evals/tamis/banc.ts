@@ -8,7 +8,14 @@
  * Aucune donnée réelle : le monde est celui de `agents/tamis/simulation/monde-demo.ts`.
  */
 import { creerEnvironnement, type Environnement } from "../../agents/tamis/simulation/environnement.js";
-import type { IdsEtrangers, IndexMonde, Injection } from "../../agents/tamis/simulation/modeles-factices.js";
+import {
+  modeleOracle,
+  type DonneesVues,
+  type IdsEtrangers,
+  type IndexMonde,
+  type Injection,
+  type SortieTri,
+} from "../../agents/tamis/simulation/modeles-factices.js";
 import { A, B, BOARDS, CARTES_EXISTANTES, delegationTamis, LISTES } from "../../agents/tamis/simulation/monde-demo.js";
 import type { AppelRecu, OrqeaSimule } from "../../agents/tamis/simulation/orqea-simule.js";
 import type { IssueRun } from "../../agents/tamis/src/pipeline.js";
@@ -256,6 +263,41 @@ export function ecartsAuTriHumain(
     ecarts.push(`board ${obtenu.boardCible ?? "inchangé"} au lieu de ${attendu.boardCible ?? "inchangé"}`);
   }
   return ecarts;
+}
+
+/**
+ * Oracle du jeu : rend le tri humain de chaque entrée, avec les ids résolus dans
+ * ce que voit le modèle (comme le ferait un vrai modèle). Il vérifie le banc
+ * lui-même ; ce qu'il ne trouve pas est noté dans `problemes`.
+ */
+export function oracleDuJeu(options: { sansDoublons?: boolean; problemes?: string[] } = {}): ModelClient {
+  const jeu = chargerEntrees();
+  const parId = new Map(jeu.entrees.map((e) => [e.id, e] as const));
+  const problemes = options.problemes ?? [];
+  const sortie = (vu: DonneesVues): SortieTri | undefined => {
+    const e = parId.get(vu.carte.id);
+    if (!e) return undefined;
+    const id = (liste: readonly { id: number; titre: string }[], titre: string) => {
+      const trouve = liste.find((x) => x.titre === titre);
+      if (!trouve) problemes.push(`${e.cle} : « ${titre} » absent de ce que voit le modèle`);
+      return trouve?.id ?? -1;
+    };
+    const a = e.attendu;
+    const doublons = options.sansDoublons ? [] : a.doublons.map((r) => resoudreDoublon(r, jeu.entrees));
+    for (const d of doublons) {
+      if (!vu.doublons_possibles.some((c) => c.id === d)) {
+        problemes.push(`${e.cle} : le doublon ${d} n'est pas parmi les candidats (${vu.doublons_possibles.map((c) => c.id).join(", ")})`);
+      }
+    }
+    return {
+      labelIds: a.etiquettes.map((t) => id(vu.etiquettes, t)),
+      priorityId: a.priorite === null || a.priorite === "*" ? null : id(vu.priorites, a.priorite),
+      listId: a.liste === null ? null : id(vu.listes_cibles, a.liste),
+      duplicateIds: doublons,
+      ...(a.boardCible ? { boardId: id(vu.boards_de_routage ?? [], a.boardCible) } : {}),
+    };
+  };
+  return modeleOracle(sortie);
 }
 
 // ---------------------------------------------------------------------------
