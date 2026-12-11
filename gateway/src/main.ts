@@ -8,6 +8,7 @@ import {
   ModelResolver,
   OrqeaAiSourceProvider,
   OrqeaClient,
+  allToolsOf,
   createAnthropicProvider,
   createLinkPolicy,
   createLogger,
@@ -16,11 +17,14 @@ import {
 } from "@pod/core";
 import { loadAllAgents } from "@pod/agents";
 import { createDefaultRegistry } from "@pod/tools";
+import { LogAlertSink } from "./alerts.ts";
 import { createApp } from "./app.ts";
 import { PodAuthenticator } from "./auth.ts";
 import { describeConfig, loadConfig } from "./config.ts";
 import { MysqlConversationStore, type SqlExecutor } from "./conversations/mysqlStore.ts";
 import { MemoryConversationStore, type ConversationStore } from "./conversations/store.ts";
+import { GatewayDeferredRunner } from "./deferred.ts";
+import { OrqeaDelegationSource } from "./delegations.ts";
 import { AgentDailyCap, OrqeaPlanQuota, UnlimitedPlanQuota } from "./quota.ts";
 import { startRetentionPurge } from "./retention.ts";
 import { RunRegistry } from "./runs.ts";
@@ -30,7 +34,14 @@ import { AgentSwitchboard } from "./switches.ts";
 
 async function main(): Promise<void> {
   const config = loadConfig();
-  const secretValues = [config.anthropicApiKey, config.orqeaAutoApiKey, config.secrets.runs, config.secrets.erasure, config.secrets.admin].filter(
+  const secretValues = [
+    config.anthropicApiKey,
+    config.orqeaAutoApiKey,
+    config.secrets.runs,
+    config.secrets.erasure,
+    config.secrets.admin,
+    config.orqeaServiceSecret,
+  ].filter(
     (v): v is string => typeof v === "string",
   );
   const logger = createLogger({ level: config.logLevel, secrets: secretValues });
@@ -51,7 +62,7 @@ async function main(): Promise<void> {
 
   const registry = createDefaultRegistry();
   const agents = await loadAllAgents();
-  for (const agent of agents) registry.assertKnown(agent.id, agent.tools);
+  for (const agent of agents) registry.assertKnown(agent.id, allToolsOf(agent));
 
   const anthropic: ModelProvider | undefined = config.anthropicApiKey
     ? createAnthropicProvider({
@@ -97,24 +108,48 @@ async function main(): Promise<void> {
   await runs.start();
   const stopPurge = startRetentionPurge({ store: conversations, state, logger, days: config.retentionDays });
 
+  const auth = new PodAuthenticator(orqea, { ttlMs: config.identityCacheMs });
+  const switches = new AgentSwitchboard(state, config.disabledAgents);
+  const planQuota = config.planQuota === "off" ? new UnlimitedPlanQuota() : new OrqeaPlanQuota(orqea, config.upgradeUrl);
+  // Exécuteur différé (jalon 5) : seulement si Orqea peut appeler le Pod ET le Pod appeler Orqea.
+  const deferredRunner =
+    config.secrets.runs && config.orqeaServiceSecret
+      ? new GatewayDeferredRunner({
+          agents,
+          registry,
+          orqea,
+          auth,
+          delegations: new OrqeaDelegationSource(orqea, config.orqeaServiceSecret),
+          links,
+          models,
+          state,
+          switches,
+          planQuota,
+          alerts: new LogAlertSink(logger),
+          logger,
+          concurrency: config.deferredConcurrency,
+        })
+      : undefined;
+
   const app = createApp({
     agents,
     registry,
     orqea,
-    auth: new PodAuthenticator(orqea, { ttlMs: config.identityCacheMs }),
+    auth,
     links,
     models,
     conversations,
     state,
     runs,
-    switches: new AgentSwitchboard(state, config.disabledAgents),
+    switches,
     dailyCap: new AgentDailyCap(state),
-    planQuota: config.planQuota === "off" ? new UnlimitedPlanQuota() : new OrqeaPlanQuota(orqea, config.upgradeUrl),
+    planQuota,
     logger,
     secrets: config.secrets,
     dailyLimits: config.dailyLimits,
     maxStreamsPerUser: config.maxStreamsPerUser,
     upgradeUrl: config.upgradeUrl,
+    ...(deferredRunner ? { deferredRunner } : {}),
   });
 
   const server = app.listen(config.port, () => {
@@ -131,6 +166,7 @@ async function main(): Promise<void> {
     logger.info("gateway.stop", { reason: signal });
     stopPurge();
     server.close();
+    await deferredRunner?.close().catch(() => undefined);
     await runs.stop().catch(() => undefined);
     await state.close().catch(() => undefined);
     await pool?.end().catch(() => undefined);

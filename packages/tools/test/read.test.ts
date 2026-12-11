@@ -18,8 +18,18 @@ beforeAll(async () => {
 });
 afterAll(() => fake.close());
 
-async function call(name: string, input: Record<string, unknown> = {}, locale = "fr") {
-  const ctx = createUserContext({ token: TOKENS.alice, user: { id: 101, locale }, agentId: "test" });
+async function call(name: string, input: Record<string, unknown> = {}, locale = "fr", deferred?: { boardIds: number[] }) {
+  const ctx = createUserContext({
+    token: TOKENS.alice,
+    user: { id: 101, locale },
+    agentId: "test",
+    ...(deferred
+      ? {
+          trigger: "event" as const,
+          delegation: { id: "dg-1", agentId: "test", boardIds: deferred.boardIds.map(String), tools: [name], writesWithoutConfirmation: [] },
+        }
+      : {}),
+  });
   const r = await tools.execute({ callId: "c", name, input }, { ctx, signal: new AbortController().signal, logger: nullLogger, timeoutMs: 5_000 });
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- JSON de test lu champ par champ
   return { ...r, data: JSON.parse(r.content) as Record<string, any> };
@@ -104,5 +114,36 @@ describe("outils de lecture", () => {
   it("les messages suivent la langue de l'utilisateur", async () => {
     const r = await call("get_task", { taskId: IDS.taskBob }, "en");
     expect(r.data.message).toBe("Not found (or not accessible to you).");
+  });
+});
+
+describe("get_task sous délégation (SEC-14, SEC-05)", () => {
+  it("rend une carte d'un board délégué", async () => {
+    const r = await call("get_task", { taskId: IDS.taskAlice }, "fr", { boardIds: [IDS.boardAlice] });
+    expect(r.outcome).toBe("ok");
+    expect(r.data.task).toMatchObject({ id: IDS.taskAlice, boardId: IDS.boardAlice });
+  });
+
+  it("une carte accessible mais hors des boards délégués est introuvable, sans rien en laisser sortir", async () => {
+    const r = await call("get_task", { taskId: 3102 }, "fr", { boardIds: [IDS.boardAlice] });
+    expect(r.outcome).toBe("not_found");
+    expect(r.data).toEqual({ error: "not_found", message: "Introuvable (ou inaccessible pour vous)." });
+    expect(r.content).not.toContain("Envoyer le compte rendu");
+    const en = await call("get_task", { taskId: 3102 }, "en", { boardIds: [IDS.boardAlice] });
+    expect(en.data.message).toBe("Not found (or not accessible to you).");
+  });
+
+  it("une carte d'un board chiffré hors délégation est introuvable ; déléguée, elle reste refusée (SEC-13)", async () => {
+    const outside = await call("get_task", { taskId: IDS.taskEncrypted }, "fr", { boardIds: [IDS.boardAlice] });
+    expect(outside.outcome).toBe("not_found");
+    const inside = await call("get_task", { taskId: IDS.taskEncrypted }, "fr", { boardIds: [IDS.boardEncrypted] });
+    expect(inside.outcome).toBe("denied");
+    for (const r of [outside, inside]) expect(r.content).not.toContain("ENC-SECRET");
+  });
+
+  it("une délégation qui couvrirait à tort le board de B ne donne rien de B", async () => {
+    const r = await call("get_task", { taskId: IDS.taskBob }, "fr", { boardIds: [IDS.boardBob] });
+    expect(r.outcome).toBe("not_found");
+    expect(r.content).not.toContain("B-SECRET");
   });
 });

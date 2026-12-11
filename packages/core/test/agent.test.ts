@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_DAILY_LIMIT, ConfigError, defineAgent, loadAgent, loadAgentsFromDirectory } from "../src/index.ts";
+import { DEFAULT_DAILY_LIMIT, ConfigError, allToolsOf, defineAgent, loadAgent, loadAgentsFromDirectory, toolsFor } from "../src/index.ts";
 
 const base = { id: "kea", name: "Kéa", model: "auto", systemPrompt: "Prompt.", tools: ["list_boards"], triggers: ["chat"] } as const;
 
@@ -31,6 +31,12 @@ describe("defineAgent", () => {
     ["durée sans justification", { limits: { maxDurationMs: 600_000 } }],
     ["durée au-delà du plafond absolu", { limits: { maxDurationMs: 16 * 60_000 }, limitsRationale: "cahier" }],
     ["plafond négatif", { limits: { maxTotalTokens: -1 } }],
+    ["outils d'un déclencheur que l'agent n'a pas", { toolsByTrigger: { schedule: ["list_boards"] } }],
+    ["outils par déclencheur pour chat", { toolsByTrigger: { chat: ["list_boards"] } }],
+    ["outils par déclencheur vides", { triggers: ["chat", "event"], toolsByTrigger: { event: [] } }],
+    ["outil interdit pour un déclencheur", { triggers: ["chat", "event"], toolsByTrigger: { event: ["orqea_api"] } }],
+    ["runDeferred sans déclencheur différé", { runDeferred: async () => ({ status: "completed" }) }],
+    ["runDeferred qui n'est pas une fonction", { triggers: ["chat", "schedule"], runDeferred: "oui" }],
   ])("refuse : %s", (_label, override) => {
     expect(() => defineAgent({ ...base, ...(override as object) } as never)).toThrow();
   });
@@ -44,6 +50,31 @@ describe("defineAgent", () => {
     });
     expect(a.maxIterations).toBe(40);
     expect(a.limits.maxDurationMs).toBe(600_000);
+  });
+});
+
+describe("outils par déclencheur et exécution différée", () => {
+  it("toolsByTrigger remplace `tools` pour ce déclencheur seulement ; la conversation garde `tools`", () => {
+    const a = defineAgent({
+      ...base,
+      tools: ["list_boards", "get_task"],
+      triggers: ["chat", "schedule"],
+      toolsByTrigger: { schedule: ["collect_activity", "deposit_report_card"] },
+      runDeferred: async () => ({ status: "completed" }),
+    });
+    expect(toolsFor(a, "chat")).toEqual(["list_boards", "get_task"]);
+    expect(toolsFor(a, "schedule")).toEqual(["collect_activity", "deposit_report_card"]);
+    expect(toolsFor(a, "event")).toEqual(["list_boards", "get_task"]);
+    expect(allToolsOf(a)).toEqual(["list_boards", "get_task", "collect_activity", "deposit_report_card"]);
+    expect(Object.isFrozen(a.toolsByTrigger)).toBe(true);
+    expect(typeof a.runDeferred).toBe("function");
+  });
+
+  it("sans toolsByTrigger, un déclencheur différé voit les outils de la conversation", () => {
+    const a = defineAgent({ ...base, triggers: ["chat", "event"] });
+    expect(a.toolsByTrigger).toBeUndefined();
+    expect(toolsFor(a, "event")).toEqual(["list_boards"]);
+    expect(allToolsOf(a)).toEqual(["list_boards"]);
   });
 });
 

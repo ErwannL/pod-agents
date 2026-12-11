@@ -38,6 +38,12 @@ export interface Delegation {
    * doit AUSSI figurer dans `tools`.
    */
   readonly writesWithoutConfirmation: readonly string[];
+  /**
+   * Réglages propres à l'agent, choisis par l'utilisateur dans l'écran de délégation d'Orqea (ex. modèle
+   * et cadence d'un rapport programmé). Valeurs simples, jamais de contenu de carte ; clés préfixées par
+   * l'id de l'agent (`echo.template`). Lus par la passerelle dans la réponse d'Orqea, jamais par le modèle.
+   */
+  readonly options?: Readonly<Record<string, string | number | boolean>>;
 }
 
 export interface UserContext {

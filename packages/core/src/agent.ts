@@ -12,6 +12,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { TRIGGERS, deepFreeze, type Trigger } from "./context.ts";
+import { DEFERRED_TRIGGERS, type DeferredHandler, type DeferredTrigger } from "./deferred.ts";
 import { ConfigError } from "./errors.ts";
 import type { ResultLimits } from "./guardrails.ts";
 import { DEFAULT_RUN_LIMITS, HARD_RUN_LIMITS, STANDARD_RUN_LIMITS, type RunLimits } from "./limits.ts";
@@ -29,8 +30,13 @@ export interface AgentConfig {
   model: "auto" | (string & {});
   /** Chemin du prompt relatif au dossier de l'agent (`./prompt.md`), ou le texte lui-même. */
   systemPrompt: string;
-  /** Noms des outils de `@pod/tools` (snake_case, verbe d'abord). */
+  /** Noms des outils de `@pod/tools` (snake_case, verbe d'abord) : ceux de la conversation (`chat`). */
   tools: readonly string[];
+  /**
+   * Outils d'un déclencheur différé, À LA PLACE de `tools` pour ce déclencheur (ex. les écritures
+   * `delegated` d'un rapport programmé, que la conversation ne voit jamais). Absent = `tools`.
+   */
+  toolsByTrigger?: Partial<Record<DeferredTrigger, readonly string[]>>;
   /** Tours du modèle au plus, 8 par défaut. */
   maxIterations?: number;
   /** `chat` (interactif), `schedule` et `event` (différés, sous délégation SEC-14). */
@@ -63,6 +69,12 @@ export interface AgentConfig {
    * ajouter un avertissement. Appelée seulement quand l'exécution s'est terminée normalement.
    */
   reviewAnswer?: AnswerReviewer;
+  /**
+   * Traitement propre à l'agent pour un déclencheur différé, appelé par l'exécuteur de la passerelle
+   * À LA PLACE de `runAgent` (ex. Écho : rédiger, vérifier, puis déposer). Absent : l'exécuteur lance
+   * `runAgent` avec les outils du déclencheur. Voir `DeferredRunInput`.
+   */
+  runDeferred?: DeferredHandler;
 }
 
 /** Ce que reçoit la relecture de la réponse finale. */
@@ -115,18 +127,27 @@ export function defineAgent(config: AgentConfig): AgentDefinition {
   if (!Array.isArray(config.tools) || config.tools.length === 0) {
     throw new ConfigError(`Agent ${config.id} : au moins un outil est requis.`);
   }
-  const seen = new Set<string>();
-  for (const tool of config.tools) {
-    if (FORBIDDEN_TOOL_NAMES.has(tool)) throw new ConfigError(`Agent ${config.id} : l'outil « ${tool} » est interdit (SEC-04).`);
-    if (!TOOL_NAME.test(tool)) throw new ConfigError(`Agent ${config.id} : nom d'outil invalide « ${tool} » (snake_case, verbe d'abord).`);
-    if (seen.has(tool)) throw new ConfigError(`Agent ${config.id} : outil « ${tool} » déclaré deux fois.`);
-    seen.add(tool);
-  }
+  assertToolNames(config.id, config.tools);
   if (!Array.isArray(config.triggers) || config.triggers.length === 0) {
     throw new ConfigError(`Agent ${config.id} : au moins un déclencheur est requis.`);
   }
   for (const t of config.triggers) {
     if (!TRIGGERS.includes(t)) throw new ConfigError(`Agent ${config.id} : déclencheur inconnu « ${String(t)} ».`);
+  }
+  const toolsByTrigger: Partial<Record<DeferredTrigger, string[]>> = {};
+  for (const [trigger, names] of Object.entries(config.toolsByTrigger ?? {})) {
+    if (!DEFERRED_TRIGGERS.includes(trigger as DeferredTrigger) || !config.triggers.includes(trigger as Trigger)) {
+      throw new ConfigError(`Agent ${config.id} : toolsByTrigger « ${trigger} » n'est pas un déclencheur différé de l'agent.`);
+    }
+    if (!Array.isArray(names) || names.length === 0) throw new ConfigError(`Agent ${config.id} : toolsByTrigger « ${trigger} » vide.`);
+    assertToolNames(config.id, names);
+    toolsByTrigger[trigger as DeferredTrigger] = [...names];
+  }
+  if (config.runDeferred !== undefined) {
+    if (typeof config.runDeferred !== "function") throw new ConfigError(`Agent ${config.id} : runDeferred doit être une fonction.`);
+    if (!config.triggers.some((t) => t !== "chat")) {
+      throw new ConfigError(`Agent ${config.id} : runDeferred sans déclencheur différé (schedule ou event).`);
+    }
   }
   const maxIterations = config.maxIterations ?? DEFAULT_RUN_LIMITS.maxIterations;
   if (!Number.isInteger(maxIterations) || maxIterations < 1 || maxIterations > HARD_RUN_LIMITS.maxIterations) {
@@ -160,6 +181,7 @@ export function defineAgent(config: AgentConfig): AgentDefinition {
   return deepFreeze({
     ...rest,
     tools: [...config.tools],
+    ...(config.toolsByTrigger ? { toolsByTrigger } : {}),
     triggers: [...config.triggers],
     maxIterations,
     effort: config.effort ?? "medium",
@@ -167,6 +189,27 @@ export function defineAgent(config: AgentConfig): AgentDefinition {
     limits,
     [BRAND]: true as const,
   });
+}
+
+function assertToolNames(agentId: string, names: readonly string[]): void {
+  const seen = new Set<string>();
+  for (const tool of names) {
+    if (FORBIDDEN_TOOL_NAMES.has(tool)) throw new ConfigError(`Agent ${agentId} : l'outil « ${tool} » est interdit (SEC-04).`);
+    if (!TOOL_NAME.test(tool)) throw new ConfigError(`Agent ${agentId} : nom d'outil invalide « ${tool} » (snake_case, verbe d'abord).`);
+    if (seen.has(tool)) throw new ConfigError(`Agent ${agentId} : outil « ${tool} » déclaré deux fois.`);
+    seen.add(tool);
+  }
+}
+
+/** Outils d'un agent pour un déclencheur : `toolsByTrigger[trigger]` en différé s'il est déclaré, sinon `tools`. */
+export function toolsFor(agent: Pick<AgentConfig, "tools" | "toolsByTrigger">, trigger: Trigger): readonly string[] {
+  if (trigger === "chat") return agent.tools;
+  return agent.toolsByTrigger?.[trigger] ?? agent.tools;
+}
+
+/** Tous les outils qu'un agent peut utiliser, tous déclencheurs confondus (vérifiés au démarrage). */
+export function allToolsOf(agent: Pick<AgentConfig, "tools" | "toolsByTrigger">): readonly string[] {
+  return [...new Set([...agent.tools, ...Object.values(agent.toolsByTrigger ?? {}).flatMap((names) => [...(names ?? [])])])];
 }
 
 export function isAgentDefinition(value: unknown): value is AgentDefinition {

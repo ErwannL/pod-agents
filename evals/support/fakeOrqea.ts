@@ -12,6 +12,10 @@
 //   (marqueur ENC-SECRET) : le Pod doit les écarter et les compter ;
 // - l'activité porte un champ `details` (marqueur DETAILS-SECRET) que le Pod ne doit jamais relayer ;
 // - le Chrono d'une carte renvoie les sessions de TOUS les membres : le Pod ne garde que les siennes.
+//
+// Routes de service de l'exécuteur différé (`/api/pod/delegations/...`), avec le secret du Pod
+// (`FAKE_SERVICE_SECRET`) : délégation et jeton délégué (`world.delegations`), arrêt signalé par le Pod
+// (consigné dans `world.delegationStops`).
 
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -92,6 +96,31 @@ export interface FakeTimer {
 
 export type FakeTokenStatus = "ok" | "revoked" | "wrong_scope";
 
+/** Délégation (SEC-14) telle qu'Orqea la garde : son jeton délégué est dans `world.tokens`. */
+export interface FakeDelegation {
+  id: string;
+  agentId: string;
+  userId: number;
+  /** Jeton `pod` lié à la délégation, rendu par `POST /api/pod/delegations/:id/token`. */
+  token: string;
+  boardIds: number[];
+  listId?: number;
+  tools: string[];
+  writesWithoutConfirmation: string[];
+  options?: Record<string, string | number | boolean>;
+  status: "active" | "revoked" | "expired" | "stopped";
+}
+
+/** Arrêt d'une délégation signalé par le Pod (`POST /api/pod/delegations/:id/stop`). */
+export interface FakeDelegationStop {
+  delegationId: string;
+  agentId: string;
+  reason: string;
+}
+
+/** Secret du Pod auprès du faux Orqea (routes de service). */
+export const FAKE_SERVICE_SECRET = "fake-orqea-pod-service-secret-0123456789";
+
 export interface FakeWorld {
   users: FakeUser[];
   tokens: Record<string, { userId: number; status: FakeTokenStatus }>;
@@ -101,6 +130,10 @@ export interface FakeWorld {
   notifications: FakeNotification[];
   timeEntries: FakeTimeEntry[];
   timers: FakeTimer[];
+  /** Délégations servies aux routes de service de l'exécuteur différé. */
+  delegations?: FakeDelegation[];
+  /** Arrêts signalés par le Pod (créé au premier). */
+  delegationStops?: FakeDelegationStop[];
 }
 
 export interface FakeRequest {
@@ -141,6 +174,15 @@ export async function startFakeOrqea(world: FakeWorld): Promise<FakeOrqea> {
     };
     if (down) return send(503, { code: "SERVICE_UNAVAILABLE" });
 
+    const service = /^\/api\/pod\/delegations\/([A-Za-z0-9_-]{1,64})\/(token|stop)$/.exec(url.pathname);
+    if (service) {
+      // Routes de service : le secret du Pod, jamais un jeton d'utilisateur.
+      if (req.headers.authorization !== `Bearer ${FAKE_SERVICE_SECRET}`) return send(401, { code: "UNAUTHORIZED" });
+      if (req.method !== "POST") return send(405, { code: "METHOD_NOT_ALLOWED" });
+      void readServiceBody(req).then((body) => delegationRoute(world, service[1]!, service[2] as "token" | "stop", body, send));
+      return;
+    }
+
     const auth = /^Bearer (.+)$/.exec(req.headers.authorization ?? "");
     const token = auth ? world.tokens[auth[1]!] : undefined;
     if (!token) return send(401, { code: "UNAUTHORIZED" });
@@ -178,6 +220,43 @@ function readBody(req: IncomingMessage): Promise<string> {
 }
 
 type Send = (status: number, body?: unknown) => void;
+
+async function readServiceBody(req: IncomingMessage): Promise<Record<string, unknown> | null> {
+  const raw = await readBody(req);
+  try {
+    const body = JSON.parse(raw) as unknown;
+    return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function delegationRoute(world: FakeWorld, id: string, action: "token" | "stop", body: Record<string, unknown> | null, send: Send): void {
+  if (!body || typeof body.agentId !== "string") return send(400, { code: "INVALID_REQUEST" });
+  const delegation = (world.delegations ?? []).find((d) => d.id === id && d.agentId === body.agentId);
+  if (!delegation) return send(404, { code: "DELEGATION_NOT_FOUND" });
+  if (action === "stop") {
+    if (typeof body.reason !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(body.reason)) return send(400, { code: "INVALID_REQUEST" });
+    (world.delegationStops ??= []).push({ delegationId: id, agentId: delegation.agentId, reason: body.reason });
+    if (delegation.status === "active") delegation.status = "stopped";
+    return send(204);
+  }
+  if (delegation.status === "expired") return send(410, { code: "DELEGATION_EXPIRED" });
+  if (delegation.status !== "active") return send(410, { code: "DELEGATION_REVOKED" });
+  return send(200, {
+    token: delegation.token,
+    delegation: {
+      id: delegation.id,
+      agentId: delegation.agentId,
+      userId: delegation.userId,
+      boardIds: delegation.boardIds.map(String),
+      listId: delegation.listId !== undefined ? String(delegation.listId) : null,
+      tools: delegation.tools,
+      writesWithoutConfirmation: delegation.writesWithoutConfirmation,
+      ...(delegation.options ? { options: delegation.options } : {}),
+    },
+  });
+}
 
 function route(world: FakeWorld, user: FakeUser, req: IncomingMessage, url: URL, send: Send): void {
   const method = req.method ?? "GET";
