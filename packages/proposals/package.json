@@ -1,0 +1,13 @@
+{
+  "name": "@pod/proposals",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Format des actions proposées par un agent (l'appel exact que le front exécutera).",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}
