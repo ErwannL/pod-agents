@@ -29,6 +29,17 @@ export interface DelegationSource {
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const id = z.union([z.string(), z.number().int().nonnegative()]).transform(String).pipe(z.string().regex(ID));
 const toolName = z.string().regex(/^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/);
+/**
+ * Écriture autorisée sans confirmation : un nom d'outil, ou un geste d'un outil (`apply_triage:label`)
+ * quand l'outil distingue plusieurs écritures. Le registre ne compare que le nom exact de l'outil ;
+ * l'outil lit lui-même ses gestes.
+ */
+const writeName = z.string().regex(/^[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?::[a-z][a-z0-9_]{0,31})?$/);
+const isoInstant = z
+  .string()
+  .max(40)
+  .refine((s) => /^\d{4}-\d{2}-\d{2}T/.test(s) && !Number.isNaN(Date.parse(s)), { message: "date ISO 8601 attendue" })
+  .transform((s) => new Date(s).toISOString());
 
 /** Réponse de `redeemDelegation` : champs inconnus ignorés, chaque champ connu validé. */
 const grantSchema = z.object({
@@ -40,7 +51,8 @@ const grantSchema = z.object({
     boardIds: z.array(id).min(1).max(50),
     listId: id.nullish(),
     tools: z.array(toolName).max(64),
-    writesWithoutConfirmation: z.array(toolName).max(32).default([]),
+    writesWithoutConfirmation: z.array(writeName).max(32).default([]),
+    createdAt: isoInstant.nullish(),
     options: z
       .record(z.string().regex(/^[a-z][a-z0-9_.-]{0,63}$/), z.union([z.string().max(200), z.number().finite(), z.boolean()]))
       .refine((o) => Object.keys(o).length <= 32, { message: "32 réglages au plus" })
@@ -60,6 +72,7 @@ export function parseDelegationGrant(body: unknown): { token: string; delegation
     ...(d.listId !== undefined && d.listId !== null ? { listId: d.listId } : {}),
     tools: [...new Set(d.tools)],
     writesWithoutConfirmation: [...new Set(d.writesWithoutConfirmation)],
+    ...(d.createdAt !== undefined && d.createdAt !== null ? { createdAt: d.createdAt } : {}),
     ...(d.options ? { options: { ...d.options } } : {}),
   };
   return { token: parsed.data.token, delegation, ...(d.userId !== undefined ? { userId: d.userId } : {}) };

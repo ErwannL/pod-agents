@@ -18,6 +18,26 @@ import type { AgentToolset } from "./toolset.ts";
 
 export type DeferredTrigger = Exclude<Trigger, "chat">;
 
+/**
+ * Arrêt imposé par l'exécuteur (temps, jetons, quota, délégation révoquée, arrêt de la passerelle).
+ * C'est la raison (`signal.reason`) du signal d'abandon remis à `runDeferred` : un traitement qui
+ * l'attrape doit la relancer telle quelle, sans la transformer en échec de son cru.
+ */
+export class DeferredAbort extends Error {
+  readonly reason: string;
+
+  constructor(reason: string) {
+    super(`Exécution différée arrêtée (${reason}).`);
+    this.name = "DeferredAbort";
+    this.reason = reason;
+  }
+}
+
+/** Vrai pour un arrêt imposé par l'exécuteur, même venu d'une autre copie du module. */
+export function isDeferredAbort(err: unknown): err is DeferredAbort {
+  return err instanceof DeferredAbort || (err instanceof Error && err.name === "DeferredAbort" && typeof (err as { reason?: unknown }).reason === "string");
+}
+
 export const DEFERRED_TRIGGERS: readonly DeferredTrigger[] = Object.freeze(["schedule", "event"]);
 
 /** Faits typés de l'événement Orqea (`trigger: "event"`), validés par la passerelle ; jamais le contenu d'une carte. */

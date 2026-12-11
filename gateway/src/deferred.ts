@@ -25,6 +25,7 @@ import { randomUUID } from "node:crypto";
 import {
   ConfigError,
   DEFERRED_REASON,
+  DeferredAbort,
   ModelError,
   OrqeaError,
   runAgent,
@@ -58,13 +59,20 @@ import type { DeferredRunRequest, DeferredRunner } from "./app.ts";
 import type { Identity, PodAuthenticator } from "./auth.ts";
 import type { DelegationRedeem, DelegationSource } from "./delegations.ts";
 import type { PlanQuota } from "./quota.ts";
+import { RETENTION_DAYS } from "./retention.ts";
 import type { SharedState } from "./state/sharedState.ts";
 import type { AgentSwitchboard } from "./switches.ts";
 
 /** Durée de conservation d'une clé de déclenchement faite (rejeu refusé). */
 export const DEFERRED_RUN_TTL_S = 7 * 86_400;
-/** Durée de conservation d'une clé « faite » du magasin d'un agent (`DeferredKeyStore`). */
-export const AGENT_KEY_DONE_TTL_S = 400 * 86_400;
+/**
+ * Durée de conservation d'une clé « faite » du magasin d'un agent (`DeferredKeyStore`) : celle des
+ * données du Pod (90 jours, cahier commun). Au-delà, une échéance aussi ancienne n'est plus rejouée
+ * (le rattrapage ne porte que sur la dernière échéance due).
+ */
+export const AGENT_KEY_DONE_TTL_S = RETENTION_DAYS * 86_400;
+/** Une alerte « quota épuisé » au plus par agent et par délégation sur cette durée (pas une par lot). */
+export const QUOTA_ALERT_SILENCE_S = 24 * 3_600;
 /** Boards relus au plus avant une exécution `schedule` (ceux de la délégation). */
 export const MAX_PROBED_BOARDS = 20;
 const DEFAULT_CONCURRENCY = 4;
@@ -78,6 +86,14 @@ export function deferredRunKey(agentId: string, idempotencyKey: string): string 
 }
 
 const runnerKey = (agentId: string, idempotencyKey: string) => `deferred-run:${agentId}:${idempotencyKey}`;
+
+/**
+ * Préfixe des clés du magasin des agents pour un utilisateur (l'auteur de la délégation). Les clés sont
+ * rangées par utilisateur pour que l'effacement de son compte (`DELETE /users/:id/data`) les retire.
+ */
+export function agentKeysPrefix(userId: string): string {
+  return `agent-key:u${userId}:`;
+}
 
 /** File pleine ou passerelle en arrêt : la route répond 503 et rend la clé. */
 export class DeferredBusyError extends Error {
@@ -151,17 +167,6 @@ interface Effects {
   writes: number;
   tokensIn: number;
   tokensOut: number;
-}
-
-/** Arrêt imposé par l'exécuteur (temps, jetons, quota, arrêt de la passerelle). */
-class DeferredAbort extends Error {
-  readonly reason: string;
-
-  constructor(reason: string) {
-    super(`Exécution différée arrêtée (${reason}).`);
-    this.name = "DeferredAbort";
-    this.reason = reason;
-  }
 }
 
 const settled = (status: DeferredStatus, reason: string, retryable = false): Settled => ({ status, reason, retryable });
@@ -297,7 +302,7 @@ export class GatewayDeferredRunner implements DeferredRunner {
         log.warn("deferred.stop_unreported", { reason: result.reason, errorName: err instanceof Error ? err.name : "unknown" });
       });
     }
-    if (result.status === "failed" && result.reason !== "shutdown") {
+    if (result.status === "failed" && result.reason !== "shutdown" && (await this.shouldAlert(request, result))) {
       try {
         await this.o.alerts.raise({
           kind: result.reason === "quota_exceeded" ? "deferred_quota_exhausted" : "deferred_run_failed",
@@ -453,7 +458,7 @@ export class GatewayDeferredRunner implements DeferredRunner {
         linkPolicy: this.o.links,
         limits,
         signal,
-        store: this.keyStore(agentId),
+        store: this.keyStore(agentId, ctx.user.id),
         logger: log,
         now: () => this.now(),
       };
@@ -649,11 +654,22 @@ export class GatewayDeferredRunner implements DeferredRunner {
     };
   }
 
-  /** Clés propres à l'agent, dans l'état partagé, préfixées par son id. */
-  private keyStore(agentId: string): DeferredKeyStore {
+  /**
+   * Un quota épuisé suspend l'agent jusqu'au renouvellement : chaque lot suivant échouerait pareil. Une
+   * seule alerte par agent et par délégation sur `QUOTA_ALERT_SILENCE_S` ; les autres échecs alertent
+   * toujours. Si l'état partagé ne répond pas, on alerte (mieux vaut un doublon qu'un silence).
+   */
+  private async shouldAlert(request: DeferredRunRequest, result: Settled): Promise<boolean> {
+    if (result.reason !== "quota_exceeded") return true;
+    const key = `alert-once:deferred_quota_exhausted:${request.agentId}:${request.delegationId}`;
+    return this.o.state.setIfAbsent(key, "1", QUOTA_ALERT_SILENCE_S).catch(() => true);
+  }
+
+  /** Clés propres à l'agent, dans l'état partagé, rangées par utilisateur puis par agent. */
+  private keyStore(agentId: string, userId: string): DeferredKeyStore {
     const k = (key: string) => {
       if (!AGENT_KEY.test(key)) throw new Error("Clé d'agent invalide.");
-      return `agent-key:${agentId}:${key}`;
+      return `${agentKeysPrefix(userId)}${agentId}:${key}`;
     };
     return {
       claim: (key, ttlMs) => this.o.state.setIfAbsent(k(key), "claimed", Math.max(1, Math.ceil(ttlMs / 1000))),

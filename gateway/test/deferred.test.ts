@@ -12,6 +12,7 @@ import {
   createMemoryLogger,
   createScriptedProvider,
   defineAgent,
+  isDeferredAbort,
   loadAgent,
   runAgent,
   type AgentConfig,
@@ -30,9 +31,10 @@ import { createApp } from "../src/app.ts";
 import { PodAuthenticator } from "../src/auth.ts";
 import { loadConfig } from "../src/config.ts";
 import { MemoryConversationStore } from "../src/conversations/store.ts";
-import { GatewayDeferredRunner, deferredRunKey, type DeferredRunReport } from "../src/deferred.ts";
+import { AGENT_KEY_DONE_TTL_S, GatewayDeferredRunner, agentKeysPrefix, deferredRunKey, type DeferredRunReport } from "../src/deferred.ts";
 import { OrqeaDelegationSource, parseDelegationGrant } from "../src/delegations.ts";
 import { AgentDailyCap, OrqeaPlanQuota } from "../src/quota.ts";
+import { RETENTION_DAYS } from "../src/retention.ts";
 import { RunRegistry } from "../src/runs.ts";
 import { MemorySharedState, type SharedState } from "../src/state/sharedState.ts";
 import { AgentSwitchboard } from "../src/switches.ts";
@@ -449,6 +451,16 @@ describe("exécuteur différé : interrupteur, quota, plafonds, alertes", () => 
     expect(s.alerts).toEqual([expect.objectContaining({ kind: "deferred_quota_exhausted", agentId: "relay", trigger: "schedule", reason: "quota_exceeded" })]);
   });
 
+  it("quota épuisé à chaque lot : une seule alerte par délégation, chaque échec reste rapporté", async () => {
+    const s = await setup({ delegations: [delegation({ userId: CAROL, token: CAROL_TOKEN, boardIds: [41] })] });
+    for (const key of ["sched-q-0001", "sched-q-0002", "sched-q-0003"]) {
+      await s.post("relay", schedule(key)).expect(202);
+      await s.runner.idle();
+    }
+    expect(s.reports.map((r) => r.reason)).toEqual(["quota_exceeded", "quota_exceeded", "quota_exceeded"]);
+    expect(s.alerts).toEqual([expect.objectContaining({ kind: "deferred_quota_exhausted", agentId: "relay", reason: "quota_exceeded" })]);
+  });
+
   it("une exécution qui n'appelle pas le modèle ne consomme pas de quota", async () => {
     handler = async () => ({ status: "skipped", reason: "nothing_to_do" });
     const s = await setup({ delegations: [delegation({ id: "dg-c", agentId: "custom" })] });
@@ -497,8 +509,10 @@ describe("exécuteur différé : interrupteur, quota, plafonds, alertes", () => 
 
   it("plafond de temps : un traitement qui ne rend pas la main est abandonné, ses outils refusés", async () => {
     let late: Promise<unknown> | null = null;
+    let signal: AbortSignal | null = null;
     handler = (input) =>
       new Promise((resolve) => {
+        signal = input.signal;
         late = new Promise((r) => setTimeout(r, 150)).then(() =>
           input.toolset(["touch_card"]).execute({ callId: "c1", name: "touch_card", input: { boardId: IDS.boardAlice } }, { ctx: input.ctx, signal: new AbortController().signal, logger: input.logger, timeoutMs: 1_000 }),
         );
@@ -516,6 +530,10 @@ describe("exécuteur différé : interrupteur, quota, plafonds, alertes", () => 
     expect(result.outcome).toBe("denied");
     expect(touched).toEqual([]);
     expect(s.alerts.map((a) => a.reason)).toEqual(["time_budget"]);
+    // La raison de l'abandon est un `DeferredAbort` exporté par le socle : un traitement peut la reconnaître.
+    const reason: unknown = (signal as AbortSignal | null)?.reason;
+    expect(isDeferredAbort(reason)).toBe(true);
+    expect((reason as { reason: string }).reason).toBe("time_budget");
   });
 
   it("Orqea indisponible : échec signalé, clé rendue, le même déclenchement est rejouable", async () => {
@@ -582,8 +600,29 @@ describe("exécuteur différé : traitement propre à l'agent (runDeferred)", ()
     expect(input?.ctx).toMatchObject({ agentId: "custom", trigger: "schedule", user: { id: String(ALICE) } });
     expect(input?.ctx.delegation).toMatchObject({ id: "dg-c", boardIds: [String(IDS.boardAlice)], options: { "custom.cadence": "weekly", "custom.hour": 9 } });
     expect(input?.toolset().specs.map((t) => t.name)).toEqual(["get_task", "list_lists", "touch_card"]);
-    expect(await s.state.get(`agent-key:custom:periode:2026-W49`)).toBe("done");
+    expect(await s.state.get(`${agentKeysPrefix(String(ALICE))}custom:periode:2026-W49`)).toBe("done");
     expect(JSON.stringify(input?.ctx)).not.toContain(DELEG_TOKEN);
+  });
+
+  it("magasin d'un agent : clés gardées 90 jours au plus, effacées avec le compte de leur auteur seulement", async () => {
+    handler = async (input) => {
+      expect(await input.store.claim("periode:2026-W50", 60_000)).toBe(true);
+      await input.store.complete("periode:2026-W50");
+      return { status: "completed", reason: "deposited" };
+    };
+    const s = await setup({ delegations: [delegation({ id: "dg-c", agentId: "custom" })] });
+    await s.post("custom", schedule("sched-e-0001", "dg-c")).expect(202);
+    await s.runner.idle();
+    expect(AGENT_KEY_DONE_TTL_S).toBeLessThanOrEqual(RETENTION_DAYS * 86_400);
+    const alice = `${agentKeysPrefix(String(ALICE))}custom:periode:2026-W50`;
+    const carol = `${agentKeysPrefix(String(CAROL))}custom:periode:2026-W50`;
+    expect(await s.state.get(alice)).toBe("done");
+    await s.state.set(carol, "done");
+    await request(s.app).delete(`/users/${ALICE}/data`).set("authorization", "Bearer mauvais-secret").expect(401);
+    const res = await request(s.app).delete(`/users/${ALICE}/data`).set("authorization", `Bearer ${SECRETS.erasure}`).expect(200);
+    expect(res.body).toMatchObject({ deferredKeys: 1 });
+    expect(await s.state.get(alice)).toBeNull();
+    expect(await s.state.get(carol)).toBe("done");
   });
 
   it("une issue mal formée ou une exception est un échec signalé", async () => {
@@ -664,6 +703,30 @@ describe("délégations : lecture de la réponse d'Orqea et configuration", () =
       delegation: { id: "7", agentId: "echo", boardIds: ["42", "43"], listId: "4", tools: ["collect_activity"], writesWithoutConfirmation: [], options: { "echo.template": "week" } },
     });
     expect(parseDelegationGrant({ token: "x", delegation: {} })).toBeNull();
+    // Gestes d'un outil (`outil:geste`) et date de création, gardés tels quels (UTC).
+    const tamis = parseDelegationGrant({
+      token: "tok_abc_0123456789",
+      delegation: {
+        id: 8,
+        agentId: "tamis",
+        boardIds: [42],
+        tools: ["apply_triage"],
+        writesWithoutConfirmation: ["apply_triage", "apply_triage:label", "apply_triage:move_same_board"],
+        createdAt: "2026-12-01T10:00:00+01:00",
+      },
+    });
+    expect(tamis?.delegation).toMatchObject({
+      writesWithoutConfirmation: ["apply_triage", "apply_triage:label", "apply_triage:move_same_board"],
+      createdAt: "2026-12-01T09:00:00.000Z",
+    });
+    const base = tamis!.delegation;
+    for (const bad of ["apply_triage:", "apply_triage:Label", "apply_triage:a:b", "Apply:x", "apply_triage:" + "x".repeat(40)]) {
+      expect(parseDelegationGrant({ token: "tok_abc_0123456789", delegation: { ...base, writesWithoutConfirmation: [bad] } })).toBeNull();
+    }
+    for (const bad of ["hier", "2026-12-01", "2026-13-40T00:00:00Z"]) {
+      expect(parseDelegationGrant({ token: "tok_abc_0123456789", delegation: { ...base, createdAt: bad } })).toBeNull();
+    }
+    expect(parseDelegationGrant({ token: "tok_abc_0123456789", delegation: { ...base, createdAt: null } })?.delegation).not.toHaveProperty("createdAt");
     expect(parseDelegationGrant({ token: "tok_abc_0123456789", delegation: { ...grant!.delegation, boardIds: ["../x"] } })).toBeNull();
     expect(parseDelegationGrant({ token: "tok_abc_0123456789", delegation: { ...grant!.delegation, options: { "echo.texte": "x".repeat(201) } } })).toBeNull();
   });
