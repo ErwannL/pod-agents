@@ -10,7 +10,7 @@ import type {
   ActivityFact,
   ActivityFactType,
   CollectActivityData,
-} from "../../packages/tools/src/collect_activity.js";
+} from "@pod/tools";
 
 const plural = (n: number, singular: string, pluralForm: string): string => (n > 1 ? pluralForm : singular);
 

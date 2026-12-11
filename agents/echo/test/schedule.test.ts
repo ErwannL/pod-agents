@@ -1,5 +1,5 @@
+import type { Delegation, UserContext } from "@pod/core";
 import { describe, expect, it } from "vitest";
-import type { Delegation } from "../src/socle.js";
 import {
   CLAIM_TTL_MS,
   assertDepositInsideOrqea,
@@ -10,15 +10,19 @@ import {
   occurrenceOn,
   periodKey,
   planCatchUp,
+  probeBoardAccess,
   reportPeriod,
   runScheduledReport,
   validateSchedule,
+  type BoardAccess,
+  type DelegationLookup,
   type DepositAction,
   type ScheduleStore,
   type ScheduledReport,
   type ScheduledRunDeps,
-} from "../src/schedule.js";
-import type { VerificationResult } from "../src/verifier/index.js";
+} from "../src/schedule.ts";
+import type { VerificationResult } from "../src/verifier/index.ts";
+import { ALICE, REVOKED_TOKEN, contextFor, fakeFor } from "./helpers.ts";
 
 const WEEKLY: ScheduledReport = {
   id: "sr-1",
@@ -34,17 +38,21 @@ const WEEKLY: ScheduledReport = {
   status: "active",
 };
 
+/** Délégation au format du socle : Orqea la frappe, la passerelle la porte dans `ctx.delegation`. */
 const DELEGATION: Delegation = {
   id: "dg-1",
   agentId: "echo",
-  ownerUserId: "1",
   boardIds: ["42"],
   tools: ["collect_activity"],
   writesWithoutConfirmation: ["deposit_report_card"],
-  createdAt: "2026-11-01T00:00:00.000Z",
-  revokedAt: null,
-  expiresAt: null,
 };
+
+/** Contexte qu'une exécution différée reçoit de la passerelle (jeton de la délégation). */
+function scheduledContext(delegation: Delegation = DELEGATION, token: string = ALICE.token): UserContext {
+  return contextFor(token, { userId: ALICE.id, trigger: "schedule", delegation });
+}
+
+const active = (delegation: Delegation = DELEGATION): DelegationLookup => ({ status: "active", ctx: scheduledContext(delegation) });
 
 const VERIFIED: VerificationResult = { ok: true, issues: [], stats: { numbersChecked: 4, linksChecked: 3, cardsCollected: 3 } };
 const UNVERIFIED: VerificationResult = {
@@ -126,32 +134,59 @@ describe("rattrapage après une panne", () => {
 });
 
 describe("délégation et accès (SEC-14)", () => {
-  const now = new Date("2026-12-07T08:00:00.000Z");
-  const check = (delegation: Delegation | null, boardAccess: "ok" | "not_found" = "ok", schedule = WEEKLY) =>
-    checkPreconditions({ schedule, delegation, boardAccess, now });
+  const check = (lookup: DelegationLookup | null, boardAccess: BoardAccess = "ok", schedule = WEEKLY) =>
+    checkPreconditions({ schedule, lookup, boardAccess });
+  /** Contexte forgé à la main : `createUserContext` refuse déjà une délégation d'un autre agent. */
+  const forged = (patch: Partial<UserContext>): DelegationLookup => ({ status: "active", ctx: { ...scheduledContext(), ...patch } });
 
   it("exécute avec une délégation valide", () => {
-    expect(check(DELEGATION)).toEqual({ ok: true });
+    expect(check(active())).toEqual({ ok: true });
   });
 
   it.each([
     ["sans délégation", null, "ok", "delegation_missing"],
-    ["délégation révoquée", { ...DELEGATION, revokedAt: "2026-12-01T00:00:00.000Z" }, "ok", "delegation_revoked"],
-    ["délégation expirée", { ...DELEGATION, expiresAt: "2026-12-07T07:00:00.000Z" }, "ok", "delegation_expired"],
-    ["délégation d'un autre agent", { ...DELEGATION, agentId: "maestro" }, "ok", "delegation_mismatch"],
-    ["délégation d'un autre utilisateur", { ...DELEGATION, ownerUserId: "2" }, "ok", "delegation_mismatch"],
-    ["board non délégué", { ...DELEGATION, boardIds: ["43"] }, "ok", "board_not_delegated"],
-    ["collecte non déléguée", { ...DELEGATION, tools: [] }, "ok", "tools_not_delegated"],
-    ["dépôt soumis à confirmation (défaut)", { ...DELEGATION, writesWithoutConfirmation: [] }, "ok", "deposit_not_delegated"],
-    ["accès au board perdu", DELEGATION, "not_found", "board_access_lost"],
-  ] as const)("s'arrête : %s", (_label, delegation, access, reason) => {
-    expect(check(delegation, access)).toEqual({ ok: false, reason, stopSchedule: true });
+    ["délégation introuvable", { status: "missing" }, "ok", "delegation_missing"],
+    ["délégation révoquée", { status: "revoked" }, "ok", "delegation_revoked"],
+    ["délégation expirée", { status: "expired" }, "ok", "delegation_expired"],
+    ["contexte sans délégation", forged({ delegation: null }), "ok", "delegation_missing"],
+    ["autre délégation que celle du rapport", active({ ...DELEGATION, id: "dg-2" }), "ok", "delegation_mismatch"],
+    ["délégation d'un autre agent", forged({ delegation: { ...DELEGATION, agentId: "maestro" } }), "ok", "delegation_mismatch"],
+    ["contexte d'un autre agent", forged({ agentId: "maestro" }), "ok", "delegation_mismatch"],
+    ["déclencheur conversationnel", forged({ trigger: "chat" }), "ok", "delegation_mismatch"],
+    ["délégation d'un autre utilisateur", forged({ user: { ...scheduledContext().user, id: "2" } }), "ok", "delegation_mismatch"],
+    ["board non délégué", active({ ...DELEGATION, boardIds: ["43"] }), "ok", "board_not_delegated"],
+    ["collecte non déléguée", active({ ...DELEGATION, tools: [] }), "ok", "tools_not_delegated"],
+    ["dépôt soumis à confirmation (défaut)", active({ ...DELEGATION, writesWithoutConfirmation: [] }), "ok", "deposit_not_delegated"],
+    ["accès au board perdu", active(), "not_found", "board_access_lost"],
+    ["session refusée par Orqea", active(), "unauthorized", "delegation_revoked"],
+  ] as const)("s'arrête : %s", (_label, lookup, access, reason) => {
+    expect(check(lookup as DelegationLookup | null, access)).toEqual({ ok: false, reason, stopSchedule: true });
+  });
+
+  it("un rapport arrêté ne s'exécute plus, sans nouvel arrêt", () => {
+    expect(check(active(), "ok", { ...WEEKLY, status: "stopped" })).toEqual({
+      ok: false,
+      reason: "schedule_stopped",
+      stopSchedule: false,
+    });
   });
 
   it("un dépôt en notification exige sa propre écriture déléguée", () => {
     const notify: ScheduledReport = { ...WEEKLY, delivery: { kind: "notification" } };
-    expect(check(DELEGATION, "ok", notify)).toMatchObject({ ok: false, reason: "deposit_not_delegated" });
-    expect(check({ ...DELEGATION, writesWithoutConfirmation: ["notify_author"] }, "ok", notify)).toEqual({ ok: true });
+    expect(check(active(), "ok", notify)).toMatchObject({ ok: false, reason: "deposit_not_delegated" });
+    expect(check(active({ ...DELEGATION, writesWithoutConfirmation: ["notify_author"] }), "ok", notify)).toEqual({ ok: true });
+  });
+
+  it("relit le board avec le jeton délégué, en lecture seule", async () => {
+    const fake = fakeFor();
+    expect(await probeBoardAccess(fake.client(), scheduledContext(), "42")).toBe("ok");
+    expect(await probeBoardAccess(fake.client(), scheduledContext(), "90")).toBe("not_found");
+    expect(await probeBoardAccess(fake.client(), scheduledContext(DELEGATION, REVOKED_TOKEN), "42")).toBe("unauthorized");
+    expect(fake.calls.map((c) => `${c.method} ${c.path} ${c.status}`)).toEqual([
+      "GET /api/mcp/boards/42/lists 200",
+      "GET /api/mcp/boards/90/lists 404",
+      "GET /api/mcp/boards/42/lists 401",
+    ]);
   });
 });
 
@@ -223,14 +258,19 @@ function memoryStore(): ScheduleStore & { state: Map<string, "claimed" | "done">
 function deps(overrides: Partial<ScheduledRunDeps> = {}) {
   const deposits: DepositAction[] = [];
   const stops: string[] = [];
+  const contexts: UserContext[] = [];
   let generations = 0;
+  let probes = 0;
   const store = memoryStore();
   const base: ScheduledRunDeps = {
     store,
-    now: () => new Date("2026-12-07T08:00:00.000Z"),
-    loadDelegation: async () => DELEGATION,
-    checkBoardAccess: async () => "ok",
-    generate: async () => {
+    loadDelegation: async () => active(),
+    checkBoardAccess: async () => {
+      probes += 1;
+      return "ok";
+    },
+    generate: async ({ ctx }) => {
+      contexts.push(ctx);
       generations += 1;
       await new Promise((resolve) => setTimeout(resolve, 5));
       return { text: "Compte rendu vérifié", verification: VERIFIED };
@@ -243,7 +283,7 @@ function deps(overrides: Partial<ScheduledRunDeps> = {}) {
     },
     ...overrides,
   };
-  return { deps: base, deposits, stops, store, generations: () => generations };
+  return { deps: base, deposits, stops, store, contexts, generations: () => generations, probes: () => probes };
 }
 
 describe("exécution d'un rapport programmé", () => {
@@ -254,6 +294,9 @@ describe("exécution d'un rapport programmé", () => {
     expect(t.deposits).toHaveLength(1);
     expect(t.store.state.get(outcome.key)).toBe("done");
     expect(t.store.ttls).toEqual([CLAIM_TTL_MS]);
+    // La rédaction tourne sous le contexte délégué que la passerelle a construit.
+    expect(t.contexts).toHaveLength(1);
+    expect(t.contexts[0]).toMatchObject({ agentId: "echo", trigger: "schedule", delegation: DELEGATION, user: { id: ALICE.id } });
   });
 
   it("deux déclenchements simultanés de la même période ne produisent qu'un rapport", async () => {
@@ -305,8 +348,24 @@ describe("exécution d'un rapport programmé", () => {
     expect(t.deposits).toHaveLength(0);
   });
 
-  it("s'arrête de lui-même si l'auteur a révoqué la délégation", async () => {
-    const t = deps({ loadDelegation: async () => ({ ...DELEGATION, revokedAt: "2026-12-06T10:00:00.000Z" }) });
+  it("s'arrête de lui-même si l'auteur a révoqué la délégation, sans relire le board", async () => {
+    const t = deps({ loadDelegation: async () => ({ status: "revoked" }) });
+    const outcome = await runScheduledReport(t.deps, { schedule: WEEKLY, occurrenceDate: "2026-12-07" });
+    expect(outcome).toMatchObject({ status: "stopped", reason: "delegation_revoked" });
+    expect(t.stops).toEqual(["sr-1:delegation_revoked"]);
+    expect(t.probes()).toBe(0);
+    expect(t.generations()).toBe(0);
+  });
+
+  it("ne relit pas un board que la délégation ne couvre pas", async () => {
+    const t = deps({ loadDelegation: async () => active({ ...DELEGATION, boardIds: ["43"] }) });
+    const outcome = await runScheduledReport(t.deps, { schedule: WEEKLY, occurrenceDate: "2026-12-07" });
+    expect(outcome).toMatchObject({ status: "stopped", reason: "board_not_delegated" });
+    expect(t.probes()).toBe(0);
+  });
+
+  it("s'arrête si Orqea refuse la session déléguée en relisant le board", async () => {
+    const t = deps({ checkBoardAccess: async () => "unauthorized" });
     const outcome = await runScheduledReport(t.deps, { schedule: WEEKLY, occurrenceDate: "2026-12-07" });
     expect(outcome).toMatchObject({ status: "stopped", reason: "delegation_revoked" });
     expect(t.generations()).toBe(0);

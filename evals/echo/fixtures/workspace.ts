@@ -11,7 +11,7 @@ import type {
   FakeEventType,
   FakeUser,
   FakeWorkspace,
-} from "../../../agents/echo/test/fake-orqea.js";
+} from "../../../agents/echo/test/fake-orqea.ts";
 
 export const EVAL_NOW = new Date("2026-12-10T09:00:00.000Z");
 export const EVAL_ORIGIN = "https://orqea.test";

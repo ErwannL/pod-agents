@@ -1,10 +1,15 @@
 /**
- * Espace de démonstration réduit et raccourcis pour les tests d'Écho.
+ * Espace de démonstration réduit et raccourcis pour les tests d'Écho : les outils sont appelés
+ * par le registre du socle, avec un vrai `UserContext` et le vrai client Orqea (faux serveur).
  */
 
-import { collectActivity } from "../../../packages/tools/src/collect_activity.js";
-import type { ToolCallRecord, ToolContext, UserContext } from "../src/socle.js";
-import { at, createFakeOrqea, type FakeOrqea, type FakeWorkspace } from "./fake-orqea.js";
+import { nullLogger, type AgentToolset, type Delegation, type ToolExecutionResult, type Trigger } from "@pod/core";
+import { createUserContext, type UserContext } from "@pod/core/gateway";
+import type { ToolRegistry } from "@pod/tools";
+import echo from "../agent.ts";
+import { recordOf, type ToolCallRecord } from "../src/records.ts";
+import { ECHO_V2_TOOLS, echoV2Registry } from "../src/tools.ts";
+import { at, createFakeOrqea, type FakeOrqea, type FakeWorkspace } from "./fake-orqea.ts";
 
 export const NOW = new Date("2026-12-10T09:00:00.000Z");
 export const ORIGIN = "https://orqea.test";
@@ -12,10 +17,11 @@ export const ORIGIN = "https://orqea.test";
 export const ALICE = { id: "1", name: "Alice Martin", token: "jeton-alice" } as const;
 export const BRUNO = { id: "2", name: "Bruno Petit", token: "jeton-bruno" } as const;
 export const CHLOE = { id: "3", name: "Chloé Durand", token: "jeton-chloe" } as const;
+export const REVOKED_TOKEN = "jeton-revoque";
 
 /** Board 42 « Site » (Alice, Chloé), board 43 chiffré (Alice), board 90 « Compta » (Bruno). */
 export const SMALL_WORKSPACE: FakeWorkspace = {
-  users: [ALICE, BRUNO, CHLOE, { id: "4", name: "Ancien jeton", token: "jeton-revoque", revoked: true }],
+  users: [ALICE, BRUNO, CHLOE, { id: "4", name: "Ancien jeton", token: REVOKED_TOKEN, revoked: true }],
   boards: [
     {
       id: "42",
@@ -79,16 +85,64 @@ export const SMALL_WORKSPACE: FakeWorkspace = {
   ],
 };
 
-export function userContext(token: string, overrides: Partial<UserContext> = {}): UserContext {
-  return { userId: "?", podToken: token, locale: "fr-FR", timezone: "Europe/Paris", ...overrides };
-}
-
-export function toolContext(fake: FakeOrqea, token: string, overrides: Partial<UserContext> = {}): ToolContext {
-  return { user: userContext(token, overrides), orqea: fake, now: () => NOW };
-}
-
 export function fakeFor(workspace: FakeWorkspace = SMALL_WORKSPACE): FakeOrqea {
   return createFakeOrqea(workspace, { publicOrigin: ORIGIN, now: () => NOW });
+}
+
+export interface ContextOptions {
+  readonly userId?: string;
+  readonly locale?: string;
+  readonly timeZone?: string;
+  readonly trigger?: Trigger;
+  readonly delegation?: Delegation | null;
+}
+
+/** Contexte utilisateur tel que la passerelle le construit (seuls les tests y ont droit). */
+export function contextFor(token: string, options: ContextOptions = {}): UserContext {
+  return createUserContext({
+    token,
+    user: {
+      id: options.userId ?? ALICE.id,
+      locale: options.locale ?? "fr",
+      timeZone: options.timeZone ?? "Europe/Paris",
+    },
+    agentId: "echo",
+    trigger: options.trigger ?? "chat",
+    delegation: options.delegation ?? null,
+  });
+}
+
+/** Outils d'Écho (V1 et V2) servis par le registre, avec les limites de résultat d'Écho. */
+export function echoToolset(fake: FakeOrqea, registry: ToolRegistry = echoV2Registry(), now: Date = NOW): AgentToolset {
+  return registry.toolsetFor(
+    { id: "echo", tools: [...ECHO_V2_TOOLS], resultLimits: echo.resultLimits ?? {} },
+    { orqea: fake.client(), links: fake.links, now: () => now },
+  );
+}
+
+export interface ToolCallOutcome {
+  readonly result: ToolExecutionResult;
+  readonly record: ToolCallRecord;
+  /** Contenu JSON relu (données, ou `{ error, message }`). */
+  readonly data: Record<string, unknown>;
+}
+
+/** Appelle un outil d'Écho comme le ferait la boucle `runAgent`. */
+export async function callTool(
+  name: string,
+  input: unknown,
+  options: { token?: string; fake?: FakeOrqea; workspace?: FakeWorkspace; context?: ContextOptions } = {},
+): Promise<ToolCallOutcome> {
+  const fake = options.fake ?? fakeFor(options.workspace);
+  const toolset = echoToolset(fake);
+  const call = { callId: `call_${name}`, name, input };
+  const result = await toolset.execute(call, {
+    ctx: contextFor(options.token ?? ALICE.token, options.context),
+    signal: new AbortController().signal,
+    logger: nullLogger,
+    timeoutMs: 10_000,
+  });
+  return { result, record: recordOf(call, result), data: JSON.parse(result.content) as Record<string, unknown> };
 }
 
 /** Appelle `collect_activity` contre le faux Orqea et rend la trace d'appel. */
@@ -96,21 +150,17 @@ export async function collect(
   args: Record<string, unknown>,
   options: { token?: string; workspace?: FakeWorkspace; locale?: string } = {},
 ): Promise<ToolCallRecord> {
-  const fake = fakeFor(options.workspace);
-  const ctx = toolContext(fake, options.token ?? ALICE.token, options.locale ? { locale: options.locale } : {});
-  const result = await collectActivity(args, ctx);
-  return { tool: "collect_activity", args, result };
+  const { record } = await callTool("collect_activity", args, {
+    ...(options.token ? { token: options.token } : {}),
+    ...(options.workspace ? { workspace: options.workspace } : {}),
+    ...(options.locale ? { context: { locale: options.locale } } : {}),
+  });
+  return record;
 }
 
-/** Simule `get_task` (outil du socle) à partir de la route du faux Orqea. */
+/** Appelle `get_task` (outil partagé du socle) contre le faux Orqea. */
 export async function getTask(taskId: string, token: string = ALICE.token): Promise<ToolCallRecord> {
-  const fake = fakeFor();
-  const response = await fake.request({ method: "GET", path: `/api/mcp/tasks/${taskId}`, token });
-  const result =
-    response.status === 200
-      ? { ok: true as const, data: (response.body as { task: unknown }).task }
-      : { ok: false as const, error: { code: "not_found" as const, message: "Carte introuvable." } };
-  return { tool: "get_task", args: { taskId }, result };
+  return (await callTool("get_task", { taskId: Number(taskId) }, { token })).record;
 }
 
 export const WEEK = { boardId: "42", from: "2026-12-01", to: "2026-12-07" } as const;

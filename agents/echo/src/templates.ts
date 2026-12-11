@@ -7,8 +7,8 @@
  * sert de valeur de repli.
  */
 
-import { addDays, isIsoDate, isoWeekday, type IsoDate, type Period } from "./dates.js";
-import type { EchoV1ToolName } from "./tools.js";
+import { addDays, isIsoDate, isoWeekday, type IsoDate, type Period } from "./dates.ts";
+import type { EchoV1ToolName } from "./tools.ts";
 
 export const TEMPLATE_IDS = ["week", "standup", "client_update", "release_notes", "card_summary"] as const;
 export type TemplateId = (typeof TEMPLATE_IDS)[number];

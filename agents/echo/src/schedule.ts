@@ -3,22 +3,28 @@
  *
  * Ce module contient la logique propre à Écho, en fonctions pures, et un orchestrateur dont
  * toutes les dépendances sont injectées. Le déclencheur lui-même (horloge, file, appel
- * `POST /agents/echo/runs` par Orqea, verrou Redis) appartient à la passerelle du socle.
+ * `POST /agents/echo/runs` par Orqea, verrou Redis) appartient à la passerelle du socle, dont
+ * l'exécuteur différé (`DeferredRunner`) n'est encore qu'une interface.
+ *
+ * Délégation (SEC-14) : c'est la passerelle qui obtient d'Orqea la délégation et son jeton, puis
+ * construit le `UserContext` (déclencheur `schedule`, `ctx.delegation`). Orqea frappe et révoque
+ * la délégation, jamais le Pod : une délégation révoquée ou expirée arrive ici comme un refus
+ * (`DelegationLookup`), ou comme une session refusée par Orqea en cours de route.
  *
  * Règles :
- * - pas de rapport sans délégation SEC-14 valide : agent `echo`, board, outils, et l'écriture
- *   de dépôt autorisée sans confirmation ;
+ * - pas de rapport sans délégation valide : agent `echo`, auteur du rapport, board, outils, et
+ *   l'écriture de dépôt autorisée sans confirmation (`writesWithoutConfirmation`) ;
  * - une clé d'unicité par période : deux déclenchements de la même période → un seul rapport ;
  * - après une panne, seule la dernière échéance manquée est rattrapée, une fois ;
  * - le rapport est déposé dans Orqea (carte ou notification), jamais envoyé ailleurs ;
  * - si l'auteur perd l'accès au board ou révoque la délégation, le rapport s'arrête de lui-même.
  */
 
-import { addDays, dayNumber, isIsoDate, isoWeekday, isValidTimeZone, todayIn, zonedTimeToUtc, type IsoDate, type Period } from "./dates.js";
-import type { Delegation } from "./socle.js";
-import { REPORT_TEMPLATES, type TemplateId } from "./templates.js";
-import type { VerificationResult } from "./verifier/index.js";
-import { buildWarning } from "./verification.js";
+import { OrqeaError, type Delegation, type OrqeaClient, type UserContext } from "@pod/core";
+import { addDays, dayNumber, isIsoDate, isoWeekday, isValidTimeZone, todayIn, zonedTimeToUtc, type IsoDate, type Period } from "./dates.ts";
+import { REPORT_TEMPLATES, type TemplateId } from "./templates.ts";
+import type { VerificationResult } from "./verifier/index.ts";
+import { buildWarning } from "./verification.ts";
 
 export type ScheduledTemplateId = Exclude<TemplateId, "card_summary">;
 
@@ -196,6 +202,17 @@ export type StopReason =
 
 export type Preconditions = { readonly ok: true } | { readonly ok: false; readonly reason: StopReason; readonly stopSchedule: boolean };
 
+/**
+ * Délégation telle que la passerelle l'obtient d'Orqea (SEC-14). Active : le contexte que la
+ * passerelle a construit avec le jeton de la délégation (`ctx.delegation`, déclencheur `schedule`).
+ */
+export type DelegationLookup =
+  | { readonly status: "active"; readonly ctx: UserContext }
+  | { readonly status: "missing" | "revoked" | "expired" };
+
+/** Accès au board de l'auteur, lu avec le jeton de la délégation. */
+export type BoardAccess = "ok" | "not_found" | "unauthorized";
+
 /** Message affiché à l'auteur quand son rapport programmé s'arrête. */
 export const STOP_MESSAGES: Readonly<Record<StopReason, string>> = {
   schedule_stopped: "Ce rapport programmé est arrêté.",
@@ -213,31 +230,59 @@ export function requiredDepositWrite(schedule: ScheduledReport): string {
   return DEPOSIT_WRITES[schedule.delivery.kind];
 }
 
+/** La délégation active d'un contexte, ou null. */
+export function delegationOf(lookup: DelegationLookup | null): Delegation | null {
+  return lookup?.status === "active" ? lookup.ctx.delegation : null;
+}
+
 /** Conditions d'une exécution sans l'utilisateur (SEC-14). Toute absence arrête le rapport. */
 export function checkPreconditions(input: {
   readonly schedule: ScheduledReport;
-  readonly delegation: Delegation | null;
-  readonly boardAccess: "ok" | "not_found";
-  readonly now: Date;
+  readonly lookup: DelegationLookup | null;
+  readonly boardAccess: BoardAccess;
 }): Preconditions {
-  const { schedule, delegation, boardAccess, now } = input;
+  const { schedule, lookup, boardAccess } = input;
   const stop = (reason: StopReason): Preconditions => ({ ok: false, reason, stopSchedule: true });
   if (schedule.status !== "active") return { ok: false, reason: "schedule_stopped", stopSchedule: false };
+  if (!lookup) return stop("delegation_missing");
+  if (lookup.status !== "active") {
+    return stop(lookup.status === "revoked" ? "delegation_revoked" : lookup.status === "expired" ? "delegation_expired" : "delegation_missing");
+  }
+  const { ctx } = lookup;
+  const delegation = ctx.delegation;
   if (!delegation) return stop("delegation_missing");
-  if (delegation.revokedAt !== null && Date.parse(delegation.revokedAt) <= now.getTime()) return stop("delegation_revoked");
-  if (delegation.expiresAt !== null && Date.parse(delegation.expiresAt) <= now.getTime()) return stop("delegation_expired");
   if (
     delegation.id !== schedule.delegationId ||
     delegation.agentId !== "echo" ||
-    delegation.ownerUserId !== schedule.authorUserId
+    ctx.agentId !== "echo" ||
+    ctx.trigger !== "schedule" ||
+    ctx.user.id !== schedule.authorUserId
   ) {
     return stop("delegation_mismatch");
   }
   if (!delegation.boardIds.includes(schedule.boardId)) return stop("board_not_delegated");
   if (!SCHEDULED_TOOLS.every((tool) => delegation.tools.includes(tool))) return stop("tools_not_delegated");
   if (!delegation.writesWithoutConfirmation.includes(requiredDepositWrite(schedule))) return stop("deposit_not_delegated");
+  // Une session refusée par Orqea en lisant le board : la délégation a été révoquée.
+  if (boardAccess === "unauthorized") return stop("delegation_revoked");
   if (boardAccess !== "ok") return stop("board_access_lost");
   return { ok: true };
+}
+
+/**
+ * Le board du rapport est-il encore lisible par l'auteur, avec le jeton de la délégation ?
+ * Lecture GET du catalogue (`listLists`), comme un outil : 404 = accès perdu, 401 = révoquée.
+ * Une indisponibilité d'Orqea est levée : l'exécution échoue et pourra être rejouée.
+ */
+export async function probeBoardAccess(orqea: OrqeaClient, ctx: UserContext, boardId: string, signal?: AbortSignal): Promise<BoardAccess> {
+  try {
+    await orqea.reader(ctx, signal).get("listLists", { boardId });
+    return "ok";
+  } catch (err) {
+    if (err instanceof OrqeaError && err.code === "not_found") return "not_found";
+    if (err instanceof OrqeaError && err.isAuthFailure) return "unauthorized";
+    throw err;
+  }
 }
 
 // ── Dépôt ────────────────────────────────────────────────────────────────────────────────
@@ -343,15 +388,15 @@ export interface ScheduleStore {
 
 export interface ScheduledRunDeps {
   readonly store: ScheduleStore;
-  readonly now: () => Date;
-  loadDelegation(delegationId: string): Promise<Delegation | null>;
-  /** Le board est-il encore lisible par l'auteur, avec le jeton de la délégation ? */
-  checkBoardAccess(schedule: ScheduledReport, delegation: Delegation): Promise<"ok" | "not_found">;
-  /** Rédaction : `runAgent` du socle (déclencheur `schedule`), vérification et réécriture comprises. */
+  /** Délégation et contexte, obtenus d'Orqea par la passerelle (jamais frappés par le Pod). */
+  loadDelegation(delegationId: string): Promise<DelegationLookup>;
+  /** Le board est-il encore lisible par l'auteur ? (`probeBoardAccess`, avec le contexte délégué). */
+  checkBoardAccess(schedule: ScheduledReport, ctx: UserContext): Promise<BoardAccess>;
+  /** Rédaction : `runEcho` (déclencheur `schedule`), vérification et réécriture comprises. */
   generate(input: {
     readonly schedule: ScheduledReport;
     readonly period: Period;
-    readonly delegation: Delegation;
+    readonly ctx: UserContext;
   }): Promise<{ readonly text: string; readonly verification: VerificationResult }>;
   deposit(action: DepositAction): Promise<void>;
   stopSchedule(scheduleId: string, reason: StopReason, message: string): Promise<void>;
@@ -374,16 +419,21 @@ export async function runScheduledReport(
   if (!(await deps.store.claim(key, CLAIM_TTL_MS))) return { status: "duplicate", key };
 
   try {
-    const delegation = await deps.loadDelegation(schedule.delegationId);
-    const boardAccess = delegation ? await deps.checkBoardAccess(schedule, delegation) : "not_found";
-    const pre = checkPreconditions({ schedule, delegation, boardAccess, now: deps.now() });
+    const lookup = await deps.loadDelegation(schedule.delegationId);
+    // La délégation d'abord : le board n'est relu que s'il est délégué, avec le jeton délégué.
+    const delegated = checkPreconditions({ schedule, lookup, boardAccess: "ok" });
+    const pre =
+      delegated.ok && lookup.status === "active"
+        ? checkPreconditions({ schedule, lookup, boardAccess: await deps.checkBoardAccess(schedule, lookup.ctx) })
+        : delegated;
     if (!pre.ok) {
       if (pre.stopSchedule) await deps.stopSchedule(schedule.id, pre.reason, STOP_MESSAGES[pre.reason]);
       await deps.store.complete(key);
       return { status: "stopped", key, reason: pre.reason };
     }
+    if (lookup.status !== "active") throw new Error("Délégation inactive."); // déjà refusée par checkPreconditions
 
-    const { text, verification } = await deps.generate({ schedule, period, delegation: delegation as Delegation });
+    const { text, verification } = await deps.generate({ schedule, period, ctx: lookup.ctx });
     const action = buildDeposit({ schedule, period, key, text, verification });
     assertDepositInsideOrqea(action, schedule);
     await deps.deposit(action);

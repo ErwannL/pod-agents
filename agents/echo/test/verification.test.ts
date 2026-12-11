@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ECHO_MAX_REWRITES, buildRewriteInstruction, buildWarning, decideAfterVerification } from "../src/verification.js";
-import type { VerificationResult } from "../src/verifier/index.js";
+import { ECHO_MAX_REWRITES, buildRewriteInstruction, buildWarning, decideAfterVerification } from "../src/verification.ts";
+import type { VerificationResult } from "../src/verifier/index.ts";
 
 const ok: VerificationResult = { ok: true, issues: [], stats: { numbersChecked: 3, linksChecked: 2, cardsCollected: 2 } };
 const ko: VerificationResult = {

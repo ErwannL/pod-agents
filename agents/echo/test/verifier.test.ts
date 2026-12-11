@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { verifyEchoOutput, type VerificationIssueCode } from "../src/verifier/index.js";
-import type { ToolCallRecord } from "../src/socle.js";
-import { ORIGIN, WEEK, collect, getTask, url } from "./helpers.js";
+import { verifyEchoOutput, type VerificationIssueCode } from "../src/verifier/index.ts";
+import type { ToolCallRecord } from "../src/records.ts";
+import { ORIGIN, WEEK, collect, getTask, url } from "./helpers.ts";
 
 const GOOD_REPORT = `# Compte rendu de la semaine — Site, du 1er au 7 décembre 2026
 

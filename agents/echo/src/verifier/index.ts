@@ -17,9 +17,9 @@
  * Ce que fait le socle d'un échec est décidé dans `../verification.ts`.
  */
 
-import type { ToolCallRecord } from "../socle.js";
-import { findPersonJudgements } from "./judgement.js";
-import { collectSources, normalizeOrqeaUrl, numbersInPlainText, type CollectedSources } from "./sources.js";
+import type { ToolCallRecord } from "../records.ts";
+import { findPersonJudgements } from "./judgement.ts";
+import { collectSources, normalizeOrqeaUrl, numbersInPlainText, type CollectedSources } from "./sources.ts";
 import {
   containsName,
   excerpt,
@@ -29,7 +29,7 @@ import {
   sentences,
   withoutLinks,
   withoutNames,
-} from "./text.js";
+} from "./text.ts";
 
 export type VerificationIssueCode =
   | "unknown_number"
@@ -256,5 +256,5 @@ export function verifyEchoOutput(input: VerifyEchoOutputInput): VerificationResu
   };
 }
 
-export { collectSources, normalizeOrqeaUrl } from "./sources.js";
-export type { CollectedSources, SourceCard } from "./sources.js";
+export { collectSources, normalizeOrqeaUrl } from "./sources.ts";
+export type { CollectedSources, SourceCard } from "./sources.ts";

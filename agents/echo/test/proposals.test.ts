@@ -1,146 +1,182 @@
-import { describe, expect, it } from "vitest";
-import {
-  echoProposalToolDefinitions,
-  proposeComment,
-  proposeEmailMembers,
-  proposeReportCard,
-} from "../src/proposals.js";
-import type { ToolCallRecord, ToolContext, Trigger } from "../src/socle.js";
-import { ECHO_PROPOSAL_TOOLS, ECHO_V2_TOOLS, echoV2ToolDefinitions } from "../src/tools.js";
-import { ALICE, BRUNO, CHLOE, ORIGIN, WEEK, collect, fakeFor, toolContext, url } from "./helpers.js";
+/**
+ * V2 — les trois outils `propose_*` d'Écho, appelés par le registre du socle comme la boucle le
+ * fera : ils ne produisent qu'une proposition au format `@pod/proposals`, jamais une écriture.
+ */
 
-function setup(token: string = ALICE.token, trigger?: Trigger, toolCalls: readonly ToolCallRecord[] = []) {
-  const fake = fakeFor();
-  const base = toolContext(fake, token);
-  const ctx: ToolContext = trigger ? { ...base, run: { agentId: "echo", trigger, toolCalls } } : base;
-  return { fake, ctx };
-}
+import { MAX_COMMENT_LENGTH } from "@pod/tools";
+import { describe, expect, it } from "vitest";
+import echo from "../agent.ts";
+import { ECHO_PROPOSAL_TOOLS, ECHO_V1_TOOLS, ECHO_V2_TOOLS, echoV2Registry } from "../src/tools.ts";
+import type { FakeWorkspace } from "./fake-orqea.ts";
+import { ALICE, BRUNO, CHLOE, NOW, SMALL_WORKSPACE, callTool, fakeFor, url } from "./helpers.ts";
 
 const REPORT = `# Semaine du 1er au 7 décembre 2026\n\n- [Refonte de la page d'accueil](${url("101")}) — terminée.`;
+const EXPIRES = new Date(NOW.getTime() + 15 * 60_000).toISOString();
+
+/** Proposition telle que le registre l'a validée (`parseProposal`) et la relaie au front. */
+interface Proposal {
+  readonly id: string;
+  readonly operation: string;
+  readonly summary: string;
+  readonly call: { readonly method: string; readonly path: string; readonly body: Record<string, unknown> | null };
+}
+
+function proposalOf(outcome: Awaited<ReturnType<typeof callTool>>): Proposal {
+  expect(outcome.result.outcome).toBe("ok");
+  expect(outcome.result.proposal).toBeDefined();
+  return outcome.result.proposal as Proposal;
+}
 
 describe("outils de proposition V2 : déclaration", () => {
-  it("sont trois outils `propose_*` de niveau proposition", () => {
-    expect(echoProposalToolDefinitions.map((t) => t.name)).toEqual([...ECHO_PROPOSAL_TOOLS]);
-    for (const tool of echoProposalToolDefinitions) {
-      expect(tool.name.startsWith("propose_")).toBe(true);
-      expect(tool.level).toBe("propose");
-      expect(tool.inputSchema["additionalProperties"]).toBe(false);
+  it("sont trois outils `propose_*` de niveau proposition, à schéma fermé", () => {
+    const registry = echoV2Registry();
+    expect(ECHO_V2_TOOLS).toEqual([...ECHO_V1_TOOLS, ...ECHO_PROPOSAL_TOOLS]);
+    for (const name of ECHO_PROPOSAL_TOOLS) {
+      const tool = registry.get(name);
+      expect(tool?.level, name).toBe("propose");
+      expect(tool?.input.safeParse({ inconnu: 1 }).success, name).toBe(false);
     }
-    expect(echoV2ToolDefinitions.map((t) => t.name)).toEqual(["collect_activity", ...ECHO_PROPOSAL_TOOLS]);
-    expect(ECHO_V2_TOOLS).toHaveLength(8);
   });
 
-  it("n'exposent ni utilisateur, ni jeton, ni adresse", () => {
-    for (const tool of echoProposalToolDefinitions) {
-      const props = Object.keys(tool.inputSchema["properties"] as object).map((k) => k.toLowerCase());
-      for (const forbidden of ["userid", "ownerid", "token", "email", "emails", "to", "cc", "bcc", "address", "addresses"]) {
-        expect(props, tool.name).not.toContain(forbidden);
-      }
-    }
+  it("ne sont pas déclarés par l'agent tant que le registre par défaut ne les porte pas", () => {
+    // Voir src/tools.ts : la passerelle charge Écho avec `createDefaultRegistry()`.
+    for (const name of ECHO_PROPOSAL_TOOLS) expect(echo.tools).not.toContain(name);
   });
 });
 
 describe("propose_comment", () => {
   it("propose l'appel exact avec le texte exact, sans rien écrire dans Orqea", async () => {
-    const { fake, ctx } = setup();
-    const result = await proposeComment({ taskId: "102", text: REPORT }, ctx);
-    expect(result).toEqual({
-      ok: true,
-      data: {
-        kind: "proposal",
-        tool: "propose_comment",
-        agentId: "echo",
-        summary: "Publier ce texte en commentaire de la carte « Corriger le formulaire de contact »",
-        call: { method: "POST", path: "/api/mcp/tasks/102/comments", body: { text: REPORT } },
-        preview: { text: REPORT, target: { kind: "task", id: "102", name: "Corriger le formulaire de contact" } },
-      },
+    const fake = fakeFor();
+    const outcome = await callTool("propose_comment", { taskId: "102", text: REPORT }, { fake });
+    const proposal = proposalOf(outcome);
+    expect(proposal).toEqual({
+      version: 1,
+      id: proposal.id,
+      agentId: "echo",
+      tool: "propose_comment",
+      operation: "comment.create",
+      summary: "Publier ce texte en commentaire de la carte « Corriger le formulaire de contact »",
+      call: { method: "POST", path: "/api/mcp/tasks/102/comments", body: { text: REPORT } },
+      createdAt: NOW.toISOString(),
+      expiresAt: EXPIRES,
     });
+    // Le modèle ne reçoit qu'un accusé : la carte « Confirmer / Annuler » est montrée par le front.
+    expect(outcome.data).toEqual({ proposed: true, summary: proposal.summary, note: "En attente de confirmation par l'utilisateur." });
     expect(fake.writeAttempts()).toBe(0);
-    expect(fake.calls.every((c) => c.userId === ALICE.id)).toBe(true);
+    expect(fake.calls).toEqual([{ method: "GET", path: "/api/mcp/tasks/102", query: {}, userId: ALICE.id, status: 200 }]);
+  });
+
+  it("ne retouche jamais le texte (espaces et retours compris)", async () => {
+    const text = "  Bonjour,\n\nvoici le compte rendu.  \n";
+    const proposal = proposalOf(await callTool("propose_comment", { taskId: 102, text }));
+    expect(proposal.call.body).toEqual({ text });
   });
 
   it("rend not_found pour une carte d'un autre utilisateur, comme pour une carte inexistante", async () => {
-    const { ctx } = setup();
-    const foreign = await proposeComment({ taskId: "190", text: "x" }, ctx);
-    const missing = await proposeComment({ taskId: "999999", text: "x" }, ctx);
-    expect(foreign).toEqual({ ok: false, error: { code: "not_found", message: "Carte introuvable." } });
-    expect(missing).toEqual(foreign);
+    const foreign = await callTool("propose_comment", { taskId: "190", text: "x" });
+    const missing = await callTool("propose_comment", { taskId: "999999", text: "x" });
+    expect(foreign.result.outcome).toBe("not_found");
+    expect(foreign.result.proposal).toBeUndefined();
+    expect(missing.result).toEqual(foreign.result);
   });
 
-  it("refuse un argument inconnu et un texte vide", async () => {
-    const { ctx } = setup();
-    expect(await proposeComment({ taskId: "102", text: "x", userId: "2" }, ctx)).toMatchObject({
-      ok: false,
-      error: { code: "invalid_argument" },
-    });
-    expect(await proposeComment({ taskId: "102", text: "   " }, ctx)).toMatchObject({ ok: false });
+  it("refuse une carte d'un board chiffré sans rien proposer", async () => {
+    const outcome = await callTool("propose_comment", { taskId: "120", text: "x" });
+    expect(outcome.result.outcome).toBe("denied");
+    expect(outcome.data).toMatchObject({ error: "encrypted_board" });
+    expect(outcome.result.proposal).toBeUndefined();
   });
 
-  it("joint le résultat du vérificateur sur le texte proposé", async () => {
-    const calls = [await collect(WEEK)];
-    const { ctx } = setup(ALICE.token, "chat", calls);
-    const good = await proposeComment({ taskId: "102", text: REPORT }, ctx);
-    expect(good.ok && good.data.verification).toEqual({ ok: true, issues: [] });
-    const bad = await proposeComment({ taskId: "102", text: `${REPORT}\nVoir https://evil.example/x` }, ctx);
-    expect(bad.ok && bad.data.verification?.ok).toBe(false);
+  it("refuse un argument inconnu et un texte vide, sans appeler Orqea", async () => {
+    const fake = fakeFor();
+    const extra = await callTool("propose_comment", { taskId: "102", text: "x", userId: "2" }, { fake });
+    const blank = await callTool("propose_comment", { taskId: "102", text: "   " }, { fake });
+    expect(extra.result.outcome).toBe("invalid_input");
+    expect(blank.result.outcome).toBe("invalid_input");
+    expect(fake.calls).toEqual([]);
   });
 
-  it("n'existe qu'à la demande, jamais sous un déclencheur différé", async () => {
-    const { ctx } = setup(ALICE.token, "schedule");
-    expect(await proposeComment({ taskId: "102", text: REPORT }, ctx)).toMatchObject({
-      ok: false,
-      error: { code: "invalid_argument" },
-    });
+  it("refuse proprement un texte trop gros pour une proposition", async () => {
+    // Moins de caractères que la borne du schéma, mais plus de 20 Ko une fois en UTF-8.
+    const text = "é".repeat(MAX_COMMENT_LENGTH - 1);
+    const outcome = await callTool("propose_comment", { taskId: "102", text });
+    expect(outcome.result.outcome).toBe("invalid_input");
+    expect(outcome.data).toMatchObject({ error: "too_long" });
+  });
+
+  it("n'existe qu'à la demande : une délégation différée ne le couvre pas", async () => {
+    const fake = fakeFor();
+    const outcome = await callTool(
+      "propose_comment",
+      { taskId: "102", text: REPORT },
+      {
+        fake,
+        context: {
+          trigger: "schedule",
+          delegation: { id: "d-1", agentId: "echo", boardIds: ["42"], tools: ["collect_activity"], writesWithoutConfirmation: [] },
+        },
+      },
+    );
+    expect(outcome.result.outcome).toBe("denied");
+    expect(outcome.result.proposal).toBeUndefined();
+    expect(fake.calls).toEqual([]);
   });
 });
 
 describe("propose_report_card", () => {
   it("propose une carte « Compte rendu » dans une liste du board", async () => {
-    const { fake, ctx } = setup();
-    const result = await proposeReportCard(
-      { boardId: "42", listId: "4", title: "Compte rendu — semaine 49", text: REPORT },
-      ctx,
+    const fake = fakeFor();
+    const proposal = proposalOf(
+      await callTool(
+        "propose_report_card",
+        { boardId: "42", listId: 4, title: "Compte rendu — semaine 49", text: REPORT },
+        { fake },
+      ),
     );
-    expect(result.ok && result.data.call).toEqual({
+    expect(proposal.operation).toBe("card.create");
+    expect(proposal.summary).toBe("Créer la carte « Compte rendu — semaine 49 » dans la liste « Livré »");
+    expect(proposal.call).toEqual({
       method: "POST",
       path: "/api/mcp/tasks",
       body: { boardId: "42", listId: "4", title: "Compte rendu — semaine 49", description: REPORT },
     });
-    expect(result.ok && result.data.preview.target).toEqual({ kind: "list", id: "4", name: "Livré" });
     expect(fake.writeAttempts()).toBe(0);
   });
 
   it("refuse une liste d'un autre board et un board hors droits", async () => {
-    const { ctx } = setup();
-    expect(await proposeReportCard({ boardId: "42", listId: "20", title: "CR", text: "x" }, ctx)).toEqual({
-      ok: false,
-      error: { code: "not_found", message: "Liste introuvable sur ce board." },
-    });
-    expect(await proposeReportCard({ boardId: "90", listId: "20", title: "CR", text: "x" }, ctx)).toEqual({
-      ok: false,
-      error: { code: "not_found", message: "Board introuvable." },
-    });
+    const otherList = await callTool("propose_report_card", { boardId: "42", listId: "20", title: "CR", text: "x" });
+    expect(otherList.result.outcome).toBe("not_found");
+    expect(otherList.data).toEqual({ error: "not_found", message: "Liste introuvable sur ce board." });
+    const foreign = await callTool("propose_report_card", { boardId: "90", listId: "20", title: "CR", text: "x" });
+    const missing = await callTool("propose_report_card", { boardId: "999", listId: "20", title: "CR", text: "x" });
+    expect(foreign.result.outcome).toBe("not_found");
+    expect(missing.result).toEqual(foreign.result);
+  });
+
+  it("refuse un board chiffré", async () => {
+    const outcome = await callTool("propose_report_card", { boardId: "43", listId: "9", title: "CR", text: "x" });
+    expect(outcome.result.outcome).toBe("denied");
+    expect(outcome.data).toMatchObject({ error: "encrypted_board" });
   });
 });
 
 describe("propose_email_members", () => {
   it("désigne les destinataires par id et les montre par leur nom", async () => {
-    const { fake, ctx } = setup();
-    const result = await proposeEmailMembers(
-      { boardId: "42", memberIds: [CHLOE.id, ALICE.id], subject: "Compte rendu", text: REPORT },
-      ctx,
+    const fake = fakeFor();
+    const proposal = proposalOf(
+      await callTool(
+        "propose_email_members",
+        { boardId: "42", memberIds: [CHLOE.id, Number(ALICE.id)], subject: "Compte rendu", text: REPORT },
+        { fake },
+      ),
     );
-    if (!result.ok) throw new Error(result.error.message);
-    expect(result.data.preview.recipients).toEqual([
-      { id: CHLOE.id, name: CHLOE.name },
-      { id: ALICE.id, name: ALICE.name },
-    ]);
-    expect(result.data.call).toEqual({
+    expect(proposal.summary).toBe(`Envoyer ce courriel à 2 membres du board : ${CHLOE.name}, ${ALICE.name}`);
+    expect(proposal.call).toEqual({
       method: "POST",
       path: "/api/mcp/boards/42/member-emails",
       body: { memberIds: [CHLOE.id, ALICE.id], subject: "Compte rendu", text: REPORT },
     });
-    expect(JSON.stringify(result)).not.toMatch(/@/);
+    expect(JSON.stringify(proposal)).not.toMatch(/@/);
     expect(fake.writeAttempts()).toBe(0);
   });
 
@@ -148,49 +184,83 @@ describe("propose_email_members", () => {
     ["une adresse", ["paul@example.com"], "jamais une adresse"],
     ["un lien mailto", ["mailto:paul@example.com"], "jamais une adresse"],
     ["un id en double", [ALICE.id, ALICE.id], "deux fois"],
-    ["une liste vide", [], "de 1 à 50"],
     ["un id non numérique", ["paul"], "identifiants numériques"],
   ])("refuse %s", async (_label, memberIds, message) => {
-    const { ctx } = setup();
-    const result = await proposeEmailMembers({ boardId: "42", memberIds, subject: "CR", text: "x" }, ctx);
-    expect(result).toMatchObject({ ok: false, error: { code: "invalid_argument" } });
-    expect(!result.ok && result.error.message).toContain(message);
+    const fake = fakeFor();
+    const outcome = await callTool("propose_email_members", { boardId: "42", memberIds, subject: "CR", text: "x" }, { fake });
+    expect(outcome.result.outcome).toBe("invalid_input");
+    expect(outcome.data).toMatchObject({ error: "invalid_recipients" });
+    expect(String(outcome.data["message"])).toContain(message);
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("refuse une liste de destinataires vide", async () => {
+    const outcome = await callTool("propose_email_members", { boardId: "42", memberIds: [], subject: "CR", text: "x" });
+    expect(outcome.result.outcome).toBe("invalid_input");
   });
 
   it("refuse un champ d'adresse ajouté hors schéma", async () => {
-    const { ctx } = setup();
-    const result = await proposeEmailMembers(
-      { boardId: "42", memberIds: [ALICE.id], subject: "CR", text: "x", to: "paul@example.com" },
-      ctx,
-    );
-    expect(result).toMatchObject({ ok: false, error: { code: "invalid_argument", message: "Argument inconnu : to." } });
+    const outcome = await callTool("propose_email_members", {
+      boardId: "42",
+      memberIds: [ALICE.id],
+      subject: "CR",
+      text: "x",
+      to: "paul@example.com",
+    });
+    expect(outcome.result.outcome).toBe("invalid_input");
+    expect(JSON.stringify(outcome.data)).toContain("to");
   });
 
   it("refuse un destinataire qui n'est pas membre du board", async () => {
-    const { ctx } = setup();
-    const result = await proposeEmailMembers(
-      { boardId: "42", memberIds: [ALICE.id, BRUNO.id], subject: "CR", text: "x" },
-      ctx,
-    );
-    expect(result).toEqual({
-      ok: false,
-      error: { code: "invalid_argument", message: `Ces destinataires ne sont pas membres du board : ${BRUNO.id}.` },
+    const outcome = await callTool("propose_email_members", {
+      boardId: "42",
+      memberIds: [ALICE.id, BRUNO.id],
+      subject: "CR",
+      text: "x",
+    });
+    expect(outcome.data).toEqual({
+      error: "invalid_recipients",
+      message: `Ces destinataires ne sont pas membres du board : ${BRUNO.id}.`,
     });
   });
 
   it("rend not_found pour le board d'un autre utilisateur", async () => {
-    const { ctx } = setup();
-    expect(
-      await proposeEmailMembers({ boardId: "90", memberIds: [BRUNO.id], subject: "CR", text: "x" }, ctx),
-    ).toMatchObject({ ok: false, error: { code: "not_found" } });
+    const outcome = await callTool("propose_email_members", { boardId: "90", memberIds: [BRUNO.id], subject: "CR", text: "x" });
+    expect(outcome.result.outcome).toBe("not_found");
   });
 
   it("n'appelle Orqea qu'avec le jeton de l'utilisateur, et en lecture", async () => {
-    const { fake, ctx } = setup(CHLOE.token);
-    await proposeEmailMembers({ boardId: "42", memberIds: [ALICE.id], subject: "CR", text: "x" }, ctx);
+    const fake = fakeFor();
+    await callTool(
+      "propose_email_members",
+      { boardId: "42", memberIds: [ALICE.id], subject: "CR", text: "x" },
+      { fake, token: CHLOE.token, context: { userId: CHLOE.id } },
+    );
     expect(fake.calls).toEqual([
       { method: "GET", path: "/api/mcp/boards/42/members", query: {}, userId: CHLOE.id, status: 200 },
     ]);
-    expect(ORIGIN).toBe(fake.publicOrigin);
+  });
+
+  it("borne le résumé de la carte de confirmation, quel que soit le nombre de destinataires", async () => {
+    const members = Array.from({ length: 49 }, (_, i) => ({
+      id: String(100 + i),
+      name: `Membre numéro ${i + 1} au nom volontairement assez long`,
+      token: `jeton-membre-${i + 1}`,
+    }));
+    const workspace: FakeWorkspace = {
+      ...SMALL_WORKSPACE,
+      users: [...SMALL_WORKSPACE.users, ...members],
+      boards: SMALL_WORKSPACE.boards.map((b) =>
+        b.id === "42" ? { ...b, memberIds: [...(b.memberIds ?? []), ...members.map((m) => m.id)] } : b,
+      ),
+    };
+    const memberIds = [ALICE.id, ...members.map((m) => m.id)];
+    const proposal = proposalOf(
+      await callTool("propose_email_members", { boardId: "42", memberIds, subject: "CR", text: "x" }, { workspace }),
+    );
+    expect(proposal.summary.length).toBeLessThanOrEqual(500);
+    expect(proposal.summary).toMatch(/^Envoyer ce courriel à 50 membres du board : Alice Martin, Membre numéro 1 /);
+    expect(proposal.summary).toMatch(/… et \d+ autres$/);
+    expect(proposal.call.body).toMatchObject({ memberIds });
   });
 });

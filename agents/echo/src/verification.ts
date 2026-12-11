@@ -1,16 +1,14 @@
 /**
  * Que faire quand le vérificateur de sortie échoue.
  *
- * Point d'appel dans le socle (boucle `runAgent`), une fois que le modèle a rendu sa réponse
- * finale (plus aucun appel d'outil) :
+ * Point d'appel : une fois que le modèle a rendu sa réponse finale (plus aucun appel d'outil).
+ * Le socle n'en offre pas encore ; il est branché, en un seul endroit, dans `run.ts`
+ * (`checkEchoAnswer`, `runEcho`) :
  *
- *   let result = verifyEchoOutput({ text, toolCalls, publicOrigin, requestText });
- *   let decision = decideAfterVerification({ result, rewritesDone: 0, trigger });
+ *   let { verification, decision } = checkEchoAnswer({ text, toolCalls, publicOrigin, requestText, rewritesDone: 0, trigger });
  *   if (decision.action === "rewrite") {
- *     // un appel de plus au modèle, outils désactivés (tool_choice « none »), avec la consigne
- *     text = await model.continue(decision.instruction);
- *     result = verifyEchoOutput({ ... text ... });
- *     decision = decideAfterVerification({ result, rewritesDone: 1, trigger });
+ *     // un tour de plus, outils désactivés, avec la consigne `decision.instruction`
+ *     ({ verification, decision } = checkEchoAnswer({ text: rewritten, ..., rewritesDone: 1, trigger }));
  *   }
  *   // accept → affichage normal ; show_with_warning → affichage + bandeau ; withhold → rien de déposé
  *
@@ -23,8 +21,8 @@
  *   reçoit une notification « rapport non vérifié » avec les écarts, pour relecture.
  */
 
-import type { Trigger } from "./socle.js";
-import type { VerificationIssue, VerificationResult } from "./verifier/index.js";
+import type { Trigger } from "@pod/core";
+import type { VerificationIssue, VerificationResult } from "./verifier/index.ts";
 
 export const ECHO_MAX_REWRITES = 1;
 

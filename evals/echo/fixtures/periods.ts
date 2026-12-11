@@ -7,10 +7,10 @@
  * ou juste après la période.
  */
 
-import type { ActivityTotals } from "../../../packages/tools/src/collect_activity.js";
-import type { FakeCard, FakeEvent } from "../../../agents/echo/test/fake-orqea.js";
-import type { TemplateId } from "../../../agents/echo/src/templates.js";
-import { BOARD, card, ev, evs } from "./workspace.js";
+import type { ActivityTotals } from "@pod/tools";
+import type { FakeCard, FakeEvent } from "../../../agents/echo/test/fake-orqea.ts";
+import type { TemplateId } from "../../../agents/echo/src/templates.ts";
+import { BOARD, card, ev, evs } from "./workspace.ts";
 
 export interface DemoPeriod {
   readonly id: string;

@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { validateCollectActivityArgs } from "../../../packages/tools/src/collect_activity.js";
-import { daysInclusive } from "../src/dates.js";
+import { validateCollectActivityArgs } from "@pod/tools";
+import { daysInclusive } from "../src/dates.ts";
 import {
   REPORT_TEMPLATES,
   TEMPLATE_IDS,
   TemplateSelectionError,
   buildTemplateMessage,
   defaultPeriodFor,
-} from "../src/templates.js";
-import { ECHO_V1_TOOLS } from "../src/tools.js";
+} from "../src/templates.ts";
+import { ECHO_V1_TOOLS } from "../src/tools.ts";
 
 describe("modèles de rapport", () => {
   it("propose les cinq modèles du cahier", () => {

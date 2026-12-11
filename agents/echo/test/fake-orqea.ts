@@ -1,35 +1,21 @@
 /**
- * Faux serveur Orqea, en mémoire, qui respecte le contrat de `docs/agents/echo-orqea-contract.md`.
+ * Faux serveur Orqea d'Écho, en mémoire, branché sur le VRAI client du socle (`OrqeaClient`) par
+ * son option `fetch` : les outils du registre l'appellent exactement comme ils appelleront Orqea.
  *
- * Il sert aux tests d'Écho, aux evals sans modèle et au script d'evals avec modèle. Il tient
- * aussi lieu d'implémentation de référence de la route `GET /api/mcp/activity-facts` : la
- * route réelle d'Orqea doit donner les mêmes réponses sur les mêmes données.
+ * Il sert aux tests d'Écho et à ses evals (avec et sans modèle). La route
+ * `GET /api/mcp/activity-facts` est servie par l'implémentation de référence partagée
+ * (`evals/support/activityFacts.ts`, aussi utilisée par le faux Orqea des tests de cloisonnement).
  *
- * Règles reproduites : jeton obligatoire (401 sinon), board hors droits = 404 identique à un
- * board inexistant, boards chiffrés jamais lus mais comptés, aucun texte libre d'activité
- * (`details`, corps de commentaire) dans `activity-facts`, plafond de 300 faits puis
- * regroupement par liste. Aucune écriture n'est acceptée : tout POST est refusé et journalisé.
+ * Règles reproduites : jeton obligatoire (401 sinon, `TOKEN_REVOKED` pour un jeton révoqué),
+ * board hors droits = 404 identique à un board inexistant, boards chiffrés jamais lus mais
+ * comptés, aucun texte libre d'activité, plafond de 300 faits puis regroupement par liste.
+ * Aucune écriture n'est acceptée : tout POST est refusé (405) et compté.
  */
 
-import {
-  ACTIVITY_CONTRACT_VERSION,
-  ACTIVITY_FACTS_PATH,
-  MAX_FACTS,
-  MAX_PERIOD_DAYS,
-  groupFactsByList,
-  type ActivityActor,
-  type ActivityBoard,
-  type ActivityCard,
-  type ActivityFact,
-  type ActivityFactType,
-  type ActivityFactsResponse,
-  type ActivityList,
-  type ActivityPullRequest,
-  type OrqeaClientPort,
-  type OrqeaRequest,
-  type OrqeaResponse,
-} from "../../../packages/tools/src/collect_activity.js";
-import { addDays, daysInclusive, isIsoDate, isValidTimeZone, periodBoundsUtc } from "../src/dates.js";
+import { OrqeaClient, createLinkPolicy, type LinkPolicy } from "@pod/core";
+import type { ActivityPullRequest } from "@pod/tools";
+import { activityFactsRoute, type FactsEventType } from "../../../evals/support/activityFacts.ts";
+import { addDays } from "../src/dates.ts";
 
 export interface FakeUser {
   readonly id: string;
@@ -76,7 +62,7 @@ export interface FakeCard {
   readonly checklist?: readonly { readonly text: string; readonly done: boolean }[];
 }
 
-export type FakeEventType = "created" | "completed" | "moved" | "commented" | "checklist_item_completed" | "archived";
+export type FakeEventType = FactsEventType;
 
 export interface FakeEvent {
   readonly type: FakeEventType;
@@ -104,22 +90,22 @@ export interface FakeCall {
   readonly status: number;
 }
 
-export interface FakeOrqea extends OrqeaClientPort {
+export interface FakeOrqea {
+  readonly publicOrigin: string;
   readonly calls: FakeCall[];
   /** Nombre d'appels d'écriture reçus (doit rester à 0 : le Pod n'écrit jamais). */
   writeAttempts(): number;
+  /** Implémentation de `fetch` pour `OrqeaClient`. */
+  readonly fetch: typeof fetch;
+  /** Client du socle branché sur ce faux serveur. */
+  client(): OrqeaClient;
+  /** Politique de liens du socle pour l'origine publique de ce faux serveur. */
+  readonly links: LinkPolicy;
 }
 
 export const DEFAULT_PUBLIC_ORIGIN = "https://orqea.test";
-
-const EVENT_TO_FACT: Record<FakeEventType, ActivityFactType> = {
-  created: "card_created",
-  completed: "card_completed",
-  moved: "card_moved",
-  commented: "card_commented",
-  checklist_item_completed: "checklist_items_completed",
-  archived: "card_archived",
-};
+/** URL interne fictive du backend (jamais résolue : `fetch` est simulé). */
+export const FAKE_API_URL = "http://orqea.internal";
 
 export function cardUrl(origin: string, boardId: string, cardId: string): string {
   return `${origin}/boards/${boardId}?card=${cardId}`;
@@ -129,10 +115,13 @@ export function boardUrl(origin: string, boardId: string): string {
   return `${origin}/boards/${boardId}`;
 }
 
-function json(status: number, body: unknown): OrqeaResponse {
-  // Copie profonde : le client ne doit jamais partager d'objet avec le « serveur ».
-  return { status, body: body === undefined ? undefined : JSON.parse(JSON.stringify(body)) };
+interface RouteResponse {
+  readonly status: number;
+  readonly body: unknown;
 }
+
+const json = (status: number, body: unknown): RouteResponse => ({ status, body });
+const NOT_FOUND = (): RouteResponse => json(404, { code: "NOT_FOUND" });
 
 export function createFakeOrqea(
   workspace: FakeWorkspace,
@@ -141,232 +130,92 @@ export function createFakeOrqea(
   const origin = options.publicOrigin ?? DEFAULT_PUBLIC_ORIGIN;
   const calls: FakeCall[] = [];
 
-  const userByToken = (token: string): FakeUser | null => {
-    const user = workspace.users.find((u) => u.token === token);
-    return user && !user.revoked ? user : null;
-  };
   const canAccess = (user: FakeUser, board: FakeBoard): boolean =>
     board.ownerId === user.id || (board.memberIds ?? []).includes(user.id);
-  const liveCards = (boardId: string): FakeCard[] =>
-    workspace.cards.filter((c) => c.boardId === boardId && !c.deleted);
+  const liveCards = (boardId: string): FakeCard[] => workspace.cards.filter((c) => c.boardId === boardId && !c.deleted);
   const nameOf = (userId: string): string => workspace.users.find((u) => u.id === userId)?.name ?? "Membre";
-  /** Board accessible et non chiffré, sinon null (404 côté route). */
-  const readableBoard = (user: FakeUser, boardId: string): FakeBoard | null => {
+  const accessibleBoard = (user: FakeUser, boardId: string): FakeBoard | null => {
     const board = workspace.boards.find((b) => b.id === boardId);
-    return board && canAccess(user, board) && !board.encrypted ? board : null;
+    return board && canAccess(user, board) ? board : null;
   };
+  const head = (board: FakeBoard) => ({ board: { id: board.id, title: board.name, encryption_enabled: board.encrypted === true } });
+  const isOpen = (c: FakeCard) => !c.archived && !(c.completedAt && c.completedAt <= options.now().toISOString());
 
-  function activityFacts(user: FakeUser, query: Readonly<Record<string, string>>): OrqeaResponse {
-    const { from, to, timezone, boardId } = query;
-    if (!isIsoDate(from) || !isIsoDate(to) || from > to || daysInclusive({ from, to }) > MAX_PERIOD_DAYS) {
-      return json(400, { code: "INVALID_PERIOD" });
-    }
-    if (timezone === undefined || !isValidTimeZone(timezone)) return json(400, { code: "INVALID_TIMEZONE" });
-    if (boardId !== undefined && !/^[1-9][0-9]{0,19}$/.test(boardId)) return json(400, { code: "INVALID_BOARD_ID" });
-
-    const accessible = workspace.boards.filter((b) => canAccess(user, b));
-    let scanned: FakeBoard[];
-    let encryptedBoardsExcluded: number;
-    let requestedBoardEncrypted = false;
-    if (boardId !== undefined) {
-      const board = accessible.find((b) => b.id === boardId);
-      if (!board) return json(404, { code: "NOT_FOUND" }); // inexistant ou hors droits : même réponse
-      requestedBoardEncrypted = board.encrypted === true;
-      scanned = requestedBoardEncrypted ? [] : [board];
-      encryptedBoardsExcluded = requestedBoardEncrypted ? 1 : 0;
-    } else {
-      scanned = accessible.filter((b) => !b.encrypted);
-      encryptedBoardsExcluded = accessible.length - scanned.length;
-    }
-
-    const { startUtc, endUtc } = periodBoundsUtc({ from, to }, timezone);
-    const start = startUtc.toISOString();
-    const end = endUtc.toISOString();
-    const nowIso = options.now().toISOString();
-    const scannedIds = new Set(scanned.map((b) => b.id));
-    const cardById = new Map(
-      workspace.cards.filter((c) => scannedIds.has(c.boardId) && !c.deleted).map((c) => [c.id, c]),
+  function activityFacts(user: FakeUser, query: Readonly<Record<string, string>>): RouteResponse {
+    return activityFactsRoute(
+      {
+        accessibleBoards: workspace.boards.filter((b) => canAccess(user, b)),
+        cards: workspace.cards,
+        events: workspace.events,
+        userName: nameOf,
+        now: options.now(),
+        links: { cardUrl: (b, c) => cardUrl(origin, b, c), boardUrl: (b) => boardUrl(origin, b) },
+      },
+      query,
     );
-
-    // 1. Faits d'activité, agrégés par (type, carte[, listes]).
-    const factByKey = new Map<string, { fact: ActivityFact; actors: Set<string> }>();
-    const events = workspace.events
-      .filter((e) => cardById.has(e.cardId) && e.at >= start && e.at < end)
-      .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-    for (const event of events) {
-      const type = EVENT_TO_FACT[event.type];
-      const key =
-        type === "card_moved" ? `${type}|${event.cardId}|${event.fromListId}|${event.toListId}` : `${type}|${event.cardId}`;
-      const existing = factByKey.get(key);
-      if (existing) {
-        existing.actors.add(event.actorId);
-        existing.fact = { ...existing.fact, count: existing.fact.count + 1, lastAt: event.at, actorIds: [...existing.actors] };
-      } else {
-        const actors = new Set([event.actorId]);
-        factByKey.set(key, {
-          actors,
-          fact: {
-            type,
-            cardId: event.cardId,
-            count: 1,
-            firstAt: event.at,
-            lastAt: event.at,
-            actorIds: [event.actorId],
-            ...(type === "card_moved" && event.fromListId !== undefined ? { fromListId: event.fromListId } : {}),
-            ...(type === "card_moved" && event.toListId !== undefined ? { toListId: event.toListId } : {}),
-          },
-        });
-      }
-    }
-
-    // 2. Cartes en retard à la fin de la période (ou maintenant si la période n'est pas finie).
-    const cutoff = end < nowIso ? end : nowIso;
-    for (const card of cardById.values()) {
-      if (!card.dueAt || card.archived || card.dueAt >= cutoff) continue;
-      if (card.completedAt && card.completedAt <= cutoff) continue;
-      factByKey.set(`card_overdue|${card.id}`, {
-        actors: new Set(),
-        fact: { type: "card_overdue", cardId: card.id, count: 1, firstAt: card.dueAt, lastAt: card.dueAt, actorIds: [] },
-      });
-    }
-
-    const allFacts = [...factByKey.values()]
-      .map((v) => v.fact)
-      .sort((a, b) => (a.firstAt < b.firstAt ? -1 : a.firstAt > b.firstAt ? 1 : a.cardId.localeCompare(b.cardId)));
-
-    const toCard = (c: FakeCard): ActivityCard => ({
-      id: c.id,
-      boardId: c.boardId,
-      listId: c.listId,
-      title: c.title,
-      url: cardUrl(origin, c.boardId, c.id),
-      labels: [...(c.labels ?? [])],
-      dueAt: c.dueAt ?? null,
-      completed: Boolean(c.completedAt && c.completedAt <= nowIso),
-      archived: c.archived === true,
-      pullRequests: [...(c.pullRequests ?? [])],
-    });
-
-    const distinct = (type: ActivityFactType): number =>
-      new Set(allFacts.filter((f) => f.type === type).map((f) => f.cardId)).size;
-    const sum = (type: ActivityFactType): number =>
-      allFacts.filter((f) => f.type === type).reduce((n, f) => n + f.count, 0);
-    const totals = {
-      facts: allFacts.length,
-      cardsCreated: distinct("card_created"),
-      cardsCompleted: distinct("card_completed"),
-      cardsMoved: distinct("card_moved"),
-      comments: sum("card_commented"),
-      checklistItemsCompleted: sum("checklist_items_completed"),
-      cardsArchived: distinct("card_archived"),
-      cardsOverdue: distinct("card_overdue"),
-      cardsTouched: new Set(allFacts.filter((f) => f.type !== "card_overdue").map((f) => f.cardId)).size,
-    };
-
-    const allCards = [...cardById.values()].map(toCard);
-    let mode: "facts" | "grouped" = "facts";
-    let facts: ActivityFact[] = allFacts;
-    let groups: ReturnType<typeof groupFactsByList>["groups"] = [];
-    let omittedGroups = 0;
-    if (allFacts.length > MAX_FACTS) {
-      mode = "grouped";
-      ({ groups, omittedGroups } = groupFactsByList(allFacts, allCards));
-      facts = [];
-    }
-    const referenced = new Set<string>([...facts.map((f) => f.cardId), ...groups.flatMap((g) => g.cardIds)]);
-    const cards = allCards.filter((c) => referenced.has(c.id)).sort((a, b) => Number(a.id) - Number(b.id));
-    const actorIds = new Set(facts.flatMap((f) => f.actorIds));
-    const actors: ActivityActor[] = [...actorIds].sort().map((id) => ({ id, name: nameOf(id) }));
-
-    const boards: ActivityBoard[] = scanned.map((b) => ({ id: b.id, name: b.name, url: boardUrl(origin, b.id) }));
-    const lists: ActivityList[] = scanned.flatMap((b) =>
-      b.lists.map((l) => ({
-        id: l.id,
-        boardId: b.id,
-        name: l.name,
-        openCards: liveCards(b.id).filter(
-          (c) => c.listId === l.id && !c.archived && !(c.completedAt && c.completedAt <= nowIso),
-        ).length,
-        wipLimit: l.wipLimit ?? null,
-      })),
-    );
-
-    const body: ActivityFactsResponse = {
-      contractVersion: ACTIVITY_CONTRACT_VERSION,
-      scope: boardId === undefined ? "all_boards" : "board",
-      period: { from, to, timezone, startUtc: start, endUtc: end },
-      generatedAt: nowIso,
-      boards,
-      encryptedBoardsExcluded,
-      requestedBoardEncrypted,
-      lists,
-      cards,
-      actors,
-      mode,
-      facts,
-      groups,
-      omittedGroups,
-      totals,
-    };
-    return json(200, body);
   }
 
-  function getTask(user: FakeUser, taskId: string): OrqeaResponse {
+  /** Forme des routes de travail attendue par les normaliseurs du socle (comme `evals/support/fakeOrqea.ts`). */
+  function getTask(user: FakeUser, taskId: string): RouteResponse {
     const card = workspace.cards.find((c) => c.id === taskId && !c.deleted);
-    const board = card ? readableBoard(user, card.boardId) : null;
-    if (!card || !board) return json(404, { code: "NOT_FOUND" });
-    const list = board.lists.find((l) => l.id === card.listId);
-    const checklist = card.checklist ?? [];
-    const comments = card.comments ?? [];
+    const board = card ? accessibleBoard(user, card.boardId) : null;
+    if (!card || !board) return NOT_FOUND();
+    // Bavard comme le faux Orqea partagé : la carte d'un board chiffré est servie, marquée.
     return json(200, {
       task: {
-        id: card.id,
-        boardId: card.boardId,
-        boardName: board.name,
-        listId: card.listId,
-        listName: list?.name ?? "",
+        id: Number(card.id),
         title: card.title,
-        url: cardUrl(origin, card.boardId, card.id),
-        description: card.description ?? "",
-        labels: [...(card.labels ?? [])],
-        dueAt: card.dueAt ?? null,
+        board_id: Number(card.boardId),
+        board_title: board.name,
+        list_title: board.lists.find((l) => l.id === card.listId)?.name ?? null,
+        due_date: card.dueAt ?? null,
         completed: Boolean(card.completedAt),
-        checklist: { total: checklist.length, done: checklist.filter((i) => i.done).length, items: checklist },
-        commentCount: comments.length,
-        comments: comments.map((c) => ({ authorName: nameOf(c.authorId), at: c.at, text: c.text })),
+        archived: card.archived === true,
+        labels: (card.labels ?? []).map((title) => ({ title })),
+        assignees: [],
+        board_encrypted: board.encrypted === true,
+        ...head(board),
+        description: card.description ?? null,
+        checklist: (card.checklist ?? []).map((i) => ({ title: i.text, done: i.done })),
+        comments: (card.comments ?? []).map((c) => ({
+          author: { id: Number(c.authorId), username: nameOf(c.authorId) },
+          created_at: c.at,
+          text: c.text,
+        })),
       },
     });
   }
 
   const routes: Array<{
     readonly pattern: RegExp;
-    readonly handle: (user: FakeUser, match: RegExpExecArray, query: Readonly<Record<string, string>>) => OrqeaResponse;
+    readonly handle: (user: FakeUser, match: RegExpExecArray, query: Readonly<Record<string, string>>) => RouteResponse;
   }> = [
-    { pattern: new RegExp(`^${ACTIVITY_FACTS_PATH}$`), handle: (u, _m, q) => activityFacts(u, q) },
+    { pattern: /^\/api\/mcp\/activity-facts$/, handle: (u, _m, q) => activityFacts(u, q) },
     { pattern: /^\/api\/mcp\/tasks\/([1-9][0-9]*)$/, handle: (u, m) => getTask(u, m[1] ?? "") },
     {
       pattern: /^\/api\/mcp\/boards$/,
-      handle: (u) => {
-        const accessible = workspace.boards.filter((b) => canAccess(u, b));
-        return json(200, {
-          boards: accessible
-            .filter((b) => !b.encrypted)
-            .map((b) => ({ id: b.id, name: b.name, url: boardUrl(origin, b.id) })),
-          encryptedBoardsExcluded: accessible.filter((b) => b.encrypted).length,
-        });
-      },
+      handle: (u) => ({
+        status: 200,
+        body: {
+          boards: workspace.boards
+            .filter((b) => canAccess(u, b))
+            .map((b) => ({ id: Number(b.id), title: b.name, role: b.ownerId === u.id ? "owner" : "member", encryption_enabled: b.encrypted === true })),
+        },
+      }),
     },
     {
       pattern: /^\/api\/mcp\/boards\/([1-9][0-9]*)\/lists$/,
       handle: (u, m) => {
-        const board = readableBoard(u, m[1] ?? "");
-        if (!board) return json(404, { code: "NOT_FOUND" });
+        const board = accessibleBoard(u, m[1] ?? "");
+        if (!board) return NOT_FOUND();
         return json(200, {
-          lists: board.lists.map((l) => ({
-            id: l.id,
-            name: l.name,
-            wipLimit: l.wipLimit ?? null,
-            openCards: liveCards(board.id).filter((c) => c.listId === l.id && !c.archived && !c.completedAt).length,
+          ...head(board),
+          lists: board.lists.map((l, i) => ({
+            id: Number(l.id),
+            title: l.name,
+            position: i + 1,
+            wip_limit: l.wipLimit ?? null,
+            open_cards: liveCards(board.id).filter((c) => c.listId === l.id && isOpen(c)).length,
           })),
         });
       },
@@ -374,52 +223,62 @@ export function createFakeOrqea(
     {
       pattern: /^\/api\/mcp\/boards\/([1-9][0-9]*)\/labels$/,
       handle: (u, m) => {
-        const board = readableBoard(u, m[1] ?? "");
-        if (!board) return json(404, { code: "NOT_FOUND" });
-        return json(200, { labels: (board.labels ?? []).map((name, i) => ({ id: String(i + 1), name })) });
+        const board = accessibleBoard(u, m[1] ?? "");
+        if (!board) return NOT_FOUND();
+        return json(200, { ...head(board), labels: (board.labels ?? []).map((title, i) => ({ id: i + 1, title, color: null })) });
       },
     },
     {
       pattern: /^\/api\/mcp\/boards\/([1-9][0-9]*)\/members$/,
       handle: (u, m) => {
-        const board = workspace.boards.find((b) => b.id === m[1]);
-        if (!board || !canAccess(u, board)) return json(404, { code: "NOT_FOUND" });
-        const ids = [board.ownerId, ...(board.memberIds ?? [])];
+        const board = accessibleBoard(u, m[1] ?? "");
+        if (!board) return NOT_FOUND();
         // Jamais d'adresse : un id et un nom affiché.
-        return json(200, { members: ids.map((id) => ({ id, name: nameOf(id) })) });
+        return json(200, {
+          ...head(board),
+          members: [board.ownerId, ...(board.memberIds ?? [])].map((id) => ({ id: Number(id), username: nameOf(id) })),
+        });
       },
     },
   ];
 
+  function serve(method: string, url: URL, token: string | null): RouteResponse & { userId: string | null } {
+    const user = token === null ? undefined : workspace.users.find((u) => u.token === token);
+    if (!user) return { ...json(401, { code: "UNAUTHORIZED" }), userId: null };
+    if (user.revoked) return { ...json(401, { code: "TOKEN_REVOKED" }), userId: user.id };
+    if (method !== "GET") return { ...json(405, { code: "METHOD_NOT_ALLOWED" }), userId: user.id };
+    const query = Object.fromEntries(url.searchParams.entries());
+    for (const route of routes) {
+      const match = route.pattern.exec(url.pathname);
+      if (match) return { ...route.handle(user, match, query), userId: user.id };
+    }
+    return { ...NOT_FOUND(), userId: user.id };
+  }
+
+  const fakeFetch = (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    const method = (init?.method ?? "GET").toUpperCase();
+    const headers = new Headers(init?.headers);
+    const token = /^Bearer (.+)$/.exec(headers.get("authorization") ?? "")?.[1] ?? null;
+    const response = serve(method, url, token);
+    calls.push({
+      method,
+      path: url.pathname,
+      query: Object.fromEntries(url.searchParams.entries()),
+      userId: response.userId,
+      status: response.status,
+    });
+    return new Response(JSON.stringify(response.body), { status: response.status, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+
+  const links = createLinkPolicy({ publicOrigin: origin });
   return {
     publicOrigin: origin,
     calls,
     writeAttempts: () => calls.filter((c) => c.method !== "GET").length,
-    async request(req: OrqeaRequest): Promise<OrqeaResponse> {
-      const query = req.query ?? {};
-      const user = userByToken(req.token);
-      const record = (status: number): void => {
-        calls.push({ method: req.method, path: req.path, query: { ...query }, userId: user?.id ?? null, status });
-      };
-      if (!user) {
-        record(401);
-        return json(401, { code: "UNAUTHORIZED" });
-      }
-      if (req.method !== "GET") {
-        record(405);
-        return json(405, { code: "METHOD_NOT_ALLOWED" });
-      }
-      for (const route of routes) {
-        const match = route.pattern.exec(req.path);
-        if (match) {
-          const response = route.handle(user, match, query);
-          record(response.status);
-          return response;
-        }
-      }
-      record(404);
-      return json(404, { code: "NOT_FOUND" });
-    },
+    fetch: fakeFetch,
+    client: () => new OrqeaClient({ baseUrl: FAKE_API_URL, fetch: fakeFetch, timeoutMs: 5_000 }),
+    links,
   };
 }
 

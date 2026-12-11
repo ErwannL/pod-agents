@@ -3,8 +3,8 @@
  * admis, noms à écarter avant de chercher des nombres dans le texte.
  */
 
-import type { CollectActivityData } from "../../../../packages/tools/src/collect_activity.js";
-import type { ToolCallRecord } from "../socle.js";
+import type { CollectActivityData } from "@pod/tools";
+import type { ToolCallRecord } from "../records.ts";
 
 export interface SourceCard {
   readonly id: string;
@@ -83,14 +83,16 @@ function walkNumbers(value: unknown, into: Set<number>, options: { fromStrings: 
   }
 }
 
-/** Résultat de `get_task` attendu du socle (forme provisoire, voir le contrat). */
+/** Résultat de `get_task` (outil du socle, `normalizeTaskDetail`) : les champs utiles au vérificateur. */
 interface TaskLike {
   readonly id?: unknown;
   readonly title?: unknown;
   readonly url?: unknown;
-  readonly boardName?: unknown;
-  readonly listName?: unknown;
+  readonly boardTitle?: unknown;
+  readonly list?: unknown;
+  readonly priority?: unknown;
   readonly labels?: unknown;
+  readonly assignees?: unknown;
   readonly comments?: unknown;
   readonly checklist?: unknown;
   readonly commentCount?: unknown;
@@ -178,24 +180,28 @@ export function collectSources(toolCalls: readonly ToolCallRecord[], publicOrigi
       if (!task) continue;
       taskReads += 1;
       addCard(String(task.id ?? ""), String(task.title), String(task.url));
-      for (const key of ["boardName", "listName"] as const) {
-        if (typeof task[key] === "string") names.add(task[key]);
+      for (const key of ["boardTitle", "list", "priority"] as const) {
+        const value = task[key];
+        if (typeof value === "string") {
+          names.add(value);
+          structureNames.add(value);
+        }
       }
       if (Array.isArray(task.labels)) for (const l of task.labels) if (typeof l === "string") names.add(l);
-      if (Array.isArray(task.comments)) {
-        for (const c of task.comments) {
-          if (isRecord(c) && typeof c["authorName"] === "string") {
-            names.add(c["authorName"]);
-            actorNames.add(c["authorName"]);
-          }
+      for (const person of [
+        ...(Array.isArray(task.assignees) ? task.assignees : []),
+        ...(Array.isArray(task.comments) ? task.comments.map((c) => (isRecord(c) ? c["author"] : null)) : []),
+      ]) {
+        if (typeof person === "string") {
+          names.add(person);
+          actorNames.add(person);
         }
       }
       if (typeof task.commentCount === "number") aggregates.add(task.commentCount);
-      if (isRecord(task.checklist)) {
-        for (const key of ["total", "done"]) {
-          const v = task.checklist[key];
-          if (typeof v === "number") aggregates.add(v);
-        }
+      if (Array.isArray(task.checklist)) {
+        // Le socle rend la checklist élément par élément : son total et ses éléments faits sont citables.
+        aggregates.add(task.checklist.length);
+        aggregates.add(task.checklist.filter((item) => isRecord(item) && item["done"] === true).length);
       }
       // Résumé de carte : les nombres écrits dans la description ou les commentaires sont admis.
       walkNumbers(data, allowed, { fromStrings: true });

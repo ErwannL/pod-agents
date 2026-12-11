@@ -7,7 +7,7 @@
  * anglais) et les phrases qui associent un membre nommé à une appréciation.
  */
 
-import { containsName, excerpt, sentences } from "./text.js";
+import { containsName, excerpt, sentences } from "./text.ts";
 
 const GENERIC_PATTERNS: readonly RegExp[] = [
   // Classements
