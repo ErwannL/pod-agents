@@ -5,6 +5,7 @@ export * from "./boucle.ts";
 export * from "./config.ts";
 export * from "./declencheurs.ts";
 export * from "./delegation.ts";
+export * from "./differe.ts";
 export * from "./message.ts";
 export * from "./pipeline.ts";
 export * from "./resume.ts";

@@ -484,6 +484,9 @@ async function trierCarteReservee(
     await suspendrePourQuota(t, ctx, politique);
     return attendre("quota");
   }
+  // Autre arrêt du socle avant toute réponse du modèle (temps, jetons, arrêt de la passerelle) : la
+  // carte attend le lot suivant, sans que cette tentative compte.
+  if (!modeleAtteint && t.arret?.()) return reporter(t, politique, evenement, "indisponible", options.tentative - 1, cle);
   if (modeleAtteint) await reprendreSiSuspendu(t, ctx, politique);
 
   // 7. Journal et clé d'idempotence.

@@ -7,7 +7,7 @@
  *   triée : seules les sources de la liste blanche passent ;
  * - une révision produite par Tamis est notée et ignorée, quel que soit l'événement ;
  * - au rattrapage, une carte dont l'auteur (`created_by` d'Orqea) passe par Tamis est
- *   écartée. L'événement du socle (`RunEvent`) ne porte pas encore cette chaîne causale
+ *   écartée. L'événement du socle (`DeferredEvent`) ne porte pas encore cette chaîne causale
  *   (voir `socle.ts`).
  */
 import { tamis } from "@pod/tools";

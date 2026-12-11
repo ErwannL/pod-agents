@@ -1,8 +1,10 @@
 /**
- * Points d'entrée des déclencheurs de Tamis, branchés par la passerelle :
- * - `traiterEvenement` : `POST /agents/tamis/runs`, appelé par Orqea via `relais_outbox`
- *   (charge utile `RunEvent` du socle, `@pod/gateway`) ;
- * - `lotHoraire` : une fois par heure et par délégation (rattrapage, file, résumé).
+ * Points d'entrée des déclencheurs de Tamis, appelés par `runDeferred` (`differe.ts`) sous
+ * l'exécuteur différé de la passerelle (`POST /agents/tamis/runs`) :
+ * - `traiterEvenement` : `trigger: "event"`, envoyé par Orqea via `relais_outbox` à la
+ *   création d'une carte (événement `DeferredEvent` du socle) ;
+ * - `lotHoraire` : `trigger: "schedule"`, une fois par heure et par délégation active
+ *   (file d'attente, rattrapage, résumé).
  */
 import type { UserContext } from "@pod/core";
 import { tamis } from "@pod/tools";
