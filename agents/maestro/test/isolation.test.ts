@@ -20,7 +20,7 @@ const leaks = (value: unknown, secrets: readonly string[]) => {
 /** Un appel « raisonnable » de chaque outil sur un board donné. */
 function callsOn(boardId: number, seed: ReturnType<typeof seedTwoUsers>): [string, unknown][] {
   return [
-    ["list_board_tasks", { boardId }],
+    ["list_board_cards", { boardId }],
     ["list_members", { boardId }],
     ["get_workload", { boardId }],
     ["propose_plan", { boardId, title: "Plan", summary: "Un plan quelconque.", operations: [{ action: "create", listId: seed.boardB.list.id, title: "X", reason: "raison" }] }],
@@ -115,7 +115,7 @@ describe("cloisonnement des outils Maestro", () => {
 
   it("contrôle positif : A lit un board de B dont elle est membre, sans en être propriétaire", async () => {
     const seed = seedTwoUsers();
-    const tasks = await forModel(seed.fake, seed.tokens.alice, "list_board_tasks", { boardId: seed.sharedB.board.id });
+    const tasks = await forModel(seed.fake, seed.tokens.alice, "list_board_cards", { boardId: seed.sharedB.board.id });
     expect(tasks).toMatchObject({ ok: true, total: 1 });
     const rule = await forModel(seed.fake, seed.tokens.alice, "propose_rule", {
       boardId: seed.sharedB.board.id,

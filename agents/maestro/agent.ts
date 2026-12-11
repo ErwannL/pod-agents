@@ -20,7 +20,7 @@ export default defineAgent({
     "list_priorities",
     "get_task",
     // Lecture, propres à Maestro (packages/tools/src/maestro).
-    "list_board_tasks",
+    "list_board_cards",
     "list_members",
     "get_workload",
     // Proposition : rien n'est exécuté par le Pod.

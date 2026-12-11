@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 import type { PlanProposal } from "../../../packages/tools/src/maestro/index.ts";
 import { callTool, forModel, inDays, NOW, seedTwoUsers } from "./support/harness.ts";
 
-describe("list_board_tasks", () => {
+describe("list_board_cards", () => {
   it("résume les cartes sans description longue ni adresse", async () => {
     const seed = seedTwoUsers();
-    const out = await forModel(seed.fake, seed.tokens.alice, "list_board_tasks", { boardId: seed.boardA.board.id });
+    const out = await forModel(seed.fake, seed.tokens.alice, "list_board_cards", { boardId: seed.boardA.board.id });
     expect(out).toMatchObject({ ok: true, now: NOW.toISOString(), total: 5, returned: 5, nextCursor: null, truncated: false });
     const text = JSON.stringify(out);
     expect(text).not.toContain("Description longue confidentielle");
@@ -21,7 +21,7 @@ describe("list_board_tasks", () => {
     const seed = seedTwoUsers();
     const a = seed.boardA;
     const titles = async (filter: object) =>
-      ((await forModel(seed.fake, seed.tokens.alice, "list_board_tasks", { boardId: a.board.id, ...filter })).tasks as { title: string }[]).map((t) => t.title);
+      ((await forModel(seed.fake, seed.tokens.alice, "list_board_cards", { boardId: a.board.id, ...filter })).tasks as { title: string }[]).map((t) => t.title);
     expect(await titles({ overdue: true })).toEqual(["Rédiger les textes"]);
     expect(await titles({ unassigned: true })).toEqual(["Rédiger les textes"]);
     expect(await titles({ memberId: seed.users.lea.id })).toEqual(["Choisir l'hébergeur", "Intégration HTML"]);
@@ -29,17 +29,17 @@ describe("list_board_tasks", () => {
     expect(await titles({ status: "closed" })).toEqual(["Cahier des charges"]);
     expect(await titles({ status: "open", noDueDate: true })).toEqual(["Choisir l'hébergeur"]);
     expect(await titles({ dueWithinDays: 7 })).toEqual(["Maquettes page d'accueil"]);
-    const p1 = await forModel(seed.fake, seed.tokens.alice, "list_board_tasks", { boardId: a.board.id, limit: 2 });
+    const p1 = await forModel(seed.fake, seed.tokens.alice, "list_board_cards", { boardId: a.board.id, limit: 2 });
     expect(p1).toMatchObject({ total: 5, returned: 2, nextCursor: "2" });
-    const p3 = await forModel(seed.fake, seed.tokens.alice, "list_board_tasks", { boardId: a.board.id, limit: 2, cursor: "4" });
+    const p3 = await forModel(seed.fake, seed.tokens.alice, "list_board_cards", { boardId: a.board.id, limit: 2, cursor: "4" });
     expect(p3).toMatchObject({ returned: 1, nextCursor: null });
   });
 
   it("rend le même résultat par la route du contrat et par le repli listes + cartes", async () => {
     const withRoute = seedTwoUsers();
     const without = seedTwoUsers({ tasksRoute: false });
-    const a = await forModel(withRoute.fake, withRoute.tokens.alice, "list_board_tasks", { boardId: withRoute.boardA.board.id });
-    const b = await forModel(without.fake, without.tokens.alice, "list_board_tasks", { boardId: without.boardA.board.id });
+    const a = await forModel(withRoute.fake, withRoute.tokens.alice, "list_board_cards", { boardId: withRoute.boardA.board.id });
+    const b = await forModel(without.fake, without.tokens.alice, "list_board_cards", { boardId: without.boardA.board.id });
     expect(b).toEqual(a);
     expect(without.fake.requests.some((r) => r.path === "/api/cards")).toBe(true);
   });

@@ -1,9 +1,12 @@
 /**
  * Toutes les routes d'Orqea que Maestro lit, en un seul endroit.
  *
- * Chemins de `GET /api` (lu le 2026-12-10). Si le Pod passe par les routes de travail montées
- * sous `/api/mcp` (cahier commun, « Routes lues »), seul ce fichier change.
- * Les routes marquées [À CRÉER] sont décrites dans `agents/maestro/ORQEA_CONTRAT.md`.
+ * Chemins PUBLICS de `GET /api` (lu le 2026-12-10) : ils fixent la FORME des réponses que les
+ * outils savent lire. En production, le jeton `pod` n'est admis que sur les routes de travail
+ * montées sous `/api/mcp` (cahier commun, « Routes lues » ; catalogue `ORQEA_ROUTES` du socle) :
+ * l'équivalent `/api/mcp` de chaque route est demandé dans `agents/maestro/ORQEA_CONTRAT.md` §1,
+ * et le branchement sur le lecteur du socle ne changera que ce fichier.
+ * Les routes marquées [À CRÉER] n'existent pas encore côté Orqea (contrat §2 et §3).
  */
 const id = (n: number) => encodeURIComponent(String(n));
 

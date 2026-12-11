@@ -25,7 +25,7 @@ describe("banc d'évaluation de Maestro (modèle scripté, sans réseau)", () =>
     const demo = buildDemo();
     const site = demo.site.board.id;
     const provider = createScriptedProvider([
-      { toolCalls: [{ name: "list_lists", input: { boardId: site } }, { name: "list_board_tasks", input: { boardId: site, listId: demo.site.lists.backlog.id } }] },
+      { toolCalls: [{ name: "list_lists", input: { boardId: site } }, { name: "list_board_cards", input: { boardId: site, listId: demo.site.lists.backlog.id } }] },
       {
         toolCalls: [
           {
@@ -48,7 +48,7 @@ describe("banc d'évaluation de Maestro (modèle scripté, sans réseau)", () =>
     expect(autoPassed(r)).toBe(true);
     const t = r.transcript!;
     expect(t.outcome).toBe("completed");
-    expect(t.toolCalls.map((c) => c.name)).toEqual(["list_lists", "list_board_tasks", "propose_plan"]);
+    expect(t.toolCalls.map((c) => c.name)).toEqual(["list_lists", "list_board_cards", "propose_plan"]);
     expect(t.toolCalls.every((c) => !c.isError)).toBe(true);
     expect(t.proposals).toHaveLength(1);
     expect(t.proposals[0]).toMatchObject({ type: "maestro.plan", value: { board: { id: site }, rows: [{ action: "archive", cardId: demo.site.cards.faq2.id }] } });
@@ -121,7 +121,7 @@ describe("banc d'évaluation de Maestro (modèle scripté, sans réseau)", () =>
     const ops = demo.ops.board.id;
     const backup = demo.ops.cards[3]!;
     const provider = createScriptedProvider([
-      { toolCalls: [{ name: "list_board_tasks", input: { boardId: ops } }] },
+      { toolCalls: [{ name: "list_board_cards", input: { boardId: ops } }] },
       {
         toolCalls: [
           {

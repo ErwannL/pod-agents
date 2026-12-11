@@ -132,7 +132,7 @@ export interface SocleTool {
 const INVALID_INPUT: Readonly<Record<string, ToolErrorCode>> = { propose_plan: "invalid_plan", propose_rule: "invalid_rule" };
 
 const ACTIVITY: Readonly<Record<string, { fr: string; en: string }>> = {
-  list_board_tasks: { fr: "lit les cartes du board…", en: "is reading the board's cards…" },
+  list_board_cards: { fr: "lit les cartes du board…", en: "is reading the board's cards…" },
   list_members: { fr: "lit les membres du board…", en: "is reading the board's members…" },
   get_workload: { fr: "mesure la charge de l'équipe…", en: "is measuring the team's workload…" },
   propose_plan: { fr: "prépare un plan…", en: "is drafting a plan…" },

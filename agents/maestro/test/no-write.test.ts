@@ -9,8 +9,8 @@ import { callTool, inDays, seedTwoUsers } from "./support/harness.ts";
 function validCalls(seed: ReturnType<typeof seedTwoUsers>): [string, unknown][] {
   const a = seed.boardA;
   return [
-    ["list_board_tasks", { boardId: a.board.id }],
-    ["list_board_tasks", { boardId: a.board.id, overdue: true, status: "open" }],
+    ["list_board_cards", { boardId: a.board.id }],
+    ["list_board_cards", { boardId: a.board.id, overdue: true, status: "open" }],
     ["list_members", { boardId: a.board.id }],
     ["get_workload", { boardId: a.board.id, horizonDays: 14 }],
     [
