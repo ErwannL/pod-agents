@@ -259,6 +259,22 @@ describe("routes de service", () => {
     expect(received).toEqual([event]);
   });
 
+  it("POST /agents/:id/runs : identifiant d'exécution de CI facultatif dans l'événement", async () => {
+    const received: unknown[] = [];
+    h = await harness({
+      agent: { triggers: ["chat", "event"] },
+      deps: { deferredRunner: { enqueue: async (r) => (received.push(r.event), { runId: "r1" }) } },
+    });
+    const post = (b: unknown) => request(h.app).post("/agents/test/runs").set(bearer(SECRETS.runs)).send(b as object);
+    const base = { trigger: "event", delegationId: "d1" };
+    const event = { type: "ci_run.failed", boardId: "5", cardId: "900", ciRunId: "9876543210" };
+    expect((await post({ ...base, idempotencyKey: "ci-000001", event: { ...event, ciRunId: "../x" } })).status).toBe(400);
+    expect((await post({ ...base, idempotencyKey: "ci-000002", event: { ...event, ciRunId: "" } })).status).toBe(400);
+    expect((await post({ ...base, idempotencyKey: "ci-000003", event: { ...event, ciRunId: 42 } })).status).toBe(400);
+    expect((await post({ ...base, idempotencyKey: "ci-000004", event })).status).toBe(202);
+    expect(received).toEqual([event]);
+  });
+
   it("GET /healthz", async () => {
     h = await harness();
     expect((await request(h.app).get("/healthz")).body).toEqual({ ok: true });

@@ -175,7 +175,8 @@ Pour les agents qui agissent sans l'utilisateur (Écho programmé, Tamis) :
   `POST /agents/:agentId/runs` avec le secret de service `POD_RUNS_SECRET` et le corps
   `{ trigger, delegationId, idempotencyKey, event? }`. `event` est exigé pour `trigger: "event"` et
   refusé sinon ; c'est un objet strict de faits typés (`runEventSchema` de `@pod/gateway`) :
-  `{ type, boardId, listId?, cardId?, revision?, actor?, source? }`, jamais le contenu d'une carte.
+  `{ type, boardId, listId?, cardId?, ciRunId?, revision?, actor?, source? }`, jamais le contenu
+  d'une carte (`ciRunId` : l'exécution de CI d'un `ci_run.failed`, pour Castor).
 - **Délégation** (`UserContext.delegation`, SEC-14) : `{ id, agentId, boardIds, listId?, tools,
   writesWithoutConfirmation, repo?, branchPattern? }`, fournie par la passerelle à partir d'Orqea,
   jamais par le modèle. Sous délégation, un outil absent de `tools` est refusé (`denied`) et un

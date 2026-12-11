@@ -111,6 +111,8 @@ export const runEventSchema = z.strictObject({
   boardId: z.string().regex(ORQEA_ID),
   listId: z.string().regex(ORQEA_ID).optional(),
   cardId: z.string().regex(ORQEA_ID).optional(),
+  /** Exécution de CI concernée (ex. `ci_run.failed` pour Castor) : identifiant opaque, jamais un journal. */
+  ciRunId: z.string().regex(ORQEA_ID).optional(),
   /** Révision de la ressource au moment de l'événement (idempotence, rejeu). */
   revision: z.number().int().nonnegative().optional(),
   /** Auteur de l'action à l'origine de l'événement (id Orqea ; jamais un nom ni une adresse). */
