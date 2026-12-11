@@ -262,7 +262,7 @@ toucher au code. `{origin}` = `ORQEA_PUBLIC_URL`. Le front intercepte ces liens 
 
 | Plafond | Valeur | Où |
 | --- | --- | --- |
-| Itérations du modèle | 8 | `DEFAULT_RUN_LIMITS.maxIterations`, `maxIterations` de l'agent (1 à 20) |
+| Itérations du modèle | 8 | `DEFAULT_RUN_LIMITS.maxIterations`, `maxIterations` de l'agent (1 à 20, jusqu'à 50 avec dérogation) |
 | Jetons par exécution (entrée + sortie cumulées) | 150 000 | `maxTotalTokens` (SEC-16) |
 | Durée d'une exécution | 120 s | `maxDurationMs` (SEC-16) |
 | Jetons de sortie par appel | 16 000 | `maxOutputTokensPerCall` |
@@ -279,6 +279,11 @@ toucher au code. `{origin}` = `ORQEA_PUBLIC_URL`. Le front intercepte ces liens 
 | Conservation des conversations | 90 jours | `POD_RETENTION_DAYS` (purge toutes les 6 h) |
 
 Chaque arrêt sur plafond est **dit** à l'utilisateur, dans sa langue (`messages.ts`, vouvoiement en français).
+
+**Dérogation par agent (SEC-16).** Au-delà de 20 itérations, 150 000 jetons ou 2 min
+(`STANDARD_RUN_LIMITS`), `defineAgent` exige `limitsRationale`, une phrase qui renvoie au cahier de
+l'agent. Les plafonds absolus (`HARD_RUN_LIMITS` : 50 itérations, 1 000 000 de jetons, 15 min) ne
+sont jamais dépassables.
 
 ## Autres valeurs par défaut prises pour des points non tranchés
 

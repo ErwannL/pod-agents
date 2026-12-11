@@ -20,7 +20,7 @@ export {
 } from "./agent.ts";
 
 export { runAgent, buildSystemPrompt, type AgentEvent, type RunAgentOptions, type RunResult, type RunUsage, type StopKind } from "./run.ts";
-export { DEFAULT_RUN_LIMITS, type RunLimits } from "./limits.ts";
+export { DEFAULT_RUN_LIMITS, HARD_RUN_LIMITS, STANDARD_RUN_LIMITS, type RunLimits } from "./limits.ts";
 export { systemMessage, type SystemMessageKey } from "./messages.ts";
 
 export type {

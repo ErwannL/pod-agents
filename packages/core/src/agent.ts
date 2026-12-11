@@ -14,7 +14,7 @@ import { pathToFileURL } from "node:url";
 import { TRIGGERS, deepFreeze, type Trigger } from "./context.ts";
 import { ConfigError } from "./errors.ts";
 import type { ResultLimits } from "./guardrails.ts";
-import { DEFAULT_RUN_LIMITS, type RunLimits } from "./limits.ts";
+import { DEFAULT_RUN_LIMITS, HARD_RUN_LIMITS, STANDARD_RUN_LIMITS, type RunLimits } from "./limits.ts";
 import type { Effort } from "./model/types.ts";
 
 /** Outils jamais enregistrables (SEC-04) : passe-plat du connecteur MCP, requêtes libres. */
@@ -49,6 +49,12 @@ export interface AgentConfig {
   plans?: readonly string[];
   /** Autres plafonds de l'exécution (SEC-16). */
   limits?: Partial<Omit<RunLimits, "maxIterations">>;
+  /**
+   * Justification d'une dérogation aux plafonds standard (plus de 20 itérations, 150 000 jetons ou
+   * 2 min), avec renvoi au cahier de l'agent. Exigée dès qu'un plafond standard est dépassé ;
+   * les plafonds absolus (`HARD_RUN_LIMITS`) ne sont jamais dépassables.
+   */
+  limitsRationale?: string;
   /** Garde-fous des résultats d'outils. */
   resultLimits?: Partial<ResultLimits>;
   /**
@@ -123,8 +129,26 @@ export function defineAgent(config: AgentConfig): AgentDefinition {
     if (!TRIGGERS.includes(t)) throw new ConfigError(`Agent ${config.id} : déclencheur inconnu « ${String(t)} ».`);
   }
   const maxIterations = config.maxIterations ?? DEFAULT_RUN_LIMITS.maxIterations;
-  if (!Number.isInteger(maxIterations) || maxIterations < 1 || maxIterations > 20) {
-    throw new ConfigError(`Agent ${config.id} : maxIterations doit être un entier entre 1 et 20.`);
+  if (!Number.isInteger(maxIterations) || maxIterations < 1 || maxIterations > HARD_RUN_LIMITS.maxIterations) {
+    throw new ConfigError(`Agent ${config.id} : maxIterations doit être un entier entre 1 et ${HARD_RUN_LIMITS.maxIterations}.`);
+  }
+  for (const [key, value] of Object.entries(config.limits ?? {})) {
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+      throw new ConfigError(`Agent ${config.id} : plafond ${key} invalide.`);
+    }
+  }
+  const capped = { maxIterations, ...(config.limits ?? {}) } as Partial<RunLimits>;
+  let derogation = false;
+  for (const key of Object.keys(HARD_RUN_LIMITS) as (keyof typeof HARD_RUN_LIMITS)[]) {
+    const value = capped[key];
+    if (value === undefined) continue;
+    if (value > HARD_RUN_LIMITS[key]) {
+      throw new ConfigError(`Agent ${config.id} : ${key} dépasse le plafond absolu (${HARD_RUN_LIMITS[key]}).`);
+    }
+    if (value > STANDARD_RUN_LIMITS[key]) derogation = true;
+  }
+  if (derogation && !config.limitsRationale?.trim()) {
+    throw new ConfigError(`Agent ${config.id} : dépasser un plafond standard exige limitsRationale (renvoi au cahier).`);
   }
   const dailyLimit = config.dailyLimit ?? DEFAULT_DAILY_LIMIT;
   if (!Number.isInteger(dailyLimit) || dailyLimit < 1) throw new ConfigError(`Agent ${config.id} : dailyLimit invalide.`);
