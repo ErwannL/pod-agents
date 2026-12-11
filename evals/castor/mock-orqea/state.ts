@@ -50,7 +50,8 @@ export interface MockPlan {
   text: string;
   questions: string[];
   digest: string;
-  status: "proposed" | "validated";
+  /** `superseded` : remplacé par un plan proposé plus tard pour la même carte et le même utilisateur. */
+  status: "proposed" | "validated" | "superseded";
   runId: string;
   taskId: string;
   userId: string;

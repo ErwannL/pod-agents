@@ -14,7 +14,7 @@ export * from "./schema.js";
 export * from "./lifecycle.js";
 export * from "./execute.js";
 export * from "./registry.js";
-export { getTaskTool, listTreeTool, readFileTool, searchRepoTool } from "./tools/read.js";
+export { getTaskTool, listTreeTool, PLAN_FIRST_GUIDANCE, readFileTool, searchRepoTool } from "./tools/read.js";
 export { applyPatchTool, finishTool } from "./tools/workspace.js";
 export { proposePullRequestTool, proposeCodePlanTool } from "./tools/propose.js";
 export { getCiRunTool } from "./tools/ci.js";

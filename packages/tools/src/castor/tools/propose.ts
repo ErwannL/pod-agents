@@ -118,7 +118,7 @@ export const proposePullRequestTool: CastorToolSpec = {
 export const proposeCodePlanTool: CastorToolSpec = {
   name: "propose_code_plan",
   description:
-    "V2, plan d'abord : propose un plan de modification (fichiers, étapes, tests) et vos questions. L'utilisateur le valide dans Orqea ; le plan est alors commenté sur la carte et vous pourrez coder. N'écrivez aucun code avant.",
+    "Plan d'abord : propose un plan de modification (fichiers touchés, étapes, tests) et vos questions. L'utilisateur le valide dans Orqea par « Valider le plan » ; le plan est alors commenté sur la carte, et vous ne coderez qu'à l'exécution suivante. Un nouveau plan remplace le précédent. N'écrivez aucun code avant la validation.",
   inputSchema: {
     type: "object",
     properties: {
@@ -162,7 +162,15 @@ export const proposeCodePlanTool: CastorToolSpec = {
         path: FRONT_ROUTES.validatePlan(run.run.runId),
         body: { planId: saved.value.planId, planDigest: saved.value.digest },
       },
-      preview: { taskId: run.run.taskId, plan, questions },
+      preview: {
+        taskId: run.run.taskId,
+        repository: run.run.repository.fullName,
+        branch: run.run.branch,
+        baseCommit: run.run.baseCommit,
+        plan,
+        questions,
+      },
+      warning: "Une fois validé, ce plan est commenté sur la carte ; Castor codera ensuite à partir de ce commit.",
     };
     deps.session.proposals.push(proposal);
     return ok(

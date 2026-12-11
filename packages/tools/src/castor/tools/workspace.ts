@@ -17,7 +17,7 @@ const PROTECTED_MESSAGE =
 export const applyPatchTool: CastorToolSpec = {
   name: "apply_patch",
   description:
-    "Modifie UN fichier dans la copie de travail du run avec un diff unifié (en-têtes --- a/chemin et +++ b/chemin, puis blocs @@ avec quelques lignes de contexte). Pour créer un fichier : --- /dev/null ; pour le supprimer : +++ /dev/null. Un appel par fichier. Les fichiers protégés sont refusés.",
+    "Modifie UN fichier dans la copie de travail du run avec un diff unifié (en-têtes --- a/chemin et +++ b/chemin, puis blocs @@ avec quelques lignes de contexte). Pour créer un fichier : --- /dev/null ; pour le supprimer : +++ /dev/null. Un appel par fichier. Les fichiers protégés sont refusés. En plan d'abord, refusé tant que le plan n'est pas validé.",
   inputSchema: {
     type: "object",
     properties: {

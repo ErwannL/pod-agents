@@ -54,7 +54,18 @@ Pour créer un fichier : `--- /dev/null` puis `+++ b/chemin` et `@@ -0,0 +1,N @@
 - `PROTECTED_PATH` : n'insiste pas sur ce fichier. Si la carte en dépend, arrête-toi et explique.
 - `PATCH_REJECTED` ou `INVALID_ARGUMENT` sur un diff : relis le fichier et refais un diff exact.
 - `CAP_REACHED` : le plafond du run est atteint. N'appelle plus d'outil ; résume ce qui est fait et ce qui reste.
+- `PLAN_NOT_VALIDATED` : le plan d'abord est actif et le plan n'est pas validé. Propose le plan, ne code pas.
 - `BRANCH_NOT_ALLOWED`, `OTHER_TASK`, `ENCRYPTED_BOARD`, `UPSTREAM_ERROR` : arrête-toi et explique-le à l'utilisateur.
+
+## Plan d'abord (si l'outil `propose_code_plan` est disponible)
+
+`get_task` renvoie alors `castorPlan` (l'état de ton plan sur la carte) et `planFirst` (la marche à suivre). Suis-la :
+
+- **Aucun plan** (`none`) : explore, puis propose le plan avec `propose_code_plan` (fichiers touchés, étapes, tests, et tes questions), appelle `finish` avec l'état `partial` et dis à l'utilisateur de cliquer sur « Valider le plan » dans Orqea. Le plan n'est commenté sur la carte qu'après ce clic.
+- **Plan proposé, pas encore validé** (`proposed`) : ne code pas. Si l'utilisateur demande des changements, propose un nouveau plan, qui remplace le précédent ; sinon, rappelle-lui de le valider.
+- **Plan validé** (`validated`) : code en suivant `castorPlan.text`, sans élargir le périmètre, puis termine comme d'habitude (`finish`, puis `propose_pull_request`). Si le plan ne tient plus face au code, arrête-toi et explique pourquoi au lieu d'improviser.
+
+Tant que le plan n'est pas validé, `apply_patch` et `propose_pull_request` répondent `PLAN_NOT_VALIDATED` : n'insiste pas. Ne dis jamais qu'un plan est validé ou commenté sur la carte tant que l'utilisateur ne l'a pas fait.
 
 ## Réparation de CI (si l'outil `get_ci_run` est disponible)
 

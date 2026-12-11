@@ -244,7 +244,9 @@ export class MockOrqea {
     const { card, board } = found;
     if (board.encrypted) return error(409, "ENCRYPTED_BOARD", "board chiffré");
     const repo = board.repoId ? this.repo(board.repoId) : null;
-    const plan = [...this.state.plans].reverse().find((candidate) => candidate.taskId === card.id && candidate.userId === user.id);
+    const plan = [...this.state.plans]
+      .reverse()
+      .find((candidate) => candidate.taskId === card.id && candidate.userId === user.id && candidate.status !== "superseded");
     return {
       status: 200,
       body: {
@@ -438,6 +440,12 @@ export class MockOrqea {
     this.counter += 1;
     const planId = `plan_${this.counter}`;
     const planDigest = digest(`${text}\n${questions.join("\n")}`);
+    // Un nouveau plan remplace les plans encore en attente de la même carte, pour le même utilisateur.
+    for (const previous of this.state.plans) {
+      if (previous.taskId === run.taskId && previous.userId === user.id && previous.status === "proposed") {
+        previous.status = "superseded";
+      }
+    }
     this.state.plans.push({
       planId,
       text,
@@ -457,7 +465,13 @@ export class MockOrqea {
   private validatePlan(user: MockUser, run: MockRun, body: Record<string, unknown>): MockResponse {
     const plan = this.state.plans.find((candidate) => candidate.planId === body.planId && candidate.runId === run.id);
     if (!plan) return error(404, "not_found");
-    if (plan.digest !== body.planDigest) return error(409, "PLAN_CHANGED", "le plan a changé");
+    if (plan.status === "superseded" || plan.digest !== body.planDigest) {
+      return error(409, "PLAN_CHANGED", "le plan a changé ou a été remplacé");
+    }
+    // Double clic : déjà validé, rien n'est commenté une deuxième fois.
+    if (plan.status === "validated") {
+      return { status: 200, body: { plan: { planId: plan.planId, digest: plan.digest, status: "validated" } } };
+    }
     plan.status = "validated";
     run.planStatus = "validated";
     const found = this.findCard(user, run.taskId);

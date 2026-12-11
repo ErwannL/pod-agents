@@ -189,7 +189,9 @@ Réponse `200` : `{ "outcome": "succeeded", "recorded": true }`. Erreurs : `409 
 
 `POST /api/pod/castor/runs/:runId/plan` — corps `{ "plan": "1. …\n2. …", "questions": ["…"] }`, sur un run ouvert en mode `plan`.
 
-Orqea enregistre le brouillon sur le run, **sans rien publier sur la carte**. Réponse `201` : `{ "plan": { "planId": "plan_2", "digest": "<empreinte>", "status": "proposed" } }`.
+Orqea enregistre le brouillon sur le run, **sans rien publier sur la carte**. Un nouveau plan **remplace** les plans encore en attente de la même carte pour le même utilisateur (ils passent à `superseded` et ne peuvent plus être validés) ; un plan déjà validé n'est jamais remplacé. Réponse `201` : `{ "plan": { "planId": "plan_2", "digest": "<empreinte>", "status": "proposed" } }`.
+
+R1 renvoie dans `castorPlan` le dernier plan non remplacé de l'utilisateur sur la carte (`none`, `proposed` ou `validated`) ; un plan validé ouvre ensuite le run de code (R2 avec `planId`) **au commit lu par le plan**.
 
 Erreurs : `409 INVALID_STATE` (run de code) ; `409 RUN_CLOSED`.
 
@@ -239,9 +241,9 @@ Erreurs : `403 SCOPE_FORBIDDEN` (jeton `pod`) ; `404 not_found` ; `409 PLAN_NOT_
 
 `POST /api/agent-runs/:runId/validate-plan` avec la **session** — corps `{ "planId": "plan_2", "planDigest": "<empreinte de R10>" }`, exactement celui de la proposition `castor.validate_plan`.
 
-Orqea marque le plan validé et le **commente sur la carte** avec l'agent comme auteur délégué (« Castor, pour Alice », SEC-15). Réponse `200` : `{ "plan": { "planId": "plan_2", "digest": "…", "status": "validated" } }`.
+Orqea marque le plan validé et le **commente sur la carte** avec l'agent comme auteur délégué (« Castor, pour Alice », SEC-15). Réponse `200` : `{ "plan": { "planId": "plan_2", "digest": "…", "status": "validated" } }`. Un deuxième clic sur un plan déjà validé répond `200` sans commenter une deuxième fois.
 
-Erreurs : `403 SCOPE_FORBIDDEN` (jeton `pod` : le Pod ne valide jamais un plan à la place de l'utilisateur) ; `404 not_found` (plan inconnu ou d'un autre run) ; `409 PLAN_CHANGED` (empreinte différente de celle montrée).
+Erreurs : `403 SCOPE_FORBIDDEN` (jeton `pod` : le Pod ne valide jamais un plan à la place de l'utilisateur) ; `404 not_found` (plan inconnu, d'un autre run ou d'un autre utilisateur) ; `409 PLAN_CHANGED` (empreinte différente de celle montrée, ou plan remplacé par un plan plus récent).
 
 ## Exigences de sécurité qu'Orqea doit tenir
 
