@@ -4,6 +4,9 @@
 // fichier), l'ajouter à `createDefaultRegistry`, et ajouter sa sonde de cloisonnement dans
 // `evals/isolation/probes.ts` (le test échoue tant qu'un outil enregistré n'a pas de sonde).
 
+import { collectActivityTool } from "./collect_activity.ts";
+import { depositReportCardTool, notifyAuthorTool } from "./deposit_report.ts";
+import { proposeCommentTool, proposeEmailMembersTool, proposeReportCardTool } from "./propose_publication.ts";
 import { READ_TOOLS } from "./read.ts";
 import { ToolRegistry } from "./registry.ts";
 
@@ -24,10 +27,18 @@ export {
 } from "./registry.ts";
 export * from "./read.ts";
 export * as normalize from "./normalize.ts";
+export * from "./collect_activity.ts";
+export * from "./propose_publication.ts";
+export * from "./deposit_report.ts";
 
 /** Registre complet du Pod : tous les outils partagés. `orqea_api` n'y est jamais. */
 export function createDefaultRegistry(): ToolRegistry {
   const registry = new ToolRegistry();
   for (const tool of READ_TOOLS) registry.register(tool);
+  registry.register(collectActivityTool);
+  registry.register(proposeCommentTool).register(proposeReportCardTool).register(proposeEmailMembersTool);
+  // Écritures `delegated` (dépôt d'Écho V3) : refusées par le registre hors délégation ; leurs sondes
+  // sont jouées sous délégation par le banc commun (`evals/isolation/delegated.ts`).
+  registry.register(depositReportCardTool).register(notifyAuthorTool);
   return registry;
 }

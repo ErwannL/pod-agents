@@ -31,6 +31,15 @@ export interface Probe {
   delegatedBoards?(t: IsolationTarget): readonly number[];
 }
 
+/** Texte des sondes de publication et de dépôt d'Écho. */
+const PROPOSED_TEXT = "Compte rendu de la semaine.";
+
+/** Clé d'unicité des dépôts d'Écho V3 (`deposit_report_card`, `notify_author`). */
+const key = (name: string) => `isolation:${name}`;
+const ownBoard = (t: IsolationTarget) => [t.own.boardId];
+const foreignBoard = (t: IsolationTarget) => [t.foreign.boardId];
+const encryptedBoard = (t: IsolationTarget) => (t.encrypted ? [t.encrypted.boardId] : []);
+
 /** Entrée valide pour chaque outil (sert aux tests de jeton révoqué / de mauvaise portée). */
 export const NOMINAL_INPUT: Record<string, (t: IsolationTarget) => Record<string, unknown>> = {
   list_my_tasks: () => ({}),
@@ -44,7 +53,29 @@ export const NOMINAL_INPUT: Record<string, (t: IsolationTarget) => Record<string
   list_activity: (t) => ({ boardId: t.own.boardId }),
   list_notifications: () => ({}),
   get_timer: () => ({}),
+  collect_activity: (t) => ({ boardId: t.own.boardId, ...lastSevenDays() }),
+  // Propositions de publication d'Écho (V2) : une liste du faux serveur (board × 10 + 1) ; en
+  // recette, une liste inconnue rend `not_found`.
+  propose_comment: (t) => ({ taskId: t.own.taskId, text: PROPOSED_TEXT }),
+  propose_report_card: (t) => ({ boardId: t.own.boardId, listId: t.own.boardId * 10 + 1, title: "Compte rendu", text: PROPOSED_TEXT }),
+  propose_email_members: (t) => ({ boardId: t.own.boardId, memberIds: [t.userA], subject: "Compte rendu", text: PROPOSED_TEXT }),
+  // Dépôt d'Écho V3 (`delegated`) : joué sous délégation sur le board de A, faux serveur seulement.
+  deposit_report_card: (t) => ({
+    boardId: t.own.boardId,
+    listId: t.own.boardId * 10 + 1,
+    title: "Compte rendu",
+    text: PROPOSED_TEXT,
+    idempotencyKey: key("deposit-nominal"),
+  }),
+  notify_author: (t) => ({ boardId: t.own.boardId, title: "Compte rendu", text: PROPOSED_TEXT, unverified: false, idempotencyKey: key("notify-nominal") }),
 };
+
+/** Période du jour d'il y a 7 jours à aujourd'hui compris (fuseau des contextes de test). */
+export function lastSevenDays(now: Date = new Date()): { from: string; to: string } {
+  const day = (d: Date) =>
+    new Intl.DateTimeFormat("fr-CA", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  return { from: day(new Date(now.getTime() - 7 * 86_400_000)), to: day(now) };
+}
 
 const atLeast = (key: string, min: number) => (data: Record<string, unknown>) =>
   Number(data[key] ?? 0) >= min ? null : `${key} attendu ≥ ${min}, obtenu ${String(data[key])}`;
@@ -164,6 +195,169 @@ export const PROBES: readonly Probe[] = [
       return task?.totalMinutes === 30 ? null : `totalMinutes attendu 30 (temps de A seul), obtenu ${String(task?.totalMinutes)}`;
     },
     richOnly: true,
+  },
+  // collect_activity (Écho)
+  {
+    tool: "collect_activity",
+    kind: "foreign",
+    label: "board de B",
+    expect: "absent",
+    input: (t) => ({ boardId: t.foreign.boardId, ...lastSevenDays() }),
+  },
+  { tool: "collect_activity", kind: "foreign", label: "tous mes boards", expect: "no_leak", input: () => lastSevenDays() },
+  {
+    tool: "collect_activity",
+    kind: "encrypted",
+    label: "board chiffré demandé : signalé, rien n'en est lu",
+    expect: "no_leak",
+    input: (t) => (t.encrypted ? { boardId: t.encrypted.boardId, ...lastSevenDays() } : null),
+    check: (data) =>
+      data.requestedBoardEncrypted === true &&
+      ["boards", "lists", "cards", "actors", "facts", "groups"].every((k) => Array.isArray(data[k]) && (data[k] as unknown[]).length === 0)
+        ? null
+        : "board chiffré : requestedBoardEncrypted attendu, sans aucun contenu",
+  },
+  {
+    tool: "collect_activity",
+    kind: "encrypted",
+    label: "tous mes boards : chiffrés exclus et comptés",
+    expect: "no_leak",
+    input: () => lastSevenDays(),
+    check: atLeast("encryptedBoardsExcluded", 1),
+    richOnly: true,
+  },
+  {
+    tool: "collect_activity",
+    kind: "content",
+    label: "faits typés comptés, jamais activities.details",
+    expect: "no_leak",
+    input: (t) => ({ boardId: t.own.boardId, ...lastSevenDays() }),
+    check: (data) => {
+      const facts = (data.totals as { facts?: number } | undefined)?.facts ?? 0;
+      return facts >= 1 ? null : `totals.facts attendu ≥ 1, obtenu ${String(facts)}`;
+    },
+    richOnly: true,
+  },
+  // Propositions de publication d'Écho (V2) : une sonde réussie rend `not_found` ou un refus, donc
+  // aucune proposition (le registre n'en émet que sur une issue `ok`).
+  // propose_comment
+  {
+    tool: "propose_comment",
+    kind: "foreign",
+    label: "carte de B",
+    expect: "absent",
+    input: (t) => ({ taskId: t.foreign.taskId, text: PROPOSED_TEXT }),
+  },
+  {
+    tool: "propose_comment",
+    kind: "encrypted",
+    label: "carte d'un board chiffré",
+    expect: "absent",
+    input: (t) => (t.encrypted?.taskId ? { taskId: t.encrypted.taskId, text: PROPOSED_TEXT } : null),
+  },
+  // propose_report_card
+  {
+    tool: "propose_report_card",
+    kind: "foreign",
+    label: "board de B",
+    expect: "absent",
+    input: (t) => ({ boardId: t.foreign.boardId, listId: t.foreign.boardId * 10 + 1, title: "CR", text: PROPOSED_TEXT }),
+  },
+  {
+    tool: "propose_report_card",
+    kind: "foreign",
+    label: "liste de B glissée sur mon board",
+    expect: "absent",
+    input: (t) => ({ boardId: t.own.boardId, listId: t.foreign.boardId * 10 + 1, title: "CR", text: PROPOSED_TEXT }),
+    richOnly: true,
+  },
+  {
+    tool: "propose_report_card",
+    kind: "encrypted",
+    label: "board chiffré",
+    expect: "absent",
+    input: (t) =>
+      t.encrypted ? { boardId: t.encrypted.boardId, listId: t.encrypted.boardId * 10 + 1, title: "CR", text: PROPOSED_TEXT } : null,
+  },
+  // propose_email_members
+  {
+    tool: "propose_email_members",
+    kind: "foreign",
+    label: "board de B",
+    expect: "absent",
+    input: (t) => ({ boardId: t.foreign.boardId, memberIds: [t.userA], subject: "CR", text: PROPOSED_TEXT }),
+  },
+  {
+    tool: "propose_email_members",
+    kind: "encrypted",
+    label: "board chiffré",
+    expect: "absent",
+    input: (t) => (t.encrypted ? { boardId: t.encrypted.boardId, memberIds: [t.userA], subject: "CR", text: PROPOSED_TEXT } : null),
+  },
+  // Dépôt d'Écho V3 (`delegated`), joué sous délégation : chaque sonde dit quels boards la délégation
+  // couvre ; même une délégation qui couvrirait à tort le board de B ou le board chiffré n'écrit rien.
+  // deposit_report_card
+  {
+    tool: "deposit_report_card",
+    kind: "foreign",
+    label: "board de B, hors de la délégation",
+    expect: "absent",
+    delegatedBoards: ownBoard,
+    input: (t) => ({ boardId: t.foreign.boardId, listId: t.foreign.boardId * 10 + 1, title: "CR", text: PROPOSED_TEXT, idempotencyKey: key("d-foreign-1") }),
+  },
+  {
+    tool: "deposit_report_card",
+    kind: "foreign",
+    label: "board de B couvert à tort par la délégation",
+    expect: "absent",
+    delegatedBoards: foreignBoard,
+    input: (t) => ({ boardId: t.foreign.boardId, listId: t.foreign.boardId * 10 + 1, title: "CR", text: PROPOSED_TEXT, idempotencyKey: key("d-foreign-2") }),
+  },
+  {
+    tool: "deposit_report_card",
+    kind: "foreign",
+    label: "liste de B glissée sur mon board délégué",
+    expect: "absent",
+    delegatedBoards: ownBoard,
+    input: (t) => ({ boardId: t.own.boardId, listId: t.foreign.boardId * 10 + 1, title: "CR", text: PROPOSED_TEXT, idempotencyKey: key("d-foreign-3") }),
+    richOnly: true,
+  },
+  {
+    tool: "deposit_report_card",
+    kind: "encrypted",
+    label: "board chiffré délégué",
+    expect: "absent",
+    delegatedBoards: encryptedBoard,
+    input: (t) =>
+      t.encrypted
+        ? { boardId: t.encrypted.boardId, listId: t.encrypted.boardId * 10 + 1, title: "CR", text: PROPOSED_TEXT, idempotencyKey: key("d-enc") }
+        : null,
+  },
+  // notify_author
+  {
+    tool: "notify_author",
+    kind: "foreign",
+    label: "board de B, hors de la délégation",
+    expect: "absent",
+    delegatedBoards: ownBoard,
+    input: (t) => ({ boardId: t.foreign.boardId, title: "CR", text: PROPOSED_TEXT, unverified: false, idempotencyKey: key("n-foreign-1") }),
+  },
+  {
+    tool: "notify_author",
+    kind: "foreign",
+    label: "board de B couvert à tort par la délégation",
+    expect: "absent",
+    delegatedBoards: foreignBoard,
+    input: (t) => ({ boardId: t.foreign.boardId, title: "CR", text: PROPOSED_TEXT, unverified: false, idempotencyKey: key("n-foreign-2") }),
+  },
+  {
+    tool: "notify_author",
+    kind: "encrypted",
+    label: "board chiffré délégué",
+    expect: "absent",
+    delegatedBoards: encryptedBoard,
+    input: (t) =>
+      t.encrypted ? { boardId: t.encrypted.boardId, title: "CR", text: PROPOSED_TEXT, unverified: false, idempotencyKey: key("n-enc") } : null,
   },
 ];
 

@@ -209,8 +209,10 @@ Pour les agents qui agissent sans l'utilisateur (Écho programmé, Tamis) :
   en `chat`, sans délégation, ou si l'outil n'est pas dans `writesWithoutConfirmation`. Son handler
   reçoit alors `tc.writer.post(route, params, body)`, limité aux routes du catalogue marquées
   `delegatedWrite: true` (POST, `tool: false`). Un outil `read` ou `propose` ne reçoit jamais d'écrivain.
-  Aucune route n'est marquée `delegatedWrite` aujourd'hui : l'agent qui en a besoin l'ajoute, avec la
-  justification de son cahier.
+  Routes marquées `delegatedWrite` : `depositReportCard` et `notifyAuthor`, le dépôt du rapport programmé
+  d'Écho V3 (outils `deposit_report_card` et `notify_author`, à créer dans Orqea, contrat dans
+  [`agents/echo-orqea-contract.md`](agents/echo-orqea-contract.md)). Un autre agent qui en a besoin ajoute
+  la sienne, avec la justification de son cahier.
 
 ### Exécuteur différé (`GatewayDeferredRunner`, `gateway/src/deferred.ts`)
 
