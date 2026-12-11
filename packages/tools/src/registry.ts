@@ -1,7 +1,11 @@
 // Registre d'outils du Pod.
 //
 // Un outil = nom (snake_case, verbe d'abord), description, schéma d'entrée (zod, d'où le schéma
-// JSON montré au modèle), handler, niveau `read` | `propose`.
+// JSON montré au modèle), handler, niveau `read` | `propose` | `delegated`.
+//
+// `delegated` : seule écriture faite par le Pod lui-même, sans clic, et seulement sous une délégation
+// qui la nomme dans `writesWithoutConfirmation` (SEC-08, SEC-14), en différé (`schedule` | `event`).
+// Son handler reçoit en plus `tc.writer`, limité aux routes `delegatedWrite: true` du catalogue.
 //
 // Garanties portées par le CODE (jamais par le prompt) :
 // - SEC-04 : `orqea_api` et tout outil générique sont refusés à l'enregistrement ; un handler ne
@@ -21,6 +25,7 @@ import {
   type LinkPolicy,
   type OrqeaClient,
   type OrqeaReader,
+  type OrqeaWriter,
   type ResultLimits,
   type ToolExecutionEnv,
   type ToolExecutionResult,
@@ -32,12 +37,16 @@ import {
 import { parseProposal } from "@pod/proposals";
 import { z } from "zod";
 
-export type ToolLevel = "read" | "propose";
+export type ToolLevel = "read" | "propose" | "delegated";
+
+export const TOOL_LEVELS: readonly ToolLevel[] = Object.freeze(["read", "propose", "delegated"]);
 
 /** Ce qu'un handler reçoit. Pas de jeton, pas d'accès HTTP libre. */
 export interface ToolContext {
   /** Lecteur GET de l'API Orqea, lié au jeton de l'utilisateur (invisible ici). */
   readonly orqea: OrqeaReader;
+  /** Présent pour un outil `delegated` seulement, une fois la délégation vérifiée. */
+  readonly writer?: OrqeaWriter;
   readonly links: LinkPolicy;
   /** L'utilisateur pour qui l'outil agit : sert seulement à filtrer en défense (ex. le temps Chrono). */
   readonly user: { readonly id: string; readonly locale: string; readonly timeZone: string };
@@ -132,11 +141,11 @@ export class ToolRegistry {
     if (!TOOL_NAME.test(tool.name)) throw new Error(`Nom d'outil invalide : « ${tool.name} » (snake_case, verbe d'abord).`);
     if (FORBIDDEN_TOOL_NAMES.has(tool.name)) throw new Error(`L'outil « ${tool.name} » ne peut jamais être enregistré (SEC-04).`);
     if (this.tools.has(tool.name)) throw new Error(`Outil déjà enregistré : ${tool.name}.`);
-    if (tool.level !== "read" && tool.level !== "propose") throw new Error(`Outil ${tool.name} : niveau inconnu.`);
+    if (!TOOL_LEVELS.includes(tool.level)) throw new Error(`Outil ${tool.name} : niveau inconnu.`);
     if (tool.level === "propose" && !tool.name.startsWith("propose_")) {
       throw new Error(`Outil ${tool.name} : un outil de niveau « propose » commence par propose_.`);
     }
-    if (tool.level === "read" && tool.name.startsWith("propose_")) {
+    if (tool.level !== "propose" && tool.name.startsWith("propose_")) {
       throw new Error(`Outil ${tool.name} : un outil propose_ doit avoir le niveau « propose ».`);
     }
     if (!tool.description.trim()) throw new Error(`Outil ${tool.name} : description vide.`);
@@ -218,6 +227,12 @@ async function executeTool(
   if (delegation && !delegation.tools.includes(tool.name)) {
     return done("denied", { error: "not_allowed", message: "Cet outil n'est pas couvert par la délégation." }, true);
   }
+  if (tool.level === "delegated") {
+    // SEC-08 / SEC-14 : écriture sans clic seulement en différé, sous une délégation qui la nomme.
+    if (env.ctx.trigger === "chat" || !delegation || !delegation.writesWithoutConfirmation.includes(tool.name)) {
+      return done("denied", { error: "not_allowed", message: "Cette écriture exige une délégation qui l'autorise sans confirmation." }, true);
+    }
+  }
   const parsed = tool.input.safeParse(call.input ?? {});
   if (!parsed.success) {
     const issues = parsed.error.issues.slice(0, 5).map((i) => ({ path: i.path.join("."), message: i.message }));
@@ -232,6 +247,7 @@ async function executeTool(
   const signal = AbortSignal.any([env.signal, timeout]);
   const tc: ToolContext = {
     orqea: deps.orqea.reader(env.ctx, signal),
+    ...(tool.level === "delegated" ? { writer: deps.orqea.writer(env.ctx, signal) } : {}),
     links: deps.links,
     user: { id: env.ctx.user.id, locale: env.ctx.user.locale, timeZone: env.ctx.user.timeZone },
     now: deps.now?.() ?? new Date(),

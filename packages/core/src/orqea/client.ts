@@ -10,7 +10,7 @@
 import { tokenOf, type UserContext } from "../context.ts";
 import { OrqeaError } from "../errors.ts";
 import { nullLogger, type Logger } from "../logger.ts";
-import { ORQEA_ROUTES, type OrqeaRouteKey, type ToolRouteKey } from "./routes.ts";
+import { ORQEA_ROUTES, type OrqeaRoute, type OrqeaRouteKey, type ToolRouteKey } from "./routes.ts";
 
 export type QueryValue = string | number | boolean | undefined | null;
 export type RouteParams = Record<string, QueryValue>;
@@ -34,6 +34,14 @@ export interface RequestOptions {
 /** Lecteur GET donné aux outils : pas de jeton visible, pas d'écriture, pas de route libre. */
 export interface OrqeaReader {
   get<T = unknown>(route: ToolRouteKey, params?: RouteParams): Promise<T>;
+}
+
+/**
+ * Écrivain donné aux seuls outils de niveau `delegated`, après vérification de la délégation par le
+ * registre : POST sur les routes marquées `delegatedWrite: true`, rien d'autre.
+ */
+export interface OrqeaWriter {
+  post<T = unknown>(route: OrqeaRouteKey, params: RouteParams, body: Record<string, unknown>): Promise<T>;
 }
 
 const PATH_PARAM = /^[A-Za-z0-9_-]{1,64}$/;
@@ -66,6 +74,22 @@ export class OrqeaClient {
           throw new Error(`Route ${key} non lisible par un outil.`);
         }
         return this.request<T>(ctx, key, params, { signal });
+      },
+    };
+  }
+
+  /** Écrivain réservé aux outils `delegated` : routes `delegatedWrite: true` en POST seulement. */
+  writer(ctx: UserContext, signal?: AbortSignal): OrqeaWriter {
+    if (ctx.trigger === "chat" || ctx.delegation === null) {
+      throw new Error("Écriture sans confirmation hors délégation (SEC-08, SEC-14).");
+    }
+    return {
+      post: <T>(key: OrqeaRouteKey, params: RouteParams, body: Record<string, unknown>) => {
+        const r = ORQEA_ROUTES[key] as OrqeaRoute | undefined;
+        if (!r || r.delegatedWrite !== true || r.method !== "POST" || r.tool) {
+          throw new Error(`Route ${String(key)} non inscriptible par un outil délégué.`);
+        }
+        return this.request<T>(ctx, key, params, { signal, body });
       },
     };
   }

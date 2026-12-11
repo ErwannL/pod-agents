@@ -30,8 +30,13 @@ export interface Delegation {
   readonly id: string;
   readonly agentId: string;
   readonly boardIds: readonly string[];
+  /** Liste visée, quand la délégation porte sur une seule liste d'un board (Tamis : la liste d'entrée). */
+  readonly listId?: string | null;
   readonly tools: readonly string[];
-  /** Écritures autorisées sans confirmation (par défaut aucune). */
+  /**
+   * Outils de niveau `delegated` autorisés à écrire sans confirmation (par défaut aucun). Un tel outil
+   * doit AUSSI figurer dans `tools`.
+   */
   readonly writesWithoutConfirmation: readonly string[];
 }
 

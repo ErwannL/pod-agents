@@ -154,3 +154,59 @@ describe("registre d'outils", () => {
     expect(logger.lines.join("\n")).not.toContain("Contenu privé");
   });
 });
+
+describe("niveau delegated (SEC-08, SEC-14)", () => {
+  const apply = defineTool({
+    name: "apply_echo",
+    level: "delegated",
+    description: "Écriture déléguée de test.",
+    input: z.strictObject({ boardId: z.number().int().positive() }),
+    handler: async (_input, tc) => ({ hasWriter: tc.writer !== undefined }),
+  });
+  const set = () => new ToolRegistry().register(apply).toolsetFor({ id: "test", tools: ["apply_echo"] }, { orqea, links });
+  const delegation = { id: "d1", agentId: "test", boardIds: ["5"], tools: ["apply_echo"], writesWithoutConfirmation: ["apply_echo"] };
+
+  it("refuse un nom propose_* au niveau delegated", () => {
+    expect(() =>
+      new ToolRegistry().register(
+        defineTool({ name: "propose_x", level: "delegated", description: "x", input: z.strictObject({}), handler: async () => ({}) }),
+      ),
+    ).toThrow(/propose/);
+  });
+
+  it("est refusé en chat, même avec une délégation", async () => {
+    const r = await set().execute({ callId: "1", name: "apply_echo", input: { boardId: 5 } }, env({ trigger: "chat" }));
+    expect(r.outcome).toBe("denied");
+  });
+
+  it("est refusé en différé si la délégation ne l'autorise pas sans confirmation", async () => {
+    const e = env({ trigger: "event", delegation: { ...delegation, writesWithoutConfirmation: [] } });
+    expect((await set().execute({ callId: "1", name: "apply_echo", input: { boardId: 5 } }, e)).outcome).toBe("denied");
+  });
+
+  it("reste borné aux boards délégués", async () => {
+    const e = env({ trigger: "event", delegation });
+    expect((await set().execute({ callId: "1", name: "apply_echo", input: { boardId: 6 } }, e)).outcome).toBe("not_found");
+  });
+
+  it("reçoit l'écrivain seulement quand la délégation l'autorise", async () => {
+    const e = env({ trigger: "event", delegation: { ...delegation, listId: "12" } });
+    const r = await set().execute({ callId: "1", name: "apply_echo", input: { boardId: 5 } }, e);
+    expect(r.outcome).toBe("ok");
+    expect(JSON.parse(r.content)).toMatchObject({ hasWriter: true });
+  });
+
+  it("un outil read ne reçoit jamais d'écrivain", async () => {
+    const probe = defineTool({
+      name: "get_writer",
+      level: "read",
+      description: "x",
+      input: z.strictObject({}),
+      handler: async (_i, tc) => ({ hasWriter: tc.writer !== undefined }),
+    });
+    const s = new ToolRegistry().register(probe).toolsetFor({ id: "test", tools: ["get_writer"] }, { orqea, links });
+    const e = env({ trigger: "event", delegation: { ...delegation, tools: ["get_writer"], writesWithoutConfirmation: ["get_writer"] } });
+    const r = await s.execute({ callId: "1", name: "get_writer", input: {} }, e);
+    expect(JSON.parse(r.content)).toMatchObject({ hasWriter: false });
+  });
+});

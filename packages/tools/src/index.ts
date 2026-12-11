@@ -18,6 +18,7 @@ export {
   schemaPropertyNames,
   type ToolContext,
   type ToolDefinition,
+  TOOL_LEVELS,
   type ToolLevel,
   type ToolsetDeps,
 } from "./registry.ts";

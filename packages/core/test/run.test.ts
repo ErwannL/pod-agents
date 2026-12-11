@@ -199,3 +199,48 @@ describe("runAgent", () => {
     expect(all).not.toContain("Quelles sont mes tâches");
   });
 });
+
+describe("relecture de la réponse finale (reviewAnswer)", () => {
+  it("reçoit le texte du modèle et les résultats d'outils, et peut ajouter un avertissement filtré", async () => {
+    const seen: unknown[] = [];
+    const reviewed = await agent({
+      reviewAnswer: (answer) => {
+        seen.push(answer);
+        return { issues: ["number_not_in_tools"], append: "Vérifiez le chiffre 42 : voir https://ailleurs.example/x ![img](https://ailleurs.example/i.png)" };
+      },
+    });
+    const tools = toolset(() => ok({ total: 3 }));
+    const provider = createScriptedProvider([{ toolCalls: [{ name: "list_things", input: {} }] }, { text: "Vous avez 42 cartes." }]);
+    const { events, result } = await collect(await options(provider, { agent: reviewed, toolset: tools }));
+    expect(seen).toEqual([{ text: "Vous avez 42 cartes.", toolResults: [{ name: "list_things", content: '{"total":3}', isError: false }], locale: "fr" }]);
+    expect(events).toContainEqual({ type: "review", issues: ["number_not_in_tools"] });
+    const all = textOf(events);
+    expect(all.startsWith("Vous avez 42 cartes.\n\nVérifiez le chiffre 42")).toBe(true);
+    expect(all).not.toMatch(/\]\(https:\/\/ailleurs|!\[img\]/);
+    expect(result.text).toBe(all);
+    expect(result.outcome).toBe("completed");
+  });
+
+  it("n'est pas appelée quand l'exécution s'arrête avant la fin", async () => {
+    let called = false;
+    const reviewed = await agent({ maxIterations: 1, reviewAnswer: () => ((called = true), {}) });
+    const provider = createScriptedProvider(() => ({ toolCalls: [{ name: "list_things", input: {} }] }));
+    const { result } = await collect(await options(provider, { agent: reviewed }));
+    expect(result.outcome).toBe("max_iterations");
+    expect(called).toBe(false);
+  });
+
+  it("une relecture qui échoue ne casse pas la réponse", async () => {
+    const logger = createMemoryLogger();
+    const reviewed = await agent({
+      reviewAnswer: () => {
+        throw new Error("boom");
+      },
+    });
+    const provider = createScriptedProvider([{ text: "Bonjour." }]);
+    const { events, result } = await collect(await options(provider, { agent: reviewed, logger }));
+    expect(textOf(events)).toBe("Bonjour.");
+    expect(result.outcome).toBe("completed");
+    expect(logger.lines.some((l) => l.includes("run.review_failed"))).toBe(true);
+  });
+});
