@@ -212,7 +212,15 @@ describe("relecture de la réponse finale (reviewAnswer)", () => {
     const tools = toolset(() => ok({ total: 3 }));
     const provider = createScriptedProvider([{ toolCalls: [{ name: "list_things", input: {} }] }, { text: "Vous avez 42 cartes." }]);
     const { events, result } = await collect(await options(provider, { agent: reviewed, toolset: tools }));
-    expect(seen).toEqual([{ text: "Vous avez 42 cartes.", toolResults: [{ name: "list_things", content: '{"total":3}', isError: false }], locale: "fr" }]);
+    expect(seen).toEqual([
+      {
+        text: "Vous avez 42 cartes.",
+        toolResults: [{ name: "list_things", content: '{"total":3}', isError: false }],
+        locale: "fr",
+        input: "Quelles sont mes tâches ?",
+        publicOrigin: "https://orqea.test",
+      },
+    ]);
     expect(events).toContainEqual({ type: "review", issues: ["number_not_in_tools"] });
     const all = textOf(events);
     expect(all.startsWith("Vous avez 42 cartes.\n\nVérifiez le chiffre 42")).toBe(true);

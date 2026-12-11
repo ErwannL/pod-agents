@@ -29,4 +29,21 @@ export const DEFAULT_RUN_LIMITS: RunLimits = Object.freeze({
   maxHistoryMessages: 20,
 });
 
+/**
+ * Plafonds absolus (SEC-16) : aucun agent ne les dépasse. Au-delà des valeurs « standard » ci-dessous,
+ * un agent doit justifier sa dérogation (`limitsRationale`, renvoi à son cahier).
+ */
+export const HARD_RUN_LIMITS = Object.freeze({
+  maxIterations: 50,
+  maxTotalTokens: 1_000_000,
+  maxDurationMs: 15 * 60_000,
+});
+
+/** Au-delà de ces valeurs, une dérogation justifiée est exigée. */
+export const STANDARD_RUN_LIMITS = Object.freeze({
+  maxIterations: 20,
+  maxTotalTokens: DEFAULT_RUN_LIMITS.maxTotalTokens,
+  maxDurationMs: DEFAULT_RUN_LIMITS.maxDurationMs,
+});
+
 export type { ResultLimits };

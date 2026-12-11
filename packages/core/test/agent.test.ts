@@ -26,8 +26,24 @@ describe("defineAgent", () => {
     ["déclencheur inconnu", { triggers: ["cron"] }],
     ["aucun déclencheur", { triggers: [] }],
     ["itérations hors bornes", { maxIterations: 50 }],
+    ["itérations au-delà du plafond absolu, même justifiées", { maxIterations: 51, limitsRationale: "cahier" }],
+    ["dérogation sans justification", { maxIterations: 40 }],
+    ["durée sans justification", { limits: { maxDurationMs: 600_000 } }],
+    ["durée au-delà du plafond absolu", { limits: { maxDurationMs: 16 * 60_000 }, limitsRationale: "cahier" }],
+    ["plafond négatif", { limits: { maxTotalTokens: -1 } }],
   ])("refuse : %s", (_label, override) => {
     expect(() => defineAgent({ ...base, ...(override as object) } as never)).toThrow();
+  });
+
+  it("admet une dérogation justifiée sous les plafonds absolus (SEC-16)", () => {
+    const a = defineAgent({
+      ...base,
+      maxIterations: 40,
+      limits: { maxDurationMs: 600_000 },
+      limitsRationale: "docs/agents/castor.md : plafonds de l'agent de code",
+    });
+    expect(a.maxIterations).toBe(40);
+    expect(a.limits.maxDurationMs).toBe(600_000);
   });
 });
 

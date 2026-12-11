@@ -30,8 +30,13 @@ export default defineAgent({
   maxIterations: 10,
   // SEC-16 : un plan complet (lectures, puis un plan de 50 opérations au plus, éventuellement
   // corrigé une fois) dépasse les 120 s et 150 000 jetons par défaut du socle avec un modèle de
-  // raisonnement. Plafonds relevés, toujours bornés (README, « Décisions »).
+  // raisonnement. Plafonds relevés par la dérogation justifiée du socle, toujours bornés et loin
+  // des plafonds absolus (README, « Décisions »).
   limits: { maxDurationMs: 240_000, maxTotalTokens: 250_000 },
+  limitsRationale:
+    "docs/agents/maestro.md, « Modèles, coûts et quotas » : meilleur modèle de raisonnement (la qualité du plan est tout le produit), " +
+    "10 itérations, plans de 50 opérations lus sur tout le board et corrigés au besoin ; un plan complet dépasse 120 s et " +
+    "150 000 jetons. Relevés à 240 s et 250 000 jetons (README de Maestro, décision 15).",
   triggers: ["chat"],
   // Question ouverte (README) : par défaut, Maestro suit le quota IA du plan (décompté par la
   // passerelle), sans plan payant requis. Restreindre = renseigner `plans` (ex. ["pro", "team"]).

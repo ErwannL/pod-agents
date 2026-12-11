@@ -27,12 +27,16 @@ const echo = defineTool({
 });
 
 describe("registre d'outils", () => {
-  it("contient les 11 outils de lecture, sans orqea_api ni outil d'écriture", () => {
+  it("contient les outils de lecture partagés, sans orqea_api", () => {
+    // Pas de nombre fixe : chaque agent ajoute ses outils au registre par défaut.
     const names = createDefaultRegistry().names();
-    expect(names).toHaveLength(11);
-    expect(names).toContain("list_board_tasks");
+    for (const n of ["list_my_tasks", "get_task", "search_tasks", "list_boards", "list_board_tasks", "list_lists", "list_labels", "list_priorities", "list_activity", "list_notifications", "get_timer"]) {
+      expect(names).toContain(n);
+    }
     expect(names).not.toContain("orqea_api");
-    for (const tool of createDefaultRegistry().list()) expect(tool.level).toBe("read");
+    for (const tool of createDefaultRegistry().list()) {
+      if (!tool.name.startsWith("propose_")) expect(tool.level === "read" || tool.level === "delegated").toBe(true);
+    }
   });
 
   it("refuse noms invalides, doublons et incohérences de niveau", () => {
@@ -187,6 +191,22 @@ describe("niveau delegated (SEC-08, SEC-14)", () => {
   it("reste borné aux boards délégués", async () => {
     const e = env({ trigger: "event", delegation });
     expect((await set().execute({ callId: "1", name: "apply_echo", input: { boardId: 6 } }, e)).outcome).toBe("not_found");
+  });
+
+  it("expose l'agent, le déclencheur et la délégation au handler, jamais le jeton", async () => {
+    const probe = defineTool({
+      name: "get_context",
+      level: "read",
+      description: "x",
+      input: z.strictObject({}),
+      handler: async (_i, tc) => ({ agentId: tc.agentId, trigger: tc.trigger, delegationId: tc.delegation?.id ?? null, keys: Object.keys(tc).sort() }),
+    });
+    const s = new ToolRegistry().register(probe).toolsetFor({ id: "test", tools: ["get_context"] }, { orqea, links });
+    const chat = JSON.parse((await s.execute({ callId: "1", name: "get_context", input: {} }, env())).content);
+    expect(chat).toMatchObject({ agentId: "test", trigger: "chat", delegationId: null });
+    expect(chat.keys.join(",")).not.toMatch(/token/i);
+    const e = env({ trigger: "schedule", delegation: { ...delegation, tools: ["get_context"] } });
+    expect(JSON.parse((await s.execute({ callId: "1", name: "get_context", input: {} }, e)).content)).toMatchObject({ trigger: "schedule", delegationId: "d1" });
   });
 
   it("reçoit l'écrivain seulement quand la délégation l'autorise", async () => {
