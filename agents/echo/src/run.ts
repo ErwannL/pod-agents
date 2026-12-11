@@ -1,25 +1,23 @@
 /**
  * ─────────────────────────────────────────────────────────────────────────────────────────
- * BRANCHEMENT DU VÉRIFICATEUR — en attente du socle (thread Kéa, `feat/core-socle`).
+ * VÉRIFICATEUR AVEC RÉÉCRITURE — rapport programmé (V3) et evals.
  *
  * Le cahier d'Écho exige qu'après la réponse finale, et avant tout affichage en relecture, toute
  * proposition de publication ou tout dépôt programmé, la sortie passe `verifyEchoOutput`, puis
- * `decideAfterVerification` (une réécriture au plus, outils désactivés). `runAgent` (@pod/core)
- * n'a pas encore de point d'appel après la réponse finale : ce fichier est le SEUL endroit où le
- * vérificateur est branché, autour de `runAgent`, sans rien changer au socle.
+ * `decideAfterVerification` (une réécriture au plus, outils désactivés).
  *
- * - `checkEchoAnswer` est le corps du futur point d'appel : vérification et décision.
- * - `runEcho` l'applique autour de `runAgent` : il trace les appels d'outils (ce que le modèle a
- *   vu), vérifie le texte final et chaque proposition, et fait au plus une réécriture. Faute de
- *   pouvoir poursuivre la session de `runAgent`, la réécriture est un second `runAgent` sans
- *   outil, qui reçoit le brouillon, la consigne et les résultats d'outils de la rédaction.
+ * - En conversation, le socle appelle le crochet `reviewAnswer` de l'agent (`src/review.ts`,
+ *   branché dans `agent.ts`) : la réponse est déjà diffusée, il ne peut qu'ajouter un
+ *   avertissement. Pas de réécriture possible là.
+ * - `runEcho` applique la règle complète autour de `runAgent` : il trace les appels d'outils (ce
+ *   que le modèle a vu), vérifie le texte final et chaque proposition, et fait au plus une
+ *   réécriture : un second `runAgent` sans outil, qui reçoit le brouillon, la consigne et les
+ *   résultats d'outils de la rédaction. Il retire le crochet `reviewAnswer` de l'agent pour ne
+ *   pas vérifier deux fois ni mêler un avertissement au texte vérifié.
  * - Sous délégation (SEC-14), `runEcho` refuse aussi une collecte sans board : le registre ne
  *   contrôle que `input.boardId` et un outil ne voit pas la délégation.
  *
- * Aujourd'hui `runEcho` sert aux evals et au rapport programmé (V3) ; la passerelle
- * (`gateway/src/app.ts`) appelle `runAgent` directement : en conversation, la vérification n'est
- * donc PAS encore active. Quand le socle offrira le point d'appel, y appeler `checkEchoAnswer`
- * et faire de la réécriture un tour de la même session ; `runEcho` se réduira à `runAgent`.
+ * `checkEchoAnswer` est le corps commun : vérification et décision.
  * ─────────────────────────────────────────────────────────────────────────────────────────
  */
 
@@ -27,6 +25,7 @@ import {
   runAgent,
   type AgentEvent,
   type AgentToolset,
+  type LoadedAgent,
   type RunAgentOptions,
   type RunResult,
   type ToolExecutionResult,
@@ -166,7 +165,9 @@ export async function runEcho(options: RunAgentOptions): Promise<EchoRunResult> 
   const publicOrigin = options.linkPolicy.origin;
   const calls: ToolCallRecord[] = [];
   const events: AgentEvent[] = [];
-  const first = await drain(runAgent({ ...options, toolset: tracedToolset(options.toolset, calls) }), events);
+  // La relecture est faite ici, réécriture comprise : pas de crochet `reviewAnswer` en plus.
+  const agent: LoadedAgent = { ...options.agent, reviewAnswer: undefined };
+  const first = await drain(runAgent({ ...options, agent, toolset: tracedToolset(options.toolset, calls) }), events);
   const runs: RunResult[] = [first];
 
   const proposals: CheckedProposal[] = events.flatMap((event) => {
@@ -204,6 +205,7 @@ export async function runEcho(options: RunAgentOptions): Promise<EchoRunResult> 
     const second = await drain(
       runAgent({
         ...options,
+        agent,
         toolset: NO_TOOLS,
         history: [...(options.history ?? []), { role: "user", text: options.input }, { role: "assistant", text: first.text }],
         input: rewriteMessage(decision.instruction, calls),

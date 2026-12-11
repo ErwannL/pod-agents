@@ -116,6 +116,9 @@ describe("runEcho : réponse vérifiée", () => {
     expect(result.rewrites).toBe(1);
     expect(result.decision.action).toBe("show_with_warning");
     expect(result.verification?.issues.map((i) => i.code)).toContain("foreign_link");
+    // runEcho relit lui-même : le crochet reviewAnswer de l'agent n'ajoute rien au texte vérifié.
+    expect(result.text).not.toContain("Écho n'a pas pu vérifier");
+    expect(result.events.some((e) => e.type === "review")).toBe(false);
   });
 
   it("en programmé, retient un texte encore fautif après la réécriture", async () => {

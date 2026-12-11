@@ -7,6 +7,7 @@
  */
 
 import { defineAgent } from "@pod/core";
+import { reviewEchoAnswer } from "./src/review.ts";
 
 /** Plafond de faits de `collect_activity` : le résultat ne doit pas être coupé à 50 éléments. */
 const MAX_FACTS = 300;
@@ -26,4 +27,7 @@ export default defineAgent({
   // doivent être coupées à 50. Le JSON reste borné (≈ 35 000 jetons au plus).
   resultLimits: { maxItems: MAX_FACTS, maxResultBytes: 128_000 },
   limits: { maxTotalTokens: 250_000 },
+  // Vérificateur de sortie (chiffres, liens, sources, jugements) après la réponse finale : en
+  // conversation, un écart ajoute un avertissement à la réponse (src/review.ts).
+  reviewAnswer: reviewEchoAnswer,
 });

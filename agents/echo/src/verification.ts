@@ -2,8 +2,9 @@
  * Que faire quand le vérificateur de sortie échoue.
  *
  * Point d'appel : une fois que le modèle a rendu sa réponse finale (plus aucun appel d'outil).
- * Le socle n'en offre pas encore ; il est branché, en un seul endroit, dans `run.ts`
- * (`checkEchoAnswer`, `runEcho`) :
+ * - En conversation : le crochet `reviewAnswer` du socle (`review.ts`). La réponse est déjà
+ *   diffusée : pas de réécriture, la décision est prise comme après elle (avertissement ajouté).
+ * - Programmé et evals : `runEcho` (`run.ts`, `checkEchoAnswer`), réécriture comprise :
  *
  *   let { verification, decision } = checkEchoAnswer({ text, toolCalls, publicOrigin, requestText, rewritesDone: 0, trigger });
  *   if (decision.action === "rewrite") {
