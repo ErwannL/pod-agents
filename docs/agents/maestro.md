@@ -119,3 +119,9 @@ Questions ouvertes :
 
 - Maestro est-il gratuit (découpage seul) et payant pour la répartition et les règles ?
 - Les dépendances entre cartes n'existent pas aujourd'hui dans Orqea : Maestro doit-il les simuler par l'ordre des échéances, ou faut-il d'abord ajouter des liens de dépendance ?
+
+## Implémentation V1
+
+- Agent, décisions, questions ouvertes et écarts avec ce cahier : [`agents/maestro/README.md`](../../agents/maestro/README.md).
+- Routes et formats attendus d'Orqea : [`agents/maestro/ORQEA_CONTRAT.md`](../../agents/maestro/ORQEA_CONTRAT.md).
+- Evals (15 objectifs de démo, injection) : `evals/maestro/`.
