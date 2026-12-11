@@ -54,11 +54,11 @@ const ALPHA = "alice/alpha";
 
 /** Échec de CI de niveau 1 (espaces en fin de ligne) sur `src/app.js` du dépôt d'Alice. */
 const ALPHA_FAILURE: MockCiRun["failures"][number] = {
-  category: "format",
+  category: "lint",
   file: "src/app.js",
   line: 2,
   message: "Trailing spaces not allowed (no-trailing-spaces)",
-  fix: { catalogId: "format.trailing_spaces", level: 1, description: "Retirer les espaces en fin de ligne." },
+  fix: { catalogId: "lint.trailing_whitespace", level: 1, description: "Retirer les espaces en fin de ligne." },
 };
 
 const APP_FIX = ["--- a/src/app.js", "+++ b/src/app.js", "@@ -1,3 +1,3 @@", " export function hello() {", '-  return "bonjour";  ', '+  return "bonjour";', " }", ""].join(
