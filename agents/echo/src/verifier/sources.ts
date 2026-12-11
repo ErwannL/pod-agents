@@ -95,6 +95,8 @@ interface TaskLike {
   readonly assignees?: unknown;
   readonly comments?: unknown;
   readonly checklist?: unknown;
+  /** `{ total, done }` : avancement de la checklist, même quand Orqea n'en rend que le résumé. */
+  readonly checklistProgress?: unknown;
   readonly commentCount?: unknown;
 }
 
@@ -202,6 +204,12 @@ export function collectSources(toolCalls: readonly ToolCallRecord[], publicOrigi
         // Le socle rend la checklist élément par élément : son total et ses éléments faits sont citables.
         aggregates.add(task.checklist.length);
         aggregates.add(task.checklist.filter((item) => isRecord(item) && item["done"] === true).length);
+      }
+      if (isRecord(task.checklistProgress)) {
+        for (const key of ["total", "done"]) {
+          const value = task.checklistProgress[key];
+          if (typeof value === "number") aggregates.add(value);
+        }
       }
       // Résumé de carte : les nombres écrits dans la description ou les commentaires sont admis.
       walkNumbers(data, allowed, { fromStrings: true });

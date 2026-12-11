@@ -186,4 +186,13 @@ describe("vérificateur : résumé de carte", () => {
     const noLink = await verify("# Résumé\n\nIl reste 4 écrans à valider.", calls);
     expect(codes(noLink)).toEqual(["card_link_missing"]);
   });
+
+  it("admet l'avancement de checklist quand Orqea n'en rend que le résumé", () => {
+    const task = { id: 7, title: "Carte résumée", url: url("7"), checklist: [], checklistProgress: { total: 12, done: 9 }, commentCount: 0 };
+    const call: ToolCallRecord = { tool: "get_task", args: { taskId: 7 }, result: { ok: true, data: { task } } };
+    const summary = `# Résumé de [Carte résumée](${url("7")})\n\n- Checklist : 9 éléments faits sur 12.`;
+    expect(verifyEchoOutput({ text: summary, toolCalls: [call], publicOrigin: ORIGIN }).issues).toEqual([]);
+    const invented = `# Résumé de [Carte résumée](${url("7")})\n\n- Checklist : 10 éléments faits sur 12.`;
+    expect(codes(verifyEchoOutput({ text: invented, toolCalls: [call], publicOrigin: ORIGIN }))).toEqual(["unknown_number"]);
+  });
 });
