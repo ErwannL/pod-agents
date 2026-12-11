@@ -9,7 +9,7 @@
  * (`ServicesExecution`) : lecteur GET d'Orqea, outils du registre, modèle, et, sous
  * l'exécuteur différé, le motif d'arrêt imposé par le socle et le budget de l'exécution.
  * Deux branchements les fournissent :
- * - `branchementDiffere` (`differe.ts`) : les services de `DeferredRunInput` (lecteur
+ * - `contexteDiffere` (`differe.ts`) : les services de `DeferredRunInput` (lecteur
  *   délégué, outils du déclencheur, modèle compté, magasin de clés), en production ;
  * - `completerDependances` : le client Orqea, le registre et le résolveur de modèle du
  *   socle, pour les routes de l'interface, les tests et l'eval.

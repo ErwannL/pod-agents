@@ -2,12 +2,14 @@
  * Stockage propre à Tamis, dans le Pod (jamais dans la base d'Orqea, SEC-03).
  *
  * Ce fichier ne déclare que les interfaces. L'implémentation en mémoire
- * (`stockage-memoire.ts`) sert aux tests et au développement ; l'implémentation
- * réelle viendra avec le socle (attendu : stockage persistant des agents différés) :
+ * (`stockage-memoire.ts`) sert aux tests et au développement. Sous l'exécuteur
+ * différé, l'idempotence est déjà dans le magasin de clés partagé de la passerelle
+ * (`idempotenceDuMagasin`, `differe.ts`) ; le reste viendra avec le socle (attendu :
+ * stockage persistant des agents différés) :
  * - suggestions, journal et état des délégations dans la base du Pod (90 jours,
  *   effacement à la demande) ;
- * - idempotence, verrous, compteurs et file d'attente dans Redis, partagés entre
- *   instances (cahier commun : « tout état partagé passe par Redis »).
+ * - compteurs et file d'attente dans Redis, partagés entre instances (cahier
+ *   commun : « tout état partagé passe par Redis »).
  */
 import type { tamis } from "@pod/tools";
 import type { EvenementCarte } from "./socle.ts";
