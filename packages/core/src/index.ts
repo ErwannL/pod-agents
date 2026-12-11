@@ -24,6 +24,8 @@ export {
 export {
   DEFERRED_REASON,
   DEFERRED_TRIGGERS,
+  DeferredAbort,
+  isDeferredAbort,
   type DeferredEvent,
   type DeferredHandler,
   type DeferredKeyStore,

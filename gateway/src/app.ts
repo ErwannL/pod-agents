@@ -38,7 +38,7 @@ import { createUserContext, type UserContext } from "@pod/core/gateway";
 import type { ToolRegistry } from "@pod/tools";
 import { bearerToken, secretMatches, type Identity, type PodAuthenticator } from "./auth.ts";
 import { CONVERSATION_ID, conversationTitle, type ConversationStore } from "./conversations/store.ts";
-import { DeferredBusyError, deferredRunKey } from "./deferred.ts";
+import { agentKeysPrefix, DeferredBusyError, deferredRunKey } from "./deferred.ts";
 import type { AgentDailyCap, PlanQuota } from "./quota.ts";
 import type { RunRegistry } from "./runs.ts";
 import { SseStream } from "./sse.ts";
@@ -446,8 +446,10 @@ export function createApp(deps: GatewayDeps): express.Express {
     const id = String(req.params.id);
     if (!USER_ID.test(id)) return fail(res, 400, "INVALID_REQUEST");
     const deleted = await deps.conversations.deleteUser(id);
-    log.info("erasure.done", { correlationId: res.locals.correlationId as string, deleted });
-    res.json({ deleted });
+    // Clés des exécutions différées rangées sous cet utilisateur (périodes faites, révisions traitées).
+    const deferredKeys = await deps.state.delByPrefix(agentKeysPrefix(id));
+    log.info("erasure.done", { correlationId: res.locals.correlationId as string, deleted, count: deferredKeys });
+    res.json({ deleted, deferredKeys });
   });
 
   app.get("/users/:id/data", async (req, res) => {

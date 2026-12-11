@@ -38,6 +38,8 @@ export interface Delegation {
    * doit AUSSI figurer dans `tools`.
    */
   readonly writesWithoutConfirmation: readonly string[];
+  /** Date de création de la délégation dans Orqea (ISO 8601, UTC), si Orqea la donne. */
+  readonly createdAt?: string;
   /**
    * Réglages propres à l'agent, choisis par l'utilisateur dans l'écran de délégation d'Orqea (ex. modèle
    * et cadence d'un rapport programmé). Valeurs simples, jamais de contenu de carte ; clés préfixées par

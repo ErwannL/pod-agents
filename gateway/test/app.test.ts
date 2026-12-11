@@ -214,8 +214,8 @@ describe("routes de service", () => {
     const exported = await request(h.app).get("/users/101/data").set(bearer(SECRETS.erasure));
     expect(exported.body.conversations).toHaveLength(2);
     const del = await request(h.app).delete("/users/101/data").set(bearer(SECRETS.erasure));
-    expect(del.body).toEqual({ deleted: 2 });
-    expect((await request(h.app).delete("/users/101/data").set(bearer(SECRETS.erasure))).body).toEqual({ deleted: 0 });
+    expect(del.body).toEqual({ deleted: 2, deferredKeys: 0 });
+    expect((await request(h.app).delete("/users/101/data").set(bearer(SECRETS.erasure))).body).toEqual({ deleted: 0, deferredKeys: 0 });
     expect((await request(h.app).get("/agents/test/conversations").set(bearer(TOKENS.alice))).body.conversations).toEqual([]);
     expect((await request(h.app).get("/agents/test/conversations").set(bearer(TOKENS.bob))).body.conversations).toHaveLength(1);
   });

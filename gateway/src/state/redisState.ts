@@ -48,6 +48,20 @@ export class RedisSharedState implements SharedState {
     await this.redis.del(this.k(key));
   }
 
+  async delByPrefix(prefix: string): Promise<number> {
+    if (!prefix) throw new Error("Préfixe vide refusé.");
+    // Les jokers de MATCH sont échappés : le préfixe est pris à la lettre.
+    const pattern = `${this.k(prefix).replace(/[\\*?[\]]/g, "\\$&")}*`;
+    let cursor = "0";
+    let deleted = 0;
+    do {
+      const [next, keys] = await this.redis.scan(cursor, "MATCH", pattern, "COUNT", 500);
+      cursor = next;
+      if (keys.length > 0) deleted += await this.redis.unlink(...keys);
+    } while (cursor !== "0");
+    return deleted;
+  }
+
   async publish(channel: string, message: string): Promise<void> {
     await this.redis.publish(this.k(channel), message);
   }

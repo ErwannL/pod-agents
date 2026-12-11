@@ -260,7 +260,7 @@ describe("Écho V3 : rapport programmé déclenché par Orqea (POST /agents/echo
     expect(s.provider.requests[0]?.options.tools.map((t) => t.name)).toEqual(["collect_activity"]);
     expect(JSON.stringify(s.provider.requests)).not.toContain(DELEG_TOKEN);
     expect(s.requests(QUOTA)).toBe(1);
-    expect(await s.state.get(`agent-key:echo:${PERIOD_KEY}`)).toBe("done");
+    expect(await s.state.get(`agent-key:u${ALICE}:echo:${PERIOD_KEY}`)).toBe("done");
     expect(s.world.delegationStops ?? []).toEqual([]);
     expect(s.alerts).toEqual([]);
     const logs = s.logger.lines.join("\n");

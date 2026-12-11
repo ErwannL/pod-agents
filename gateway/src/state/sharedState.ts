@@ -11,6 +11,8 @@ export interface SharedState {
   /** Pose la valeur si la clé est absente ; vrai si posée (idempotence). */
   setIfAbsent(key: string, value: string, ttlSeconds: number): Promise<boolean>;
   del(key: string): Promise<void>;
+  /** Supprime toutes les clés qui commencent par `prefix` (effacement d'un compte) ; renvoie leur nombre. */
+  delByPrefix(prefix: string): Promise<number>;
   publish(channel: string, message: string): Promise<void>;
   /** Abonnement ; renvoie la fonction de désabonnement. */
   subscribe(channel: string, handler: (message: string) => void): Promise<() => Promise<void>>;
@@ -71,6 +73,18 @@ export class MemorySharedState implements SharedState {
 
   async del(key: string): Promise<void> {
     this.data.delete(key);
+  }
+
+  async delByPrefix(prefix: string): Promise<number> {
+    if (!prefix) throw new Error("Préfixe vide refusé.");
+    let deleted = 0;
+    for (const key of [...this.data.keys()]) {
+      if (key.startsWith(prefix) && this.read(key)) {
+        this.data.delete(key);
+        deleted += 1;
+      }
+    }
+    return deleted;
   }
 
   async publish(channel: string, message: string): Promise<void> {

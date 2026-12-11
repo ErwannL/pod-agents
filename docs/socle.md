@@ -194,10 +194,12 @@ le secret `ORQEA_POD_SERVICE_SECRET` (`OrqeaClient.serviceRequest`), jamais avec
 `request()` les refuse. Contrat attendu :
 
 - `redeemDelegation`, corps `{ agentId }` → 200 `{ token, delegation: { id, agentId, userId?, boardIds,
-  listId?, tools, writesWithoutConfirmation, options? } }` : un jeton `pod` **délégué** (même portée, lié à
-  la délégation, révoqué avec elle) et la délégation telle qu'enregistrée ; 404 inconnue ; 410
-  `DELEGATION_REVOKED` ou `DELEGATION_EXPIRED`. `options` : réglages de l'agent saisis à l'écran de
-  délégation (clés préfixées par l'id de l'agent, valeurs scalaires).
+  listId?, tools, writesWithoutConfirmation, createdAt?, options? } }` : un jeton `pod` **délégué** (même
+  portée, lié à la délégation, révoqué avec elle) et la délégation telle qu'enregistrée ; 404 inconnue ;
+  410 `DELEGATION_REVOKED` ou `DELEGATION_EXPIRED`. `options` : réglages de l'agent saisis à l'écran de
+  délégation (clés préfixées par l'id de l'agent, valeurs scalaires). `writesWithoutConfirmation` admet
+  un nom d'outil ou un geste d'outil `outil:geste` (`apply_triage:label`) : le registre ne compare que le
+  nom exact de l'outil, l'outil lit ses gestes lui-même. `createdAt` : date ISO 8601, ramenée en UTC.
 - `stopDelegation`, corps `{ agentId, reason }` (code court) → 204 : le Pod demande d'arrêter la
   programmation (accès perdu, réglage invalide) ; Orqea prévient l'utilisateur.
 
@@ -274,7 +276,12 @@ Ce que l'exécuteur garantit, quel que soit l'agent :
   `failed orqea_unavailable`, `retryable` ;
 - **alerte** : tout `failed` (sauf l'arrêt de la passerelle) passe par `AlertSink` (`gateway/src/alerts.ts`,
   `deferred_run_failed` ou `deferred_quota_exhausted`), par défaut `LogAlertSink` (ligne `alert.raised`
-  au niveau `error`), remplaçable par un vrai point d'alerte ; jamais de contenu ni de jeton, des codes ;
+  au niveau `error`), remplaçable par un vrai point d'alerte ; jamais de contenu ni de jeton, des codes.
+  `deferred_quota_exhausted` part **une fois** par agent et par délégation sur 24 h
+  (`QUOTA_ALERT_SILENCE_S`) : pendant la suspension, les lots suivants échouent et sont rapportés sans
+  réalerter ;
+- **quota** : décompté une fois par exécution (au premier tour du modèle), quel que soit le nombre de
+  cartes traitées dans l'exécution ; un agent qui veut un décompte par élément le découpe en exécutions ;
 - **journal** : une ligne `deferred.run` (issue, code, tours, outils, écritures, jetons, durée).
 
 Ce qu'il ne fait pas : planifier, rattraper une échéance manquée, relancer seul un échec, ni prévenir
@@ -285,11 +292,14 @@ avec une nouvelle clé ou la même clé si elle a été rendue.
 `runDeferred(input)` reçoit `DeferredRunInput` (`@pod/core`) : `agent` chargé (prompt compris, pour
 relancer `runAgent`), `ctx` délégué, `trigger`, `event`,
 `idempotencyKey`, `toolset(names?)`, `orqea` (lecteur GET délégué), `model` (fournisseur compté),
-`linkPolicy`, `limits`, `signal`, `store` (clés propres à l'agent, `agent-key:<agent>:<clé>`,
-`claim/complete/release/isDone`, faites gardées 400 jours) et rend `DeferredRunOutcome` : `completed`,
+`linkPolicy`, `limits`, `signal`, `store` (clés propres à l'agent, rangées par auteur de la délégation :
+`agent-key:u<userId>:<agent>:<clé>`, `claim/complete/release/isDone`, faites gardées 90 jours comme les
+autres données du Pod, effacées par `DELETE /users/:id/data`) et rend `DeferredRunOutcome` : `completed`,
 `skipped` (rien à faire), `stopped` (ne plus déclencher : signalé à Orqea) ou `failed` (alerte,
 `retryable` en option). Codes : `[a-z][a-z0-9_]{0,63}`. Une exception devient `failed handler_error`.
-Les réglages de l'agent arrivent dans `ctx.delegation.options`.
+Les réglages de l'agent arrivent dans `ctx.delegation.options`. Un arrêt imposé par l'exécuteur (temps,
+jetons, quota, délégation révoquée) est la raison de `signal` : un `DeferredAbort` exporté par
+`@pod/core` (`isDeferredAbort(err)`, `err.reason`), que le traitement relance tel quel s'il l'attrape.
 
 ## Écrire dans la copie de travail d'un run (`workspaceWrite`)
 
