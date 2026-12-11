@@ -46,6 +46,7 @@ import {
   type ModelTurn,
   type ModelTurnStream,
   type OrqeaClient,
+  type OrqeaReader,
   type ResolvedModel,
   type RunResult,
   type UserContext,
@@ -279,8 +280,11 @@ export class GatewayDeferredRunner implements DeferredRunner {
       this.running.delete(runId);
     }
     // Un arrêt imposé par l'exécuteur (temps, jetons, quota, interrupteur) qui a interrompu l'exécution
-    // l'emporte sur l'issue rendue par l'agent.
-    if (stop.reason !== null && (result.status !== "completed" || effects.blocked > 0)) result = this.fromAbort(stop.reason, effects);
+    // l'emporte sur l'issue rendue par l'agent ; une délégation révoquée l'emporte toujours (Orqea doit
+    // arrêter la programmation).
+    if (stop.reason !== null && (result.status !== "completed" || effects.blocked > 0 || stop.reason === "delegation_revoked")) {
+      result = this.fromAbort(stop.reason, effects);
+    }
     // Une clé n'est rendue que si rien n'a été écrit ni demandé au modèle.
     if (result.retryable && (effects.writes > 0 || effects.modelTurns > 0)) result = { ...result, retryable: false };
 
@@ -434,12 +438,13 @@ export class GatewayDeferredRunner implements DeferredRunner {
     try {
       const input: DeferredRunInput = {
         runId,
+        agent,
         ctx,
         trigger,
         event: event ?? null,
         idempotencyKey: request.idempotencyKey,
         toolset: (names) => this.toolset(agent, ctx, trigger, signal, abort, effects, names),
-        orqea: reader,
+        orqea: revocationAware(reader, abort),
         model: {
           provider: this.meteredProvider(resolved.provider, ctx, agentId, limits.maxTotalTokens, signal, abort, effects),
           model: resolved.model,
@@ -565,7 +570,10 @@ export class GatewayDeferredRunner implements DeferredRunner {
         }
         effects.toolCalls++;
         if (write) effects.writes++;
-        return inner.execute(call, { ...env, signal: AbortSignal.any([env.signal, signal]) });
+        const result = await inner.execute(call, { ...env, signal: AbortSignal.any([env.signal, signal]) });
+        // Jeton délégué refusé par Orqea : la délégation est révoquée, l'exécution s'arrête.
+        if (result.outcome === "unauthorized") abort("delegation_revoked");
+        return result;
       },
     };
   }
@@ -671,6 +679,20 @@ function checkOutcome(outcome: unknown): Settled {
     default:
       return settled("failed", "invalid_outcome");
   }
+}
+
+/** Lecteur délégué : un jeton refusé par Orqea arrête l'exécution (délégation révoquée). */
+function revocationAware(reader: OrqeaReader, abort: (reason: string) => void): OrqeaReader {
+  return {
+    async get<T = unknown>(route: Parameters<OrqeaReader["get"]>[0], params?: Parameters<OrqeaReader["get"]>[1]): Promise<T> {
+      try {
+        return await reader.get<T>(route, params);
+      } catch (err) {
+        if (err instanceof OrqeaError && err.isAuthFailure) abort("delegation_revoked");
+        throw err;
+      }
+    },
+  };
 }
 
 /** Consigne d'une exécution sans `runDeferred` : le déclencheur et, pour un événement, ses faits typés. */

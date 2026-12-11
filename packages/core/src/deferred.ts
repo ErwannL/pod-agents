@@ -7,6 +7,7 @@
 // premier appel du modèle. L'agent ne reçoit ni le jeton, ni le client Orqea : des outils du registre
 // (qui appliquent la délégation, SEC-14), un lecteur GET et un modèle compté.
 
+import type { LoadedAgent } from "./agent.ts";
 import type { Trigger, UserContext } from "./context.ts";
 import type { RunLimits } from "./limits.ts";
 import type { LinkPolicy } from "./links.ts";
@@ -47,6 +48,8 @@ export interface DeferredKeyStore {
 /** Ce que l'exécuteur donne à `runDeferred`. */
 export interface DeferredRunInput {
   readonly runId: string;
+  /** L'agent chargé (prompt système compris), pour relancer `runAgent` dans le traitement. */
+  readonly agent: LoadedAgent;
   /** Contexte délégué, construit par la passerelle seule (`trigger`, `delegation`, identité du jeton délégué). */
   readonly ctx: UserContext;
   readonly trigger: DeferredTrigger;
@@ -59,7 +62,10 @@ export interface DeferredRunInput {
    * registre applique la délégation ; un appel après l'arrêt de l'exécution (temps, jetons) est refusé.
    */
   toolset(names?: readonly string[]): AgentToolset;
-  /** Lecteur GET des routes d'outils, sous le contexte délégué (ex. relire un board). */
+  /**
+   * Lecteur GET des routes d'outils, sous le contexte délégué (ex. relire un board). Un jeton refusé
+   * (ici ou par un outil) arrête l'exécution : `stopped delegation_revoked`.
+   */
   readonly orqea: OrqeaReader;
   /** Modèle résolu, compté : le plafond de jetons vaut pour toute l'exécution, toutes sessions comprises. */
   readonly model: { readonly provider: ModelProvider; readonly model: string; readonly effort?: Effort };

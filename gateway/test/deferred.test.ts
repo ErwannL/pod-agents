@@ -2,7 +2,7 @@
 // scripté) et contre le faux Orqea partagé, qui sert aussi les routes de service des délégations.
 
 import request from "supertest";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   EnvAiSourceProvider,
@@ -62,7 +62,6 @@ function testRegistry(): ToolRegistry {
 }
 
 let handler: DeferredHandler = async () => ({ status: "completed" });
-let customAgent: LoadedAgent;
 
 const RELAY: AgentConfig = {
   id: "relay",
@@ -124,10 +123,6 @@ interface Setup {
 }
 
 let current: Setup | null = null;
-beforeAll(async () => {
-  // Agent `custom` chargé, pour les traitements qui relancent `runAgent` eux-mêmes.
-  customAgent = await loadAgent(defineAgent(CUSTOM), "/nonexistent");
-});
 afterEach(async () => {
   await current?.close();
   current = null;
@@ -467,7 +462,7 @@ describe("exécuteur différé : interrupteur, quota, plafonds, alertes", () => 
     handler = async (input) => {
       const drain = async (message: string) => {
         const run = runAgent({
-          agent: customAgent,
+          agent: input.agent,
           ctx: input.ctx,
           input: message,
           toolset: input.toolset(),
@@ -583,6 +578,7 @@ describe("exécuteur différé : traitement propre à l'agent (runDeferred)", ()
     await s.runner.idle();
     expect(onlyReport(s)).toMatchObject({ status: "completed", reason: "deposited" });
     const input = seen as DeferredRunInput | null;
+    expect(input?.agent).toMatchObject({ id: "custom", systemPromptText: "Agent à traitement différé propre." });
     expect(input?.ctx).toMatchObject({ agentId: "custom", trigger: "schedule", user: { id: String(ALICE) } });
     expect(input?.ctx.delegation).toMatchObject({ id: "dg-c", boardIds: [String(IDS.boardAlice)], options: { "custom.cadence": "weekly", "custom.hour": 9 } });
     expect(input?.toolset().specs.map((t) => t.name)).toEqual(["get_task", "list_lists", "touch_card"]);
@@ -602,6 +598,39 @@ describe("exécuteur différé : traitement propre à l'agent (runDeferred)", ()
     await s.runner.idle();
     expect(s.reports.map((r) => r.reason)).toEqual(["invalid_outcome", "handler_error"]);
     expect(s.logger.lines.join("\n")).not.toContain("contenu secret");
+  });
+
+  it("jeton refusé en cours de traitement (outil ou lecture) : arrêt propre signalé, quoi que rende l'agent", async () => {
+    let world: FakeWorld | null = null;
+    const seen: string[] = [];
+    handler = async (input) => {
+      world!.tokens[DELEG_TOKEN] = { userId: ALICE, status: "revoked" };
+      const tools = input.toolset(["get_task", "touch_card"]);
+      const env = { ctx: input.ctx, signal: input.signal, logger: input.logger, timeoutMs: 5_000 };
+      seen.push((await tools.execute({ callId: "c1", name: "get_task", input: { taskId: IDS.taskAlice } }, env)).outcome);
+      seen.push((await tools.execute({ callId: "c2", name: "touch_card", input: { boardId: IDS.boardAlice } }, env)).outcome);
+      return { status: "failed", reason: "deposit_failed", retryable: true };
+    };
+    const s = await setup({ delegations: [delegation({ id: "dg-c", agentId: "custom" })] });
+    world = s.world;
+    await s.post("custom", schedule("sched-r-0001", "dg-c")).expect(202);
+    await s.runner.idle();
+    expect(seen).toEqual(["unauthorized", "denied"]);
+    expect(touched).toEqual([]);
+    expect(onlyReport(s)).toMatchObject({ status: "stopped", reason: "delegation_revoked", retryable: false });
+    expect(s.world.delegationStops).toEqual([{ delegationId: "dg-c", agentId: "custom", reason: "delegation_revoked" }]);
+    expect(s.alerts).toEqual([]);
+
+    handler = async (input) => {
+      world!.tokens[DELEG_TOKEN] = { userId: ALICE, status: "revoked" };
+      await input.orqea.get("listLists", { boardId: IDS.boardAlice }).catch(() => undefined);
+      return { status: "completed" };
+    };
+    world.tokens[DELEG_TOKEN] = { userId: ALICE, status: "ok" };
+    world.delegations![0]!.status = "active";
+    await s.post("custom", schedule("sched-r-0002", "dg-c")).expect(202);
+    await s.runner.idle();
+    expect(s.reports[1]).toMatchObject({ status: "stopped", reason: "delegation_revoked" });
   });
 
   it("l'arrêt demandé par l'agent est signalé à Orqea", async () => {

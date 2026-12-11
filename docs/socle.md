@@ -253,8 +253,9 @@ Ce que l'exécuteur garantit, quel que soit l'agent :
   l'arrêt, tout appel d'outil est refusé ;
 - **interrupteur** relu avant chaque tour de modèle et avant chaque outil `delegated` (coupure en cours
   d'exécution → arrêt) ;
-- **arrêt propre** : délégation révoquée ou board perdu (y compris en cours d'exécution) → `stopped`,
-  signalé à Orqea par `stopDelegation` pour arrêter la programmation ; Orqea indisponible →
+- **arrêt propre** : délégation révoquée ou board perdu (y compris en cours d'exécution : un jeton
+  délégué refusé par Orqea à un outil ou à `input.orqea` arrête l'exécution, quoi que rende l'agent)
+  → `stopped`, signalé à Orqea par `stopDelegation` pour arrêter la programmation ; Orqea indisponible →
   `failed orqea_unavailable`, `retryable` ;
 - **alerte** : tout `failed` (sauf l'arrêt de la passerelle) passe par `AlertSink` (`gateway/src/alerts.ts`,
   `deferred_run_failed` ou `deferred_quota_exhausted`), par défaut `LogAlertSink` (ligne `alert.raised`
@@ -266,7 +267,8 @@ l'utilisateur. **Rattrapage** : à la charge de l'agent quand son cahier le pré
 dernière échéance due et ne rattrape que celle-là, grâce à `store`), sinon d'Orqea, qui redéclenche
 avec une nouvelle clé ou la même clé si elle a été rendue.
 
-`runDeferred(input)` reçoit `DeferredRunInput` (`@pod/core`) : `ctx` délégué, `trigger`, `event`,
+`runDeferred(input)` reçoit `DeferredRunInput` (`@pod/core`) : `agent` chargé (prompt compris, pour
+relancer `runAgent`), `ctx` délégué, `trigger`, `event`,
 `idempotencyKey`, `toolset(names?)`, `orqea` (lecteur GET délégué), `model` (fournisseur compté),
 `linkPolicy`, `limits`, `signal`, `store` (clés propres à l'agent, `agent-key:<agent>:<clé>`,
 `claim/complete/release/isDone`, faites gardées 400 jours) et rend `DeferredRunOutcome` : `completed`,
