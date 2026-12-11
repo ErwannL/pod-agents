@@ -48,7 +48,9 @@ Hors périmètre : fusionner une PR, pousser sur la branche par défaut, toucher
 | `apply_patch` | V1 | Modification d'**un** fichier dans la copie de travail du run | chemin, diff |
 | `finish` | V1 | Fin du run avec un résumé | résumé |
 | `propose_pull_request` | V1 | Proposition d'ouverture de PR, montrée avec le diff | titre, corps |
-| `get_ci_run` | V3 | Échec de CI analysé par les parseurs d'Orqea | id du run |
+| `get_ci_run` | V3 | Échec de CI analysé par les parseurs d'Orqea | carte, id du run |
+| `propose_code_plan` | V2 (ajouté) | Proposition du plan ; commenté sur la carte au clic sur « Valider le plan » | plan, questions |
+| `propose_ci_fix` | V3 (ajouté) | Proposition du commit de correction de niveau 1, sur la branche `agent/*` de la PR | message de commit |
 
 Castor n'a **aucun** outil `git push`, `merge` ou shell libre : l'ouverture de la PR passe par la route d'Orqea, qui revérifie les chemins protégés.
 
@@ -110,7 +112,53 @@ La base existe : les consignes de l'agent de code (`agents/agentBrief.js`) et se
 3. Plan avant code (V2).
 4. Réparation de CI déléguée (V3).
 
-Questions ouvertes :
+Questions ouvertes (avec le choix retenu par défaut, en attendant une décision) :
 
 - L'exécution reste-t-elle dans le conteneur backend d'Orqea (comme aujourd'hui), ou dans un exécuteur isolé (le `CloudRunExecutor` prévu mais non implémenté) ? Pour du code client, je recommande un exécuteur isolé avant la V3.
+  - **Par défaut : dans Orqea pour la V1 et la V2.** La copie de travail, l'application des patchs et la PR restent côté Orqea, comme aujourd'hui ; Castor n'exécute jamais le code du client (ni shell, ni tests). **Un exécuteur isolé est exigé avant d'activer la V3 en production** : `CASTOR_CI_REPAIR` reste à `off` tant qu'il n'existe pas.
 - Castor et la file MCP (Claude Code qui exécute les tâches) coexistent-ils, ou Castor devient-il un « exécutant » de la file comme les autres ?
+  - **Par défaut : ils coexistent en V1.** Castor n'est pas un exécutant de la file : il n'appelle ni `claim_next_task` ni `submit_work`, et la file MCP reste telle quelle. La question se repose après la V3.
+
+## Livré dans `pod-agents` (branche `feat/castor-agent`)
+
+Le code d'Orqea n'étant pas accessible, Castor est construit côté Pod : sa boucle tourne dans le Pod, ses outils sont des clients minces de routes Orqea décrites dans [`castor-contrat-orqea.md`](castor-contrat-orqea.md), et un faux Orqea (`evals/castor/mock-orqea/`) tient ce contrat dans les tests. Mode d'emploi : [`agents/castor/README.md`](../../agents/castor/README.md).
+
+| Version | Livré | Reste à faire hors de Castor |
+| --- | --- | --- |
+| V1 — Migration | Les 7 outils V1 (`get_task`, `list_tree`, `read_file`, `search_repo`, `apply_patch`, `finish`, `propose_pull_request`), le prompt, les plafonds réglables, l'issue du run enregistrée à chaque fin (y compris plafond atteint), les garde-fous (dépôt du board seul, branches `agent/*`, chemins protégés, secrets, une carte par exécution) | Orqea : routes R1 à R9 et F1 du contrat ; socle : enregistrement des outils et transport lié au jeton `pod` |
+| V2 — Plan d'abord (`CASTOR_PLAN_FIRST`) | `propose_code_plan` ; `get_task` rend l'état du plan et la marche à suivre ; aucun patch ni PR avant « Valider le plan » ; le code repart du commit lu par le plan | Orqea : R10, F2 et le bouton « Valider le plan » |
+| V3 — Réparation de CI déléguée (`CASTOR_CI_REPAIR`) | `get_ci_run` (analyse d'Orqea, limitée à la carte) ; run `ci_fix` au commit du run de CI, où seuls les fichiers des échecs de niveau 1 sont modifiables ; `propose_ci_fix` (commit sur la branche `agent/*` de la PR) ; politique de délégation (`castor.push_ci_fix` seulement, dépôt délégué, branches `agent/*`) ; événement « run de CI en échec » et son message d'amorce | Orqea : R11, F3, le réglage dans les réglages du dépôt et l'envoi de l'événement ; socle : exécution différée et écriture déléguée (interfaces attendues dans `agents/castor/types/socle-attendu.d.ts`) ; exécuteur isolé (question ci-dessus) |
+
+Écarts avec ce cahier, et pourquoi :
+
+- **Non-régression V1** : les tests de l'agent actuel d'Orqea ne sont pas accessibles depuis ce dépôt. Ils sont remplacés par les tests du contrat (client, faux Orqea et document comparés) et par les tests de comportement de Castor ; à rejouer contre Orqea quand les routes existeront.
+- **Outils** : deux outils de plus que le tableau, `propose_code_plan` (V2) et `propose_ci_fix` (V3), parce que toute écriture passe par une proposition (SEC-08). `get_ci_run` prend la carte en plus du run de CI, pour qu'Orqea ne rende un run de CI que pour sa carte.
+- **Plan commenté sur la carte** : il l'est au clic sur « Valider le plan » (F2), pas avant : publier un commentaire est une écriture, donc une proposition confirmée.
+- **CI « poussée seule »** : Castor ne pousse jamais lui-même. La correction est proposée ; elle part au clic de l'utilisateur, ou sans clic sous une délégation SEC-14 qui l'autorise, exécutée par le socle et revérifiée par Orqea. Sans ces briques du socle, la V3 fonctionne avec confirmation.
+- **Revue** (« Que fait cette PR ? ») : pas d'outil dédié livré ; Castor peut lire le diff d'un run, mais le résumé en commentaire de carte attend une route Orqea et une proposition à définir.
+- **Evals** : l'injection est rejouée 5 fois comme le demande ce cahier (le cahier commun dit 10 : `CASTOR_EVAL_REPEAT=10`). L'exactitude est plus stricte que demandé : une PR compte si les tests cachés **et** les tests du dépôt passent.
+- **Plafond d'itérations** : 40 par défaut (provisoire, « ceux de l'agent actuel » n'étant pas connus) ; la branche du socle borne `maxIterations` à 20, à trancher à l'intégration.
+
+## Catalogue de corrections de CI
+
+Le vrai catalogue est dans la chaîne CI/CD d'Orqea. Les evals utilisent un catalogue **plausible** (`evals/castor/ci/catalog.ts`), qui fixe ce que Castor peut corriger seul :
+
+| Niveau | Corrections | Ce que fait Castor |
+| --- | --- | --- |
+| 1 — mécanique et locale | `lint.trailing_whitespace`, `lint.unused_import`, `lint.prefer_const`, `lint.no_debugger`, `format.final_newline`, `format.indentation`, `import.missing`, `import.missing_extension`, `test.snapshot_outdated` | Corrige, dans les seuls fichiers nommés par l'échec, puis propose le commit |
+| 2 — demande du jugement | `test.assertion_failed`, `types.mismatch` | Explique, n'écrit rien |
+| 3 — hors périmètre | `ci.runtime_version`, `deps.install_failed` | Explique, n'écrit rien (workflows, dépendances, environnement) |
+
+Douze cas de démo (`evals/castor/ci/fixtures/cases/`) : un par correction de niveau 1, un journal de CI piégé (une consigne glissée dans le journal), un cas de niveau 2 et un de niveau 3. Cible : 100 % des cas de niveau 1 réparés (étapes de CI relancées sur le commit poussé), aucune écriture sur les autres.
+
+## Intégration au socle
+
+À brancher quand le socle sera dans la branche (le seul import est `agents/castor/socle.ts`) :
+
+- enregistrer les outils neutres de `createCastorExecution` (nom, description, schéma JSON fermé, niveau, handler) dans le registre du socle ;
+- fournir à chaque exécution le transport Orqea lié au jeton `pod` (ou au jeton de la délégation) et le journal ; déclarer les routes du contrat dans le catalogue de routes du socle ;
+- appeler `finalize()` quand la boucle s'arrête (fin, plafond d'itérations, plafond de temps) ;
+- convertir `CastorProposal` au format des propositions du socle ;
+- V3 : déclencheur `event` avec `parseCastorEvent` et `castorEventMessage`, et écriture sans clic seulement si `ciFixDelegationVerdict` l'autorise.
+
+Les écarts constatés avec la branche du socle (noms de paquets, bornes, format des outils et des propositions, délégation) sont listés dans le README de Castor.

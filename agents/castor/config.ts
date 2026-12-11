@@ -6,7 +6,7 @@
  * | CASTOR_MAX_ITERATIONS    | 40      | Plafond de boucle (appels au modèle) par exécution     |
  * | CASTOR_RUN_TIMEOUT_MS    | 600000  | Plafond de temps d'un run (10 min)                     |
  * | CASTOR_PLAN_FIRST        | off     | V2 : plan d'abord (`on` / `off`)                       |
- * | CASTOR_CI_REPAIR         | off     | V3 : lecture des runs de CI (`on` / `off`)             |
+ * | CASTOR_CI_REPAIR         | off     | V3 : réparation de CI, déclencheur event (`on`/`off`)  |
  * | CASTOR_MAX_PATCH_BYTES   | 100000  | Taille maximale d'un diff par apply_patch              |
  *
  * Les plafonds par défaut sont provisoires : le cahier demande « ceux de l'agent actuel »
