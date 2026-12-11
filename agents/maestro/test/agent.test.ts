@@ -1,10 +1,11 @@
 import { fileURLToPath } from "node:url";
 import { DEFAULT_RUN_LIMITS, isAgentDefinition, loadAgent } from "@pod/core";
+import { DEFAULT_PROPOSAL_TTL_MS } from "@pod/proposals";
 import { ToolRegistry, createDefaultRegistry, defineTool } from "@pod/tools";
 import { z } from "zod";
 import { describe, expect, it } from "vitest";
 import agent from "../agent.ts";
-import { SHARED_READ_TOOLS } from "../../../packages/tools/src/maestro/index.ts";
+import { LIMITS, SHARED_READ_TOOLS } from "../../../packages/tools/src/maestro/index.ts";
 import { maestroTools } from "../src/socle.ts";
 
 const agentDir = fileURLToPath(new URL("..", import.meta.url));
@@ -23,6 +24,10 @@ describe("déclaration de Maestro", () => {
     expect(agent.limits.maxDurationMs).toBeGreaterThan(DEFAULT_RUN_LIMITS.maxDurationMs);
     expect(agent.limits.maxDurationMs).toBeLessThanOrEqual(300_000);
     expect(agent.limits.maxTotalTokens).toBeLessThanOrEqual(300_000);
+  });
+
+  it("une proposition Maestro expire comme une proposition du socle (SEC-08)", () => {
+    expect(LIMITS.proposalTtlMs).toBe(DEFAULT_PROPOSAL_TTL_MS);
   });
 
   it("les outils partagés cités existent dans le registre du socle", () => {

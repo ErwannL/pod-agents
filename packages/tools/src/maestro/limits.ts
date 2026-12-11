@@ -17,6 +17,11 @@ export const LIMITS = {
   pageSize: 50,
   /** Cartes lues au plus pour valider un plan et chiffrer l'avant/après. */
   snapshotMaxCards: 1000,
+  /**
+   * Durée de vie d'une proposition non appliquée (ms) : passé `expiresAt`, le front ne l'exécute
+   * plus (SEC-08). Alignée sur `DEFAULT_PROPOSAL_TTL_MS` de `@pod/proposals` (vérifié par un test).
+   */
+  proposalTtlMs: 15 * 60_000,
   /** Fenêtre d'annulation d'un plan appliqué (secondes) : cahier de Maestro. */
   undoWindowSeconds: 600,
   /** Horizon par défaut des « échéances proches » (jours). */
