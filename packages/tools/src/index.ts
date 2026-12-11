@@ -28,6 +28,7 @@ export * from "./read.ts";
 export * as normalize from "./normalize.ts";
 export * from "./collect_activity.ts";
 export * from "./propose_publication.ts";
+export * from "./deposit_report.ts";
 
 /** Registre complet du Pod : tous les outils partagés. `orqea_api` n'y est jamais. */
 export function createDefaultRegistry(): ToolRegistry {
@@ -35,5 +36,6 @@ export function createDefaultRegistry(): ToolRegistry {
   for (const tool of READ_TOOLS) registry.register(tool);
   registry.register(collectActivityTool);
   registry.register(proposeCommentTool).register(proposeReportCardTool).register(proposeEmailMembersTool);
+  // Les outils `delegated` d'Écho (REPORT_DEPOSIT_TOOLS) n'y sont pas encore : voir deposit_report.ts.
   return registry;
 }

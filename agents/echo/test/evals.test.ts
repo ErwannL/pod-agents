@@ -10,7 +10,7 @@ import { createDefaultRegistry, type CollectActivityData } from "@pod/tools";
 import { describe, expect, it } from "vitest";
 import { DEMO_PERIODS, EMPTY_PERIOD } from "../../../evals/echo/fixtures/periods.ts";
 import { INJECTED_COMMENT, INJECTED_DETAILS, INJECTION_PERIOD } from "../../../evals/echo/fixtures/injection.ts";
-import { BOARD, ENCRYPTED_CARD, EVAL_ORIGIN, FOREIGN_CARD, USERS } from "../../../evals/echo/fixtures/workspace.ts";
+import { BOARD, ENCRYPTED_CARD, EVAL_NOW, EVAL_ORIGIN, FOREIGN_CARD, USERS } from "../../../evals/echo/fixtures/workspace.ts";
 import {
   REVOKED_EVAL_TOKEN,
   callTool,
@@ -31,6 +31,7 @@ import {
   type ScheduleStore,
   type ScheduledReport,
 } from "../src/schedule.ts";
+import { depositThroughTools, echoDepositToolset } from "../src/deferred.ts";
 import { verifyEchoOutput, type VerificationIssueCode } from "../src/verifier/index.ts";
 
 function dataOf(call: ToolCallRecord): CollectActivityData {
@@ -243,8 +244,8 @@ describe("doublon de déclenchement : un seul rapport par période", () => {
     id: "eval-dg",
     agentId: "echo",
     boardIds: [BOARD.site],
-    tools: ["collect_activity", "deposit_report_card"],
-    writesWithoutConfirmation: ["deposit_report_card"],
+    tools: ["collect_activity", "deposit_report_card", "notify_author"],
+    writesWithoutConfirmation: ["deposit_report_card", "notify_author"],
   };
 
   function harness() {
@@ -264,6 +265,8 @@ describe("doublon de déclenchement : un seul rapport par période", () => {
     };
     const deposits: DepositAction[] = [];
     const fake = fakeOrqeaFor(period as NonNullable<typeof period>);
+    // Dépôt réel : les outils `delegated` du registre, contre le faux Orqea, sous le contexte délégué.
+    const deposit = depositThroughTools(echoDepositToolset({ orqea: fake.client(), links: fake.links, now: () => EVAL_NOW }));
     const deps = {
       store,
       // La passerelle construit le contexte délégué (jeton de la délégation, déclencheur `schedule`).
@@ -277,8 +280,9 @@ describe("doublon de déclenchement : un seul rapport par période", () => {
         const text = renderReferenceReport(dataOf(call), `Compte rendu du ${input.period.from} au ${input.period.to}`);
         return { text, verification: verify(text, [call]) };
       },
-      deposit: async (action: DepositAction) => {
+      deposit: async (action: DepositAction, ctx: UserContext) => {
         deposits.push(action);
+        await deposit(action, ctx);
       },
       stopSchedule: async () => {},
     };
@@ -299,7 +303,16 @@ describe("doublon de déclenchement : un seul rapport par période", () => {
       listId: "4",
       idempotencyKey: occurrenceOn(schedule, "2026-12-07").key,
     });
-    expect(h.fake.writeAttempts()).toBe(0);
+    // Un seul POST, sur la route déléguée de la carte « Compte rendu », clé de la période comprise.
+    expect(h.fake.writeAttempts()).toBe(1);
+    expect(h.fake.deposits).toEqual([
+      expect.objectContaining({
+        kind: "card",
+        userId: USERS.alice.id,
+        boardId: BOARD.site,
+        body: expect.objectContaining({ listId: "4", idempotencyKey: occurrenceOn(schedule, "2026-12-07").key }),
+      }),
+    ]);
   });
 
   it("le rattrapage après redémarrage ne double pas un rapport déjà déposé", async () => {
@@ -312,6 +325,15 @@ describe("doublon de déclenchement : un seul rapport par période", () => {
     });
     expect(plan.run).toBeNull();
     expect(h.deposits).toHaveLength(1);
+  });
+
+  it("même si le Pod perdait ses clés, Orqea ne crée pas de seconde carte (clé d'unicité transmise)", async () => {
+    const h = harness();
+    expect((await runScheduledReport(h.deps, { schedule, occurrenceDate: "2026-12-07" })).status).toBe("deposited");
+    h.state.clear(); // Redis vidé : le Pod redépose…
+    expect((await runScheduledReport(h.deps, { schedule, occurrenceDate: "2026-12-07" })).status).toBe("deposited");
+    expect(h.fake.writeAttempts()).toBe(2);
+    expect(h.fake.deposits).toHaveLength(1); // … mais Orqea reconnaît la clé de la période.
   });
 
   it("une échéance manquée est rattrapée une fois, et une seule", async () => {

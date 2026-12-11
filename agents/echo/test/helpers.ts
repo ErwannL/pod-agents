@@ -7,6 +7,7 @@ import { nullLogger, type AgentToolset, type Delegation, type ToolExecutionResul
 import { createUserContext, type UserContext } from "@pod/core/gateway";
 import { createDefaultRegistry, type ToolRegistry } from "@pod/tools";
 import echo from "../agent.ts";
+import { echoDepositToolset } from "../src/deferred.ts";
 import { recordOf, type ToolCallRecord } from "../src/records.ts";
 import { ECHO_TOOLS } from "../src/tools.ts";
 import { at, createFakeOrqea, type FakeOrqea, type FakeWorkspace } from "./fake-orqea.ts";
@@ -122,6 +123,11 @@ export function echoToolset(fake: FakeOrqea, registry: ToolRegistry = createDefa
   );
 }
 
+/** Outils de dépôt d'Écho V3 (`delegated`), contre ce faux Orqea. */
+export function depositToolset(fake: FakeOrqea): AgentToolset {
+  return echoDepositToolset({ orqea: fake.client(), links: fake.links, now: () => NOW });
+}
+
 export interface ToolCallOutcome {
   readonly result: ToolExecutionResult;
   readonly record: ToolCallRecord;
@@ -136,7 +142,7 @@ export async function callTool(
   options: { token?: string; fake?: FakeOrqea; workspace?: FakeWorkspace; context?: ContextOptions } = {},
 ): Promise<ToolCallOutcome> {
   const fake = options.fake ?? fakeFor(options.workspace);
-  const toolset = echoToolset(fake);
+  const toolset = name === "deposit_report_card" || name === "notify_author" ? depositToolset(fake) : echoToolset(fake);
   const call = { callId: `call_${name}`, name, input };
   const result = await toolset.execute(call, {
     ctx: contextFor(options.token ?? ALICE.token, options.context),

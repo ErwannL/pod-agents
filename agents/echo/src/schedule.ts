@@ -4,7 +4,8 @@
  * Ce module contient la logique propre à Écho, en fonctions pures, et un orchestrateur dont
  * toutes les dépendances sont injectées. Le déclencheur lui-même (horloge, file, appel
  * `POST /agents/echo/runs` par Orqea, verrou Redis) appartient à la passerelle du socle, dont
- * l'exécuteur différé (`DeferredRunner`) n'est encore qu'une interface.
+ * l'exécuteur différé (`DeferredRunner`) n'est encore qu'une interface. Les pièces qu'il branchera
+ * (rédaction par `runEcho`, dépôt par les outils `delegated` du registre) sont dans `deferred.ts`.
  *
  * Délégation (SEC-14) : c'est la passerelle qui obtient d'Orqea la délégation et son jeton, puis
  * construit le `UserContext` (déclencheur `schedule`, `ctx.delegation`). Orqea frappe et révoque
@@ -13,7 +14,9 @@
  *
  * Règles :
  * - pas de rapport sans délégation valide : agent `echo`, auteur du rapport, board, outils, et
- *   l'écriture de dépôt autorisée sans confirmation (`writesWithoutConfirmation` et `tools`) ;
+ *   les écritures de dépôt autorisées sans confirmation (`writesWithoutConfirmation` et `tools`) :
+ *   `notify_author` toujours (un rapport non vérifié est signalé à son auteur), plus
+ *   `deposit_report_card` pour un dépôt en carte ;
  * - une clé d'unicité par période : deux déclenchements de la même période → un seul rapport ;
  * - après une panne, seule la dernière échéance manquée est rattrapée, une fois ;
  * - le rapport est déposé dans Orqea (carte ou notification), jamais envoyé ailleurs ;
@@ -50,8 +53,8 @@ export interface ScheduledReport {
 }
 
 /**
- * Écritures de dépôt que la délégation doit autoriser sans confirmation : noms des futurs outils de
- * niveau `delegated` (le socle les exige dans `writesWithoutConfirmation` et dans `tools`).
+ * Outil de niveau `delegated` de chaque forme de dépôt (`packages/tools/src/deposit_report.ts`) ; le
+ * socle les exige dans `writesWithoutConfirmation` et dans `tools` de la délégation.
  */
 export const DEPOSIT_WRITES = { card: "deposit_report_card", notification: "notify_author" } as const;
 /** Outils qu'un rapport programmé utilise ; la délégation doit les couvrir. */
@@ -225,12 +228,21 @@ export const STOP_MESSAGES: Readonly<Record<StopReason, string>> = {
   delegation_mismatch: "La délégation ne correspond pas à ce rapport : il est arrêté.",
   board_not_delegated: "La délégation ne couvre plus ce board : ce rapport programmé est arrêté.",
   tools_not_delegated: "La délégation ne couvre plus la collecte d'activité : ce rapport programmé est arrêté.",
-  deposit_not_delegated: "La délégation n'autorise plus le dépôt du rapport : ce rapport programmé est arrêté.",
+  deposit_not_delegated: "La délégation n'autorise plus le dépôt du rapport ou l'avis à son auteur : ce rapport programmé est arrêté.",
   board_access_lost: "Vous n'avez plus accès à ce board : ce rapport programmé est arrêté.",
 };
 
+/** Écriture du dépôt nominal (carte ou notification). */
 export function requiredDepositWrite(schedule: ScheduledReport): string {
   return DEPOSIT_WRITES[schedule.delivery.kind];
+}
+
+/**
+ * Écritures que la délégation doit autoriser sans confirmation : celle du dépôt nominal, et toujours
+ * la notification à l'auteur, par laquelle un rapport non vérifié lui est signalé (`buildDeposit`).
+ */
+export function requiredDepositWrites(schedule: ScheduledReport): readonly string[] {
+  return [...new Set([requiredDepositWrite(schedule), DEPOSIT_WRITES.notification])];
 }
 
 /** La délégation active d'un contexte, ou null. */
@@ -265,10 +277,11 @@ export function checkPreconditions(input: {
   }
   if (!delegation.boardIds.includes(schedule.boardId)) return stop("board_not_delegated");
   if (!SCHEDULED_TOOLS.every((tool) => delegation.tools.includes(tool))) return stop("tools_not_delegated");
-  // Écriture sans clic (niveau `delegated` du socle) : dans `writesWithoutConfirmation` ET dans `tools`.
-  const deposit = requiredDepositWrite(schedule);
-  if (!delegation.writesWithoutConfirmation.includes(deposit) || !delegation.tools.includes(deposit)) {
-    return stop("deposit_not_delegated");
+  // Écritures sans clic (niveau `delegated` du socle) : dans `writesWithoutConfirmation` ET dans `tools`.
+  for (const deposit of requiredDepositWrites(schedule)) {
+    if (!delegation.writesWithoutConfirmation.includes(deposit) || !delegation.tools.includes(deposit)) {
+      return stop("deposit_not_delegated");
+    }
   }
   // Une session refusée par Orqea en lisant le board : la délégation a été révoquée.
   if (boardAccess === "unauthorized") return stop("delegation_revoked");
@@ -399,13 +412,14 @@ export interface ScheduledRunDeps {
   loadDelegation(delegationId: string): Promise<DelegationLookup>;
   /** Le board est-il encore lisible par l'auteur ? (`probeBoardAccess`, avec le contexte délégué). */
   checkBoardAccess(schedule: ScheduledReport, ctx: UserContext): Promise<BoardAccess>;
-  /** Rédaction : `runEcho` (déclencheur `schedule`), vérification et réécriture comprises. */
+  /** Rédaction : `runEcho` (déclencheur `schedule`), vérification et réécriture comprises (`deferred.ts`). */
   generate(input: {
     readonly schedule: ScheduledReport;
     readonly period: Period;
     readonly ctx: UserContext;
   }): Promise<{ readonly text: string; readonly verification: VerificationResult }>;
-  deposit(action: DepositAction): Promise<void>;
+  /** Dépôt par les outils `delegated` du registre, sous le contexte délégué (`deferred.ts`). */
+  deposit(action: DepositAction, ctx: UserContext): Promise<void>;
   stopSchedule(scheduleId: string, reason: StopReason, message: string): Promise<void>;
 }
 
@@ -443,7 +457,7 @@ export async function runScheduledReport(
     const { text, verification } = await deps.generate({ schedule, period, ctx: lookup.ctx });
     const action = buildDeposit({ schedule, period, key, text, verification });
     assertDepositInsideOrqea(action, schedule);
-    await deps.deposit(action);
+    await deps.deposit(action, lookup.ctx);
     await deps.store.complete(key);
     return verification.ok ? { status: "deposited", key, action } : { status: "withheld", key, action };
   } catch (error) {

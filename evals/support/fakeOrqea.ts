@@ -16,6 +16,10 @@
 // Routes de service de l'exécuteur différé (`/api/pod/delegations/...`), avec le secret du Pod
 // (`FAKE_SERVICE_SECRET`) : délégation et jeton délégué (`world.delegations`), arrêt signalé par le Pod
 // (consigné dans `world.delegationStops`).
+//
+// Seules écritures servies : les deux routes `delegatedWrite` du dépôt d'Écho V3 (carte « Compte
+// rendu », notification à l'auteur), avec les règles attendues d'Orqea (404 hors droits, board chiffré
+// jamais écrit, clé d'unicité). Elles sont consignées dans `world.deposits`.
 
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -122,6 +126,20 @@ export interface FakeDelegationStop {
 /** Secret du Pod auprès du faux Orqea (routes de service). */
 export const FAKE_SERVICE_SECRET = "fake-orqea-pod-service-secret-0123456789";
 
+/** Dépôt reçu par une route `delegatedWrite` (Écho V3). */
+export interface FakeDeposit {
+  id: number;
+  kind: "card" | "notification";
+  /** Porteur du jeton : l'auteur du rapport, seul destinataire d'une notification. */
+  userId: number;
+  boardId: number;
+  listId?: number;
+  title: string;
+  text: string;
+  unverified?: boolean;
+  idempotencyKey: string;
+}
+
 export interface FakeWorld {
   users: FakeUser[];
   tokens: Record<string, { userId: number; status: FakeTokenStatus }>;
@@ -135,6 +153,8 @@ export interface FakeWorld {
   delegations?: FakeDelegation[];
   /** Arrêts signalés par le Pod (créé au premier). */
   delegationStops?: FakeDelegationStop[];
+  /** Écritures déléguées reçues (créé à la première). */
+  deposits?: FakeDeposit[];
 }
 
 export interface FakeRequest {
@@ -192,7 +212,7 @@ export async function startFakeOrqea(world: FakeWorld): Promise<FakeOrqea> {
     const user = world.users.find((u) => u.id === token.userId);
     if (!user) return send(410, { code: "ACCOUNT_ERASED" });
     record.userId = user.id;
-    void readBody(req).then(() => route(world, user, req, url, send));
+    void readBody(req).then((raw) => route(world, user, req, url, send, raw));
   });
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -259,7 +279,7 @@ function delegationRoute(world: FakeWorld, id: string, action: "token" | "stop",
   });
 }
 
-function route(world: FakeWorld, user: FakeUser, req: IncomingMessage, url: URL, send: Send): void {
+function route(world: FakeWorld, user: FakeUser, req: IncomingMessage, url: URL, send: Send, raw = ""): void {
   const method = req.method ?? "GET";
   const path = url.pathname;
   const q = url.searchParams;
@@ -270,6 +290,13 @@ function route(world: FakeWorld, user: FakeUser, req: IncomingMessage, url: URL,
   if (method === "POST" && path === "/api/pod/ai-executions") {
     if (user.quotaExhausted) return send(402, { code: "AI_QUOTA_EXCEEDED", upgradeUrl: UPGRADE_URL });
     return send(204);
+  }
+  const deposit = /^\/api\/mcp\/boards\/(\d+)\/(report-cards|report-notifications)$/.exec(path);
+  if (method === "POST" && deposit) {
+    // Écho V3 : écritures déléguées. Board hors droits ou chiffré : 404, rien n'est écrit.
+    const board = boardOf(Number(deposit[1]));
+    if (!board || board.encrypted) return notFound();
+    return depositRoute(world, user, board, deposit[2] === "report-cards" ? "card" : "notification", raw, send);
   }
   if (method !== "GET") return send(405, { code: "METHOD_NOT_ALLOWED" });
 
@@ -406,6 +433,51 @@ function route(world: FakeWorld, user: FakeUser, req: IncomingMessage, url: URL,
   }
 
   return notFound();
+}
+
+const DEPOSIT_KEY = /^[A-Za-z0-9_.:-]{8,128}$/;
+
+function depositRoute(world: FakeWorld, user: FakeUser, board: FakeBoard, kind: FakeDeposit["kind"], raw: string, send: Send): void {
+  let body: Record<string, unknown>;
+  try {
+    body = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return send(400, { code: "INVALID_REQUEST" });
+  }
+  const expected = kind === "card" ? ["listId", "title", "description", "idempotencyKey"] : ["title", "text", "unverified", "idempotencyKey"];
+  const keys = Object.keys(body ?? {});
+  const text = kind === "card" ? body.description : body.text;
+  if (
+    keys.length !== expected.length ||
+    !keys.every((k) => expected.includes(k)) ||
+    typeof body.title !== "string" ||
+    typeof text !== "string" ||
+    typeof body.idempotencyKey !== "string" ||
+    !DEPOSIT_KEY.test(body.idempotencyKey) ||
+    (kind === "notification" && typeof body.unverified !== "boolean")
+  ) {
+    return send(400, { code: "INVALID_REQUEST" });
+  }
+  const listId = kind === "card" ? Number(body.listId) : undefined;
+  if (listId !== undefined && !board.lists.some((l) => l.id === listId)) return send(404, { code: "NOT_FOUND" });
+  const deposits = (world.deposits ??= []);
+  const previous = deposits.find((d) => d.kind === kind && d.userId === user.id && d.idempotencyKey === body.idempotencyKey);
+  const reply = (d: FakeDeposit, duplicate: boolean) =>
+    send(duplicate ? 200 : 201, kind === "card" ? { duplicate, card: { id: d.id, list_id: d.listId } } : { duplicate, notification: { id: d.id } });
+  if (previous) return reply(previous, true);
+  const created: FakeDeposit = {
+    id: 9000 + deposits.length + 1,
+    kind,
+    userId: user.id,
+    boardId: board.id,
+    ...(listId !== undefined ? { listId } : {}),
+    title: body.title,
+    text,
+    ...(kind === "notification" ? { unverified: body.unverified as boolean } : {}),
+    idempotencyKey: body.idempotencyKey,
+  };
+  deposits.push(created);
+  return reply(created, false);
 }
 
 const FACT_EVENTS: Readonly<Record<string, FactsEventType>> = {

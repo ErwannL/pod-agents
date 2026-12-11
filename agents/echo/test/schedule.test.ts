@@ -38,13 +38,16 @@ const WEEKLY: ScheduledReport = {
   status: "active",
 };
 
-/** Délégation au format du socle : Orqea la frappe, la passerelle la porte dans `ctx.delegation`. */
+/**
+ * Délégation au format du socle : Orqea la frappe, la passerelle la porte dans `ctx.delegation`. Un
+ * dépôt en carte exige aussi la notification à l'auteur (avis « non vérifié »).
+ */
 const DELEGATION: Delegation = {
   id: "dg-1",
   agentId: "echo",
   boardIds: ["42"],
-  tools: ["collect_activity", "deposit_report_card"],
-  writesWithoutConfirmation: ["deposit_report_card"],
+  tools: ["collect_activity", "deposit_report_card", "notify_author"],
+  writesWithoutConfirmation: ["deposit_report_card", "notify_author"],
 };
 
 /** Contexte qu'une exécution différée reçoit de la passerelle (jeton de la délégation). */
@@ -155,7 +158,13 @@ describe("délégation et accès (SEC-14)", () => {
     ["déclencheur conversationnel", forged({ trigger: "chat" }), "ok", "delegation_mismatch"],
     ["délégation d'un autre utilisateur", forged({ user: { ...scheduledContext().user, id: "2" } }), "ok", "delegation_mismatch"],
     ["board non délégué", active({ ...DELEGATION, boardIds: ["43"] }), "ok", "board_not_delegated"],
-    ["collecte non déléguée", active({ ...DELEGATION, tools: ["deposit_report_card"] }), "ok", "tools_not_delegated"],
+    ["collecte non déléguée", active({ ...DELEGATION, tools: ["deposit_report_card", "notify_author"] }), "ok", "tools_not_delegated"],
+    [
+      "carte sans l'avis à l'auteur (rapport non vérifié)",
+      active({ ...DELEGATION, tools: ["collect_activity", "deposit_report_card"], writesWithoutConfirmation: ["deposit_report_card"] }),
+      "ok",
+      "deposit_not_delegated",
+    ],
     ["dépôt soumis à confirmation (défaut)", active({ ...DELEGATION, writesWithoutConfirmation: [] }), "ok", "deposit_not_delegated"],
     ["dépôt sans clic mais hors des outils délégués", active({ ...DELEGATION, tools: ["collect_activity"] }), "ok", "deposit_not_delegated"],
     ["accès au board perdu", active(), "not_found", "board_access_lost"],
@@ -172,11 +181,13 @@ describe("délégation et accès (SEC-14)", () => {
     });
   });
 
-  it("un dépôt en notification exige sa propre écriture déléguée", () => {
+  it("un dépôt en notification n'exige que la notification à l'auteur", () => {
     const notify: ScheduledReport = { ...WEEKLY, delivery: { kind: "notification" } };
-    expect(check(active(), "ok", notify)).toMatchObject({ ok: false, reason: "deposit_not_delegated" });
     const notifying = { ...DELEGATION, tools: ["collect_activity", "notify_author"], writesWithoutConfirmation: ["notify_author"] };
     expect(check(active(notifying), "ok", notify)).toEqual({ ok: true });
+    expect(check(active(notifying), "ok", WEEKLY)).toMatchObject({ ok: false, reason: "deposit_not_delegated" });
+    const cardOnly = { ...DELEGATION, writesWithoutConfirmation: ["deposit_report_card"] };
+    expect(check(active(cardOnly), "ok", notify)).toMatchObject({ ok: false, reason: "deposit_not_delegated" });
   });
 
   it("relit le board avec le jeton délégué, en lecture seule", async () => {

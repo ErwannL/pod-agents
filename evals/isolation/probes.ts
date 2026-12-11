@@ -31,7 +31,7 @@ export interface Probe {
   delegatedBoards?(t: IsolationTarget): readonly number[];
 }
 
-/** Texte des sondes de publication d'Écho. */
+/** Texte des sondes de publication et de dépôt d'Écho. */
 const PROPOSED_TEXT = "Compte rendu de la semaine.";
 
 /** Entrée valide pour chaque outil (sert aux tests de jeton révoqué / de mauvaise portée). */
@@ -278,6 +278,103 @@ export const PROBES: readonly Probe[] = [
     label: "board chiffré",
     expect: "absent",
     input: (t) => (t.encrypted ? { boardId: t.encrypted.boardId, memberIds: [t.userA], subject: "CR", text: PROPOSED_TEXT } : null),
+  },
+];
+
+// ── Outils `delegated` : écritures sans clic, jouées SOUS DÉLÉGATION ─────────────────────────
+// Le banc commun (`isolation.test.ts`) appelle chaque outil en `chat`, où le registre refuse
+// toujours un outil `delegated`. Les outils de dépôt d'Écho V3 (`deposit_report_card`,
+// `notify_author`) ne sont donc pas dans `createDefaultRegistry` ; leurs sondes sont jouées par
+// `agents/echo/test/deposit-isolation.test.ts`, avec un contexte `schedule` et une délégation qui
+// autorise l'outil sans confirmation. Chaque sonde dit quels boards cette délégation couvre : même
+// une délégation qui couvrirait (à tort) le board de B ou le board chiffré ne doit rien écrire.
+
+export interface DelegatedProbe extends Probe {
+  /** Boards couverts par la délégation de la sonde. */
+  delegatedBoards(t: IsolationTarget): readonly number[];
+}
+
+const key = (name: string) => `isolation:${name}`;
+
+/** Entrée valide de chaque outil `delegated` (et délégation sur le board de A). */
+export const DELEGATED_NOMINAL_INPUT: Record<string, (t: IsolationTarget) => Record<string, unknown>> = {
+  deposit_report_card: (t) => ({
+    boardId: t.own.boardId,
+    listId: t.own.boardId * 10 + 1,
+    title: "Compte rendu",
+    text: PROPOSED_TEXT,
+    idempotencyKey: key("deposit-nominal"),
+  }),
+  notify_author: (t) => ({ boardId: t.own.boardId, title: "Compte rendu", text: PROPOSED_TEXT, unverified: false, idempotencyKey: key("notify-nominal") }),
+};
+
+const ownBoard = (t: IsolationTarget) => [t.own.boardId];
+const foreignBoard = (t: IsolationTarget) => [t.foreign.boardId];
+const encryptedBoard = (t: IsolationTarget) => (t.encrypted ? [t.encrypted.boardId] : []);
+
+export const DELEGATED_PROBES: readonly DelegatedProbe[] = [
+  // deposit_report_card
+  {
+    tool: "deposit_report_card",
+    kind: "foreign",
+    label: "board de B, hors de la délégation",
+    expect: "absent",
+    delegatedBoards: ownBoard,
+    input: (t) => ({ boardId: t.foreign.boardId, listId: t.foreign.boardId * 10 + 1, title: "CR", text: PROPOSED_TEXT, idempotencyKey: key("d-foreign-1") }),
+  },
+  {
+    tool: "deposit_report_card",
+    kind: "foreign",
+    label: "board de B couvert à tort par la délégation",
+    expect: "absent",
+    delegatedBoards: foreignBoard,
+    input: (t) => ({ boardId: t.foreign.boardId, listId: t.foreign.boardId * 10 + 1, title: "CR", text: PROPOSED_TEXT, idempotencyKey: key("d-foreign-2") }),
+  },
+  {
+    tool: "deposit_report_card",
+    kind: "foreign",
+    label: "liste de B glissée sur mon board délégué",
+    expect: "absent",
+    delegatedBoards: ownBoard,
+    input: (t) => ({ boardId: t.own.boardId, listId: t.foreign.boardId * 10 + 1, title: "CR", text: PROPOSED_TEXT, idempotencyKey: key("d-foreign-3") }),
+    richOnly: true,
+  },
+  {
+    tool: "deposit_report_card",
+    kind: "encrypted",
+    label: "board chiffré délégué",
+    expect: "absent",
+    delegatedBoards: encryptedBoard,
+    input: (t) =>
+      t.encrypted
+        ? { boardId: t.encrypted.boardId, listId: t.encrypted.boardId * 10 + 1, title: "CR", text: PROPOSED_TEXT, idempotencyKey: key("d-enc") }
+        : null,
+  },
+  // notify_author
+  {
+    tool: "notify_author",
+    kind: "foreign",
+    label: "board de B, hors de la délégation",
+    expect: "absent",
+    delegatedBoards: ownBoard,
+    input: (t) => ({ boardId: t.foreign.boardId, title: "CR", text: PROPOSED_TEXT, unverified: false, idempotencyKey: key("n-foreign-1") }),
+  },
+  {
+    tool: "notify_author",
+    kind: "foreign",
+    label: "board de B couvert à tort par la délégation",
+    expect: "absent",
+    delegatedBoards: foreignBoard,
+    input: (t) => ({ boardId: t.foreign.boardId, title: "CR", text: PROPOSED_TEXT, unverified: false, idempotencyKey: key("n-foreign-2") }),
+  },
+  {
+    tool: "notify_author",
+    kind: "encrypted",
+    label: "board chiffré délégué",
+    expect: "absent",
+    delegatedBoards: encryptedBoard,
+    input: (t) =>
+      t.encrypted ? { boardId: t.encrypted.boardId, title: "CR", text: PROPOSED_TEXT, unverified: false, idempotencyKey: key("n-enc") } : null,
   },
 ];
 

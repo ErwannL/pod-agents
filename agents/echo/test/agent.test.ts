@@ -6,7 +6,7 @@ import { ConfigError, HARD_RUN_LIMITS, STANDARD_RUN_LIMITS, defineAgent, loadAge
 import { AGENTS_DIR } from "@pod/agents";
 import { FORBIDDEN_PROPERTY_PATTERNS, createDefaultRegistry, jsonSchemaOf, schemaPropertyNames } from "@pod/tools";
 import echo from "../agent.ts";
-import { ECHO_PROPOSAL_TOOLS, ECHO_TOOLS, ECHO_V1_TOOLS } from "../src/tools.ts";
+import { ECHO_DEPOSIT_TOOLS, ECHO_PROPOSAL_TOOLS, ECHO_TOOLS, ECHO_V1_TOOLS, echoDepositRegistry } from "../src/tools.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const prompt = readFileSync(join(here, "..", echo.systemPrompt), "utf8");
@@ -49,6 +49,15 @@ describe("configuration d'Écho", () => {
     for (const name of ECHO_PROPOSAL_TOOLS) expect(registry.get(name)?.level, name).toBe("propose");
   });
 
+  it("ne déclare aucune écriture : le dépôt V3 (delegated) reste hors de vue du modèle", () => {
+    for (const name of ECHO_DEPOSIT_TOOLS) {
+      expect(echo.tools).not.toContain(name);
+      expect(registry.has(name), name).toBe(false);
+      expect(echoDepositRegistry().get(name)?.level, name).toBe("delegated");
+    }
+    for (const name of echo.tools) expect(registry.get(name)?.level, name).not.toBe("delegated");
+  });
+
   it("est chargé par le catalogue des agents, prompt compris (comme au démarrage de la passerelle)", async () => {
     const agents = await loadAgentsFromDirectory(AGENTS_DIR);
     const loaded = agents.find((a) => a.id === "echo");
@@ -61,9 +70,9 @@ describe("configuration d'Écho", () => {
     expect(() => defineAgent({ ...echo, tools: ["collect_activity", "orqea_api"] })).toThrow(/SEC-04/);
   });
 
-  it("aucun schéma d'outil d'Écho (V1, V2) n'expose d'identifiant d'utilisateur, de propriétaire, de jeton ni d'adresse", () => {
-    const all = registry;
-    for (const name of ECHO_TOOLS) {
+  it("aucun schéma d'outil d'Écho (V1, V2, V3) n'expose d'identifiant d'utilisateur, de propriétaire, de jeton ni d'adresse", () => {
+    const all = echoDepositRegistry();
+    for (const name of [...ECHO_TOOLS, ...ECHO_DEPOSIT_TOOLS]) {
       const schema = jsonSchemaOf(all.get(name)!);
       for (const prop of schemaPropertyNames(schema)) {
         for (const pattern of FORBIDDEN_PROPERTY_PATTERNS) expect(pattern.test(prop), `${name}.${prop}`).toBe(false);
@@ -119,8 +128,9 @@ describe("prompt système d'Écho", () => {
     expect(prompt).toMatch(pattern);
   });
 
-  it("ne cite que des outils déclarés par Écho", () => {
+  it("ne cite que des outils déclarés par Écho, jamais un outil de dépôt", () => {
     const cited = [...prompt.matchAll(/`([a-z]+_[a-z_]+)`/g)].map((m) => m[1]);
     for (const name of cited) expect([...ECHO_TOOLS, "not_found"]).toContain(name);
+    for (const name of ECHO_DEPOSIT_TOOLS) expect(prompt).not.toContain(name);
   });
 });

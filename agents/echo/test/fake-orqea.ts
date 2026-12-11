@@ -9,7 +9,9 @@
  * Règles reproduites : jeton obligatoire (401 sinon, `TOKEN_REVOKED` pour un jeton révoqué),
  * board hors droits = 404 identique à un board inexistant, boards chiffrés jamais lus mais
  * comptés, aucun texte libre d'activité, plafond de 300 faits puis regroupement par liste.
- * Aucune écriture n'est acceptée : tout POST est refusé (405) et compté.
+ * Seules écritures acceptées : les deux routes `delegatedWrite` du dépôt V3 (carte « Compte rendu »,
+ * notification à l'auteur), consignées dans `deposits`, avec leur clé d'unicité. Tout autre POST
+ * est refusé (405). Chaque écriture est comptée (`writeAttempts`).
  */
 
 import { OrqeaClient, createLinkPolicy, type LinkPolicy } from "@pod/core";
@@ -90,11 +92,23 @@ export interface FakeCall {
   readonly status: number;
 }
 
+/** Dépôt reçu par une route `delegatedWrite` (Écho V3). */
+export interface FakeDeposit {
+  readonly id: string;
+  readonly kind: "card" | "notification";
+  /** Porteur du jeton : l'auteur du rapport, seul destinataire d'une notification. */
+  readonly userId: string;
+  readonly boardId: string;
+  readonly body: Readonly<Record<string, unknown>>;
+}
+
 export interface FakeOrqea {
   readonly publicOrigin: string;
   readonly calls: FakeCall[];
-  /** Nombre d'appels d'écriture reçus (doit rester à 0 : le Pod n'écrit jamais). */
+  /** Nombre d'appels d'écriture reçus (0 en conversation : le Pod n'y écrit jamais). */
   writeAttempts(): number;
+  /** Dépôts du rapport programmé acceptés (sans les doublons de clé). */
+  readonly deposits: FakeDeposit[];
   /** Implémentation de `fetch` pour `OrqeaClient`. */
   readonly fetch: typeof fetch;
   /** Client du socle branché sur ce faux serveur. */
@@ -242,10 +256,42 @@ export function createFakeOrqea(
     },
   ];
 
-  function serve(method: string, url: URL, token: string | null): RouteResponse & { userId: string | null } {
+  const deposits: FakeDeposit[] = [];
+  const DEPOSIT_FIELDS = {
+    card: ["listId", "title", "description", "idempotencyKey"],
+    notification: ["title", "text", "unverified", "idempotencyKey"],
+  } as const;
+
+  /** Routes `delegatedWrite` d'Écho V3 : 404 hors droits, board chiffré jamais écrit, clé d'unicité. */
+  function deposit(user: FakeUser, kind: FakeDeposit["kind"], boardId: string, raw: string | null): RouteResponse {
+    const board = accessibleBoard(user, boardId);
+    if (!board || board.encrypted) return NOT_FOUND();
+    let body: Record<string, unknown>;
+    try {
+      body = JSON.parse(raw ?? "") as Record<string, unknown>;
+    } catch {
+      return json(400, { code: "INVALID_REQUEST" });
+    }
+    const keys = Object.keys(body).sort();
+    if (keys.join(",") !== [...DEPOSIT_FIELDS[kind]].sort().join(",")) return json(400, { code: "INVALID_REQUEST" });
+    if (kind === "card" && !board.lists.some((l) => l.id === body["listId"])) return NOT_FOUND();
+    const previous = deposits.find((d) => d.kind === kind && d.userId === user.id && d.body["idempotencyKey"] === body["idempotencyKey"]);
+    const reply = (d: FakeDeposit, duplicate: boolean) =>
+      json(duplicate ? 200 : 201, kind === "card" ? { duplicate, card: { id: Number(d.id) } } : { duplicate, notification: { id: Number(d.id) } });
+    if (previous) return reply(previous, true);
+    const created: FakeDeposit = { id: String(9000 + deposits.length + 1), kind, userId: user.id, boardId, body };
+    deposits.push(created);
+    return reply(created, false);
+  }
+
+  function serve(method: string, url: URL, token: string | null, body: string | null): RouteResponse & { userId: string | null } {
     const user = token === null ? undefined : workspace.users.find((u) => u.token === token);
     if (!user) return { ...json(401, { code: "UNAUTHORIZED" }), userId: null };
     if (user.revoked) return { ...json(401, { code: "TOKEN_REVOKED" }), userId: user.id };
+    const write = /^\/api\/mcp\/boards\/([1-9][0-9]*)\/(report-cards|report-notifications)$/.exec(url.pathname);
+    if (method === "POST" && write) {
+      return { ...deposit(user, write[2] === "report-cards" ? "card" : "notification", write[1] ?? "", body), userId: user.id };
+    }
     if (method !== "GET") return { ...json(405, { code: "METHOD_NOT_ALLOWED" }), userId: user.id };
     const query = Object.fromEntries(url.searchParams.entries());
     for (const route of routes) {
@@ -260,7 +306,7 @@ export function createFakeOrqea(
     const method = (init?.method ?? "GET").toUpperCase();
     const headers = new Headers(init?.headers);
     const token = /^Bearer (.+)$/.exec(headers.get("authorization") ?? "")?.[1] ?? null;
-    const response = serve(method, url, token);
+    const response = serve(method, url, token, typeof init?.body === "string" ? init.body : null);
     calls.push({
       method,
       path: url.pathname,
@@ -276,6 +322,7 @@ export function createFakeOrqea(
     publicOrigin: origin,
     calls,
     writeAttempts: () => calls.filter((c) => c.method !== "GET").length,
+    deposits,
     fetch: fakeFetch,
     client: () => new OrqeaClient({ baseUrl: FAKE_API_URL, fetch: fakeFetch, timeoutMs: 5_000 }),
     links,
