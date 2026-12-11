@@ -9,13 +9,13 @@
  *     cible précise est refusée ; les règles existantes qu'elle « toucherait » sont signalées
  *     (elles ne se déclencheront pas, Orqea ne chaîne pas les règles).
  */
-import type { CardState, LabelInfo, ListInfo, MemberInfo, PriorityInfo } from "../board-data.js";
-import type { ValidationIssue } from "../ports.js";
-import { toBulkOperation } from "../plan/compile.js";
-import { changeSchema, schemaIssues } from "../plan/schema.js";
-import type { BulkOperation } from "../plan/types.js";
-import { makeChangeChecker } from "../plan/validate.js";
-import { SUPPORTED_KINDS, modelFieldName, type FieldSpec, type RulesCatalog } from "./catalog.js";
+import type { CardState, LabelInfo, ListInfo, MemberInfo, PriorityInfo } from "../board-data.ts";
+import type { ValidationIssue } from "../ports.ts";
+import { toBulkOperation } from "../plan/compile.ts";
+import { changeSchema, schemaIssues } from "../plan/schema.ts";
+import type { BulkOperation } from "../plan/types.ts";
+import { makeChangeChecker } from "../plan/validate.ts";
+import { SUPPORTED_KINDS, modelFieldName, type FieldSpec, type RulesCatalog } from "./catalog.ts";
 
 export interface RuleInput {
   readonly boardId: number;

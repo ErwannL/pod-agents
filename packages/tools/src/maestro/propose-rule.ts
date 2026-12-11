@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { failure, failureFromError, isFailure, loadSnapshot, openBoard } from "./board-data.js";
-import { defineMaestroTool, OrqeaHttpError, type MaestroToolContext, type ProposeOutcome, type ToolFailure } from "./ports.js";
-import { MAESTRO_AGENT_HEADER, MAESTRO_PROPOSAL_HEADER } from "./plan/proposal.js";
-import { describeCatalog, parseCatalog, type RulesCatalog } from "./rules/catalog.js";
-import { RULES_CATALOG_SNAPSHOT } from "./rules/catalog-snapshot.js";
-import { parseRules, validateRule, type RuleBody, type RuleWarning } from "./rules/validate.js";
-import { ROUTES, WRITE_ROUTES } from "./routes.js";
+import { failure, failureFromError, isFailure, loadSnapshot, openBoard } from "./board-data.ts";
+import { defineMaestroTool, OrqeaHttpError, type MaestroToolContext, type ProposeOutcome, type ToolFailure } from "./ports.ts";
+import { MAESTRO_AGENT_HEADER, MAESTRO_PROPOSAL_HEADER } from "./plan/proposal.ts";
+import { describeCatalog, parseCatalog, type RulesCatalog } from "./rules/catalog.ts";
+import { RULES_CATALOG_SNAPSHOT } from "./rules/catalog-snapshot.ts";
+import { parseRules, validateRule, type RuleBody, type RuleWarning } from "./rules/validate.ts";
+import { ROUTES, WRITE_ROUTES } from "./routes.ts";
 
 const fieldValue = z.union([z.number(), z.string(), z.boolean(), z.array(z.number())]);
 const item = () => z.object({ type: z.string().min(1).max(60) }).catchall(fieldValue);

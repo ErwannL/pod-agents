@@ -9,7 +9,7 @@
  * Les écritures (`POST /api/cards`, `/api/lists`, `/api/cards/bulk`, `PUT /api/cards/:id`) ne
  * servent qu'au faux exécuteur des tests (le rôle du front) : jamais aux outils.
  */
-import { RULES_CATALOG_SNAPSHOT } from "../../../../packages/tools/src/maestro/rules/catalog-snapshot.js";
+import { RULES_CATALOG_SNAPSHOT } from "../../../../packages/tools/src/maestro/rules/catalog-snapshot.ts";
 
 export interface FakeUser {
   id: number;
@@ -87,11 +87,12 @@ export interface FakeOptions {
 
 type Json = Record<string, unknown>;
 class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    readonly payload: Json,
-  ) {
+  readonly status: number;
+  readonly payload: Json;
+  constructor(status: number, payload: Json) {
     super(String(status));
+    this.status = status;
+    this.payload = payload;
   }
 }
 

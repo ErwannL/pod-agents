@@ -5,7 +5,7 @@
  *
  * Aucune requête n'est envoyée ici : le Pod n'exécute jamais un plan.
  */
-import type { BulkOperation, CompiledStep, IdOrRef } from "./types.js";
+import type { BulkOperation, CompiledStep, IdOrRef } from "./types.ts";
 
 export interface ResolvedRequest {
   readonly method: "POST" | "PUT";
@@ -14,8 +14,10 @@ export interface ResolvedRequest {
 }
 
 export class UnresolvedRefError extends Error {
-  constructor(readonly ref: string) {
+  readonly ref: string;
+  constructor(ref: string) {
     super(`Référence non résolue : ${ref}`);
+    this.ref = ref;
     this.name = "UnresolvedRefError";
   }
 }

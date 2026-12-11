@@ -10,8 +10,8 @@ import {
   resolveStep,
   type CompiledStep,
   type RefMap,
-} from "../../../../packages/tools/src/maestro/index.js";
-import { BASE_URL } from "./harness.js";
+} from "../../../../packages/tools/src/maestro/index.ts";
+import { BASE_URL } from "./harness.ts";
 
 export interface ExecutionReport {
   readonly applied: number;

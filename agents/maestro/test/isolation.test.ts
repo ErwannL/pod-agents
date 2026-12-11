@@ -4,8 +4,8 @@
  * rejeté) et ne laisse passer aucune donnée de B. Idem pour un board chiffré et un jeton révoqué.
  */
 import { describe, expect, it } from "vitest";
-import { maestroTools } from "../src/socle.js";
-import { callTool, forModel, seedTwoUsers } from "./support/harness.js";
+import { maestroTools } from "../src/socle.ts";
+import { callTool, forModel, seedTwoUsers } from "./support/harness.ts";
 
 /** Toutes les chaînes que B possède et qu'Alice ne doit jamais voir. */
 function secretsOfB(seed: ReturnType<typeof seedTwoUsers>): string[] {
@@ -135,9 +135,9 @@ describe("cloisonnement des outils Maestro", () => {
       const res = await orig(input, init);
       return res.status === 404 ? new Response(JSON.stringify({ message: "Forbidden" }), { status: 403 }) : res;
     };
-    const { createOrqeaReader } = await import("../src/socle.js");
+    const { createOrqeaReader } = await import("../src/socle.ts");
     const tool = maestroTools.get("list_members")!;
-    const out = await tool.handler({ boardId: seed.boardB.board.id }, { user: {} as never, orqea: createOrqeaReader({ baseUrl: "http://orqea.test", token: seed.tokens.alice, fetch: forbidding }) });
+    const out = await tool.handler({ boardId: seed.boardB.board.id }, { orqea: createOrqeaReader({ baseUrl: "http://orqea.test", token: seed.tokens.alice, fetch: forbidding }) });
     expect(out.forModel).toMatchObject({ ok: false, error: "not_found" });
     expect(JSON.stringify(out.forModel)).not.toMatch(/forbidden/i);
   });

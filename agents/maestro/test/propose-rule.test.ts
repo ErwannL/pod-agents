@@ -1,8 +1,8 @@
 /** propose_rule : catalogue, propriétaire, destinataires par id, garde-fous #407. */
 import { describe, expect, it } from "vitest";
-import type { RuleProposal } from "../../../packages/tools/src/maestro/index.js";
-import { fires } from "../../../packages/tools/src/maestro/rules/validate.js";
-import { callTool, forModel, seedTwoUsers } from "./support/harness.js";
+import type { RuleProposal } from "../../../packages/tools/src/maestro/index.ts";
+import { fires } from "../../../packages/tools/src/maestro/rules/validate.ts";
+import { callTool, forModel, seedTwoUsers } from "./support/harness.ts";
 
 type Seed = ReturnType<typeof seedTwoUsers>;
 

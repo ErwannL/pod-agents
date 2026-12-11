@@ -1,17 +1,52 @@
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_RUN_LIMITS, isAgentDefinition, loadAgent } from "@pod/core";
+import { ToolRegistry, createDefaultRegistry, defineTool } from "@pod/tools";
+import { z } from "zod";
 import { describe, expect, it } from "vitest";
-import agent from "../agent.js";
-import { SHARED_READ_TOOLS } from "../../../packages/tools/src/maestro/index.js";
-import { defineAgent, maestroTools } from "../src/socle.js";
+import agent from "../agent.ts";
+import { SHARED_READ_TOOLS } from "../../../packages/tools/src/maestro/index.ts";
+import { maestroTools } from "../src/socle.ts";
 
-const prompt = readFileSync(fileURLToPath(new URL(`../${agent.systemPrompt}`, import.meta.url)), "utf8");
+const agentDir = fileURLToPath(new URL("..", import.meta.url));
+const loaded = await loadAgent(agent, agentDir);
+const prompt = loaded.systemPromptText;
 
 describe("déclaration de Maestro", () => {
-  it("suit le cahier : id, nom, modèle, itérations, déclencheur", () => {
-    expect(agent).toMatchObject({ id: "maestro", name: "Maestro", model: "auto", maxIterations: 10, triggers: ["chat"] });
+  it("est déclaré avec le vrai defineAgent du socle et suit le cahier", () => {
+    expect(isAgentDefinition(agent)).toBe(true);
+    expect(agent).toMatchObject({ id: "maestro", name: "Maestro", model: "auto", maxIterations: 10, triggers: ["chat"], effort: "high" });
     expect(agent.recommendedModel).toBe("claude-opus-5-5");
-    expect(agent.billing).toEqual({ quota: "plan_ai", requiresPaidPlan: false });
+    // Question ouverte « gratuit ou payant » : par défaut, tous les plans (quota IA du plan).
+    expect(agent.plans).toBeUndefined();
+    // SEC-16 : plafonds relevés pour un plan complet, mais bornés.
+    expect(agent.limits.maxIterations).toBe(10);
+    expect(agent.limits.maxDurationMs).toBeGreaterThan(DEFAULT_RUN_LIMITS.maxDurationMs);
+    expect(agent.limits.maxDurationMs).toBeLessThanOrEqual(300_000);
+    expect(agent.limits.maxTotalTokens).toBeLessThanOrEqual(300_000);
+  });
+
+  it("les outils partagés cités existent dans le registre du socle", () => {
+    const shared = createDefaultRegistry();
+    for (const t of SHARED_READ_TOOLS) expect(shared.has(t), t).toBe(true);
+    for (const t of maestroTools.keys()) expect(shared.has(t), `${t} n'est pas encore enregistré au socle`).toBe(false);
+  });
+
+  it("les outils Maestro respectent les règles du registre du socle (nom, niveau, objet strict, schéma sûr)", () => {
+    const registry = new ToolRegistry();
+    for (const t of maestroTools.values()) {
+      expect(t.schema).toBeInstanceOf(z.ZodObject);
+      registry.register(
+        defineTool({
+          name: t.name,
+          description: t.description,
+          level: t.level,
+          input: t.schema as z.ZodObject,
+          activity: t.activity,
+          handler: () => Promise.reject(new Error("non appelé")),
+        }),
+      );
+    }
+    expect(registry.names().sort()).toEqual([...maestroTools.keys()].sort());
   });
 
   it("cite les outils partagés du socle par leur nom, et enregistre les siens", () => {
@@ -44,11 +79,5 @@ describe("déclaration de Maestro", () => {
     expect(prompt).toMatch(/avant et l'après/);
     expect(prompt).toMatch(/phrase de passe/);
     expect(prompt).not.toMatch(/orqea_api/);
-  });
-
-  it("defineAgent refuse orqea_api et les identifiants invalides", () => {
-    const base = { name: "X", version: "0.0.0", model: "auto", systemPrompt: "./p.md", maxIterations: 3, triggers: ["chat"] } as const;
-    expect(() => defineAgent({ ...base, id: "x", tools: ["orqea_api"] })).toThrow(/SEC-04/);
-    expect(() => defineAgent({ ...base, id: "Maëstro", tools: [] })).toThrow(/invalide/);
   });
 });

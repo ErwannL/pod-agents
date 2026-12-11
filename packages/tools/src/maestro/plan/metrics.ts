@@ -5,8 +5,8 @@
  * ligne, chaque ligne porte son delta, et l'après d'une sélection partielle (cases décochées)
  * se calcule sans relire le board : après = avant + Σ deltas des lignes cochées.
  */
-import { isClosed, isDueSoon, isOverdue, type CardState, type ListInfo } from "../board-data.js";
-import type { MetricsVector } from "./types.js";
+import { isClosed, isDueSoon, isOverdue, type CardState, type ListInfo } from "../board-data.ts";
+import type { MetricsVector } from "./types.ts";
 
 type MutableMember = { openCards: number; overdue: number; dueSoon: number };
 type MutableVector = {

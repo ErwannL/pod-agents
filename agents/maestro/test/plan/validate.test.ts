@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { CardState, ListInfo } from "../board-data.js";
-import { classifyList } from "../board-data.js";
-import { LIMITS } from "../limits.js";
-import type { ValidationIssue } from "../ports.js";
-import { proposePlanSchema, schemaIssues } from "./schema.js";
-import { validatePlan, type PlanBoardState } from "./validate.js";
+import type { CardState, ListInfo } from "../../../../packages/tools/src/maestro/board-data.ts";
+import { classifyList } from "../../../../packages/tools/src/maestro/board-data.ts";
+import { LIMITS } from "../../../../packages/tools/src/maestro/limits.ts";
+import type { ValidationIssue } from "../../../../packages/tools/src/maestro/ports.ts";
+import { proposePlanSchema, schemaIssues } from "../../../../packages/tools/src/maestro/plan/schema.ts";
+import { validatePlan, type PlanBoardState } from "../../../../packages/tools/src/maestro/plan/validate.ts";
 
 const NOW = new Date("2026-12-10T09:00:00.000Z");
 const FUTURE = "2027-01-15T17:00:00+01:00";

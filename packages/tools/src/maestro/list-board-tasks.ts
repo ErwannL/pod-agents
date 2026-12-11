@@ -8,9 +8,9 @@ import {
   openBoard,
   type CardState,
   type ListInfo,
-} from "./board-data.js";
-import { LIMITS } from "./limits.js";
-import { defineMaestroTool, type ToolFailure } from "./ports.js";
+} from "./board-data.ts";
+import { LIMITS } from "./limits.ts";
+import { defineMaestroTool, type ToolFailure } from "./ports.ts";
 
 const positiveId = () => z.number().int().positive();
 
