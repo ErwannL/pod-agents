@@ -30,6 +30,16 @@ export interface ConfigTamis {
   readonly tentativesMax: number;
   /** Cartes traitées au plus par lot horaire et par délégation. */
   readonly lotTaille: number;
+  /**
+   * Durée d'une exécution différée (plafond `maxDurationMs` de l'agent, SEC-16). L'exécuteur
+   * l'applique à toute l'exécution : un lot horaire trie plusieurs cartes dedans, chacune
+   * reste bornée à `delaiSuggestionMs`.
+   */
+  readonly dureeExecutionMs: number;
+  /** Jetons d'une exécution différée (plafond `maxTotalTokens`), toutes cartes du lot comprises. */
+  readonly jetonsExecution: number;
+  /** Jetons gardés en réserve pour une carte de plus dans un lot (au moins). */
+  readonly reserveJetonsCarte: number;
   /** Heure locale à partir de laquelle le résumé de la veille est envoyé. */
   readonly heureResume: number;
   /** Conservation des données du Pod (cahier commun : 90 jours). */
@@ -54,6 +64,9 @@ export const CONFIG_TAMIS: ConfigTamis = Object.freeze({
   delaiOutilMs: 8_000,
   tentativesMax: 3,
   lotTaille: 50,
+  dureeExecutionMs: 300_000,
+  jetonsExecution: 400_000,
+  reserveJetonsCarte: 20_000,
   heureResume: 8,
   retentionJours: 90,
   verrouMs: 120_000,

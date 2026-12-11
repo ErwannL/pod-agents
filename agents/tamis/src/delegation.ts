@@ -6,15 +6,16 @@
  * - `boardIds[0]` : board de la liste surveillée ; les suivants : boards de routage (V3) ;
  * - `listId` : liste surveillée ;
  * - `tools` : outils couverts ; `propose_triage` au moins ;
- * - `writesWithoutConfirmation` : `apply_triage` et un `apply_triage:<geste>` par geste
- *   coché (`label`, `priority`, `move_same_board`) ;
- * - `createdAt` et `options` : lus par l'adaptateur (`socle.ts`) en attendant le socle.
+ * - `writesWithoutConfirmation` : `apply_triage` pour la V2 (le registre l'exige) ;
+ * - `options` (réglages de la liste) : gestes cochés (`tamis.gestes` : `label`, `priority`,
+ *   `move_same_board`), options de tri, fuseau, et date de création (`tamis.cree_le`,
+ *   faute de `Delegation.createdAt` dans le socle : voir `socle.ts`).
  */
 import { tamis } from "@pod/tools";
 import type { UserContext } from "@pod/core";
 import type { ConfigTamis } from "./config.ts";
 import { ajouterJours } from "./config.ts";
-import { extrasDelegation, type ValeurOption } from "./socle.ts";
+import { extrasDelegation, OPTION_CREE_LE, type ValeurOption } from "./socle.ts";
 import type { EtatDelegation } from "./stockage.ts";
 
 type Geste = tamis.Geste;
@@ -27,6 +28,8 @@ export const OUTILS_REQUIS: readonly string[] = ["propose_triage"];
 
 /** Clés des réglages de Tamis dans les options de la délégation. */
 export const OPTIONS = {
+  gestes: tamis.OPTION_GESTES,
+  creeLe: OPTION_CREE_LE,
   trierManuelles: "tamis.trier_manuelles",
   passerEssai: "tamis.passer_essai",
   resumeQuotidien: "tamis.resume_quotidien",

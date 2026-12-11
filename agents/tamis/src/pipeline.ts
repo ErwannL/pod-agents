@@ -5,12 +5,30 @@
  * du propriétaire de la délégation et board chiffré sont tranchés ici, avant tout
  * appel au modèle.
  *
- * Socle : lectures par le lecteur du client Orqea (`OrqeaClient.reader`), outils par le
- * registre (`ToolRegistry.toolsetFor`), modèle par le résolveur (`ResolvedModel`),
- * journaux par le logger (`Logger`, champs de la liste blanche seulement).
+ * Le pipeline ne voit le socle qu'à travers les services d'une exécution
+ * (`ServicesExecution`) : lecteur GET d'Orqea, outils du registre, modèle, et, sous
+ * l'exécuteur différé, le motif d'arrêt imposé par le socle et le budget de l'exécution.
+ * Deux branchements les fournissent :
+ * - `contexteDiffere` (`differe.ts`) : les services de `DeferredRunInput` (lecteur
+ *   délégué, outils du déclencheur, modèle compté, magasin de clés), en production ;
+ * - `completerDependances` : le client Orqea, le registre et le résolveur de modèle du
+ *   socle, pour les routes de l'interface, les tests et l'eval.
+ * Journaux par le logger du socle (`Logger`, champs de la liste blanche seulement).
  */
-import { createLinkPolicy, type LinkPolicy, type LogFields, type Logger, type OrqeaClient, type ResolvedModel, type UserContext } from "@pod/core";
-import { tamis, type ToolRegistry } from "@pod/tools";
+import {
+  createLinkPolicy,
+  type AgentToolset,
+  type Effort,
+  type LinkPolicy,
+  type LogFields,
+  type Logger,
+  type ModelProvider,
+  type OrqeaClient,
+  type OrqeaReader,
+  type ResolvedModel,
+  type UserContext,
+} from "@pod/core";
+import { createDefaultRegistry, tamis, type ToolRegistry } from "@pod/tools";
 import type { FinBoucle } from "./boucle.ts";
 import { executerBoucle } from "./boucle.ts";
 import type { ConfigTamis } from "./config.ts";
@@ -19,10 +37,59 @@ import type { MotifIgnore } from "./declencheurs.ts";
 import { cleIdempotence } from "./declencheurs.ts";
 import { AGENT_ID, etatAJour, etatEssai, type PolitiqueTamis } from "./delegation.ts";
 import { construirePremierMessage } from "./message.ts";
-import { creerRegistreTamis } from "./registre.ts";
-import type { AiQuota, Clock, EvenementCarte, Notifier } from "./socle.ts";
+import type { AiQuota, Clock, EvenementCarte, Notifier, UsageModele } from "./socle.ts";
 import type { EtatDelegation, MotifAttente, StockageTamis } from "./stockage.ts";
 
+/** Modèle d'une exécution : celui que le socle a résolu (et, en différé, compté). */
+export interface ModeleExecution {
+  readonly provider: ModelProvider;
+  readonly model: string;
+  readonly effort?: Effort;
+  /** Source du modèle (`orqea_key`, `user_key`, `orqea_auto`), si le socle la donne. */
+  readonly source?: string;
+}
+
+/**
+ * Budget d'une exécution qui trie plusieurs cartes (lot horaire) : temps et jetons de
+ * l'exécution différée (SEC-16). Le lot s'arrête avant une carte qui ne tiendrait plus
+ * dedans ; les suivantes attendent le lot suivant (file et curseur gardés).
+ */
+export interface BudgetLot {
+  /** Vrai s'il reste de quoi trier une carte de plus. */
+  peutContinuer(): boolean;
+  /** Jetons consommés par une carte. */
+  noter(usage: UsageModele): void;
+}
+
+/** Services du socle pour une exécution de Tamis. */
+export interface ServicesExecution {
+  /** Lecteur GET d'Orqea (routes `tool: true`), lié au jeton du contexte. */
+  readonly lecteur: (ctx: UserContext) => OrqeaReader;
+  /** Outils nommés, exécutés par le registre du socle (droits, délégation, objet strict, journal). */
+  readonly outils: (ctx: UserContext, noms: readonly tamis.NomOutilTamis[]) => AgentToolset;
+  /** Modèle de l'utilisateur ; lève s'il n'y en a pas. */
+  readonly resolveModel: (ctx: UserContext) => Promise<ModeleExecution>;
+  /**
+   * Arrêt imposé par le socle à l'exécution (quota refusé au premier tour, plafond de
+   * temps ou de jetons, arrêt de la passerelle) : son motif, sinon `null`.
+   */
+  readonly arret?: () => string | null;
+  readonly budget?: BudgetLot;
+}
+
+/** Tout ce dont le pipeline a besoin, valeurs par défaut comprises. */
+export interface ContexteTamis extends ServicesExecution {
+  readonly quota: AiQuota;
+  readonly notifier: Notifier;
+  readonly logger: Logger;
+  readonly clock: Clock;
+  readonly stockage: StockageTamis;
+  readonly systemPrompt: string;
+  readonly config: ConfigTamis;
+  readonly nouvelId: (prefixe: string) => string;
+}
+
+/** Dépendances de Tamis branché directement sur le client Orqea du socle (routes, tests, eval). */
 export interface DependancesTamis {
   readonly orqea: OrqeaClient;
   /** Modèle de l'utilisateur, résolu par le socle (`ModelResolver`) ; lève s'il n'y en a pas. */
@@ -35,29 +102,42 @@ export interface DependancesTamis {
   readonly systemPrompt: string;
   readonly config?: Partial<ConfigTamis>;
   readonly nouvelId?: (prefixe: string) => string;
-  /** Registre d'outils ; par défaut celui de Tamis (`creerRegistreTamis`). */
+  /** Registre d'outils ; par défaut le registre du socle (`createDefaultRegistry`, qui contient les outils de Tamis). */
   readonly registre?: ToolRegistry;
   /** Politique de liens du socle (les outils de Tamis n'en produisent pas). */
   readonly links?: LinkPolicy;
 }
 
-/** Dépendances complétées des valeurs par défaut. */
-export interface ContexteTamis extends DependancesTamis {
-  readonly config: ConfigTamis;
-  readonly nouvelId: (prefixe: string) => string;
-  readonly registre: ToolRegistry;
-  readonly links: LinkPolicy;
+/** Contexte branché sur le client Orqea : celui des routes de l'interface (session de l'utilisateur). */
+export interface ContexteTamisClient extends ContexteTamis {
+  readonly orqea: OrqeaClient;
 }
 
-export function completerDependances(deps: DependancesTamis): ContexteTamis {
+export function nouvelIdParDefaut(prefixe: string): string {
+  return `${prefixe}_${crypto.randomUUID()}`;
+}
+
+export function completerDependances(deps: DependancesTamis): ContexteTamisClient {
+  const registre = deps.registre ?? createDefaultRegistry();
+  const links = deps.links ?? createLinkPolicy({ publicOrigin: "https://orqea.dev" });
   return {
-    ...deps,
+    orqea: deps.orqea,
+    resolveModel: deps.resolveModel,
+    quota: deps.quota,
+    notifier: deps.notifier,
+    logger: deps.logger,
+    clock: deps.clock,
+    stockage: deps.stockage,
+    systemPrompt: deps.systemPrompt,
     config: { ...CONFIG_TAMIS, ...deps.config },
-    nouvelId: deps.nouvelId ?? ((prefixe) => `${prefixe}_${crypto.randomUUID()}`),
-    registre: deps.registre ?? creerRegistreTamis(),
-    links: deps.links ?? createLinkPolicy({ publicOrigin: "https://orqea.dev" }),
+    nouvelId: deps.nouvelId ?? nouvelIdParDefaut,
+    lecteur: (ctx) => deps.orqea.reader(ctx),
+    outils: (_ctx, noms) => registre.toolsetFor({ id: AGENT_ID, tools: noms }, { orqea: deps.orqea, links, now: () => deps.clock.now() }),
   };
 }
+
+/** Motif d'arrêt du socle quand le quota IA du plan est refusé au premier tour du modèle. */
+export const ARRET_QUOTA = "quota_exceeded";
 
 export type MotifRefus =
   | "board_chiffre"
@@ -137,6 +217,20 @@ export async function suspendrePourQuota(t: ContexteTamis, ctx: UserContext, pol
   }
 }
 
+/** Le modèle a répondu : une suspension pour quota est levée, et la reprise signalée. */
+export async function reprendreSiSuspendu(t: ContexteTamis, ctx: UserContext, politique: PolitiqueTamis): Promise<void> {
+  const etat = await chargerEtat(t, politique);
+  if (!etat.suspendue) return;
+  const { suspendue: _levee, ...reste } = etat;
+  await t.stockage.delegations.enregistrer(reste);
+  await t.notifier.notify(ctx, {
+    kind: "alert",
+    title: "Tri Tamis repris",
+    body: "Le quota IA est de nouveau disponible : Tamis reprend le tri des cartes en attente.",
+  });
+  journaliser(t, ctx, "tamis.quota_repris", { reason: "quota" });
+}
+
 /**
  * Trie une carte : réservation de la clé carte + révision, contrôles, chargement
  * déterministe, appel au modèle, journal.
@@ -209,7 +303,7 @@ async function trierCarteReservee(
   const debut = t.clock.now();
   const echeance = debut.getTime() + t.config.delaiSuggestionMs - t.config.margeMs;
   // Lecteur GET du socle, lié au jeton de la délégation (jamais visible ici).
-  const lecteur = t.orqea.reader(ctx);
+  const lecteur = t.lecteur(ctx);
 
   // 1. Le board d'abord : chiffré ou inaccessible, on s'arrête sans rien lire d'autre (SEC-13).
   const portee = await tamis.preparerPorteeLecture(lecteur, politique.boardId, politique.routage ? politique.boardsRoutage : []);
@@ -326,11 +420,11 @@ async function trierCarteReservee(
   if (politique.routage && routage.length > 0) noms.push("propose_move_board");
   // Outils de l'exécution : exécutés par le registre du socle (droits, délégation, objet strict, journal),
   // montrés au modèle avec les schémas en liste fermée de cette carte.
-  const registre = t.registre.toolsetFor({ id: AGENT_ID, tools: noms }, { orqea: t.orqea, links: t.links, now: () => t.clock.now() });
-  const outils = { ...registre, specs: tamis.specsDuRun(noms, etatRun) };
+  const registre = t.outils(ctx, noms);
+  const outils: AgentToolset = { ...registre, specs: tamis.specsDuRun(noms, etatRun) };
 
   // 6. Le modèle, avec ce qui reste du délai de 30 s.
-  let modele: ResolvedModel;
+  let modele: ModeleExecution;
   try {
     modele = await t.resolveModel(ctx);
   } catch (erreur) {
@@ -379,7 +473,21 @@ async function trierCarteReservee(
     tokensIn: boucle.usage.inputTokens,
     tokensOut: boucle.usage.outputTokens,
   });
-  if (boucle.usage.inputTokens + boucle.usage.outputTokens > 0) await t.quota.consume(ctx, boucle.usage);
+  const modeleAtteint = boucle.usage.inputTokens + boucle.usage.outputTokens > 0;
+  if (modeleAtteint) {
+    t.budget?.noter(boucle.usage);
+    await t.quota.consume(ctx, boucle.usage);
+  }
+  // Quota refusé par le socle au premier tour du modèle (exécution différée) : la carte attend, le
+  // propriétaire est prévenu ; rien n'a été demandé au modèle.
+  if (!modeleAtteint && t.arret?.() === ARRET_QUOTA) {
+    await suspendrePourQuota(t, ctx, politique);
+    return attendre("quota");
+  }
+  // Autre arrêt du socle avant toute réponse du modèle (temps, jetons, arrêt de la passerelle) : la
+  // carte attend le lot suivant, sans que cette tentative compte.
+  if (!modeleAtteint && t.arret?.()) return reporter(t, politique, evenement, "indisponible", options.tentative - 1, cle);
+  if (modeleAtteint) await reprendreSiSuspendu(t, ctx, politique);
 
   // 7. Journal et clé d'idempotence.
   return conclure(t, porteeRun, compteRendu, boucle.fin, options, politique, evenement, cle);

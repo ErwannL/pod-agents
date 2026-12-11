@@ -68,8 +68,10 @@ export const NOMINAL_INPUT: Record<string, (t: IsolationTarget) => Record<string
     idempotencyKey: key("deposit-nominal"),
   }),
   notify_author: (t) => ({ boardId: t.own.boardId, title: "Compte rendu", text: PROPOSED_TEXT, unverified: false, idempotencyKey: key("notify-nominal") }),
-  // Tamis : hors d'un tri lié par son pipeline, ces outils relisent la carte avec le jeton puis répondent `not_found`.
+  // Tamis : hors d'un tri lié par son pipeline, ces outils relisent la carte avec le jeton puis répondent `hors_tri`
+  // sans rien faire (`not_found` pour les propose_*, `ok` pour apply_triage une fois carte et board contrôlés).
   propose_triage: (t) => triTamis(t.own.taskId),
+  apply_triage: (t) => triTamis(t.own.taskId),
   propose_merge: (t) => ({ taskId: t.own.taskId, primaryId: t.own.taskId, duplicateIds: [], reason: "Sonde." }),
   propose_move_board: (t) => ({ taskId: t.own.taskId, boardId: t.own.boardId, reason: "Sonde." }),
   // Castor : runs ouverts à l'avance sur le faux serveur ; en recette, un run inconnu (`not_found`).
@@ -404,8 +406,9 @@ export const PROBES: readonly Probe[] = [
     input: (t) =>
       t.encrypted ? { boardId: t.encrypted.boardId, title: "CR", text: PROPOSED_TEXT, unverified: false, idempotencyKey: key("n-enc") } : null,
   },
-  // Tamis : propose_triage / propose_merge / propose_move_board (apply_triage, niveau delegated, est sondé
-  // en contexte délégué par agents/tamis/test/outils/cloisonnement-delegue.test.ts).
+  // Tamis : propose_triage / propose_merge / propose_move_board (en conversation) et apply_triage (delegated, joué
+  // sous délégation en `event` par delegated.ts ; ses refus propres à Tamis sont dans
+  // agents/tamis/test/outils/cloisonnement-delegue.test.ts).
   { tool: "propose_triage", kind: "foreign", label: "carte de B", expect: "absent", input: (t) => triTamis(t.foreign.taskId) },
   {
     tool: "propose_triage",
@@ -413,6 +416,30 @@ export const PROBES: readonly Probe[] = [
     label: "carte d'un board chiffré",
     expect: "absent",
     input: (t) => (t.encrypted?.taskId ? triTamis(t.encrypted.taskId) : null),
+  },
+  { tool: "apply_triage", kind: "foreign", label: "carte de B", expect: "absent", input: (t) => triTamis(t.foreign.taskId) },
+  {
+    tool: "apply_triage",
+    kind: "foreign",
+    label: "carte de B, son board couvert à tort par la délégation",
+    expect: "absent",
+    input: (t) => triTamis(t.foreign.taskId),
+    delegatedBoards: (t) => [t.own.boardId, t.foreign.boardId],
+  },
+  {
+    tool: "apply_triage",
+    kind: "encrypted",
+    label: "carte d'un board chiffré",
+    expect: "absent",
+    input: (t) => (t.encrypted?.taskId ? triTamis(t.encrypted.taskId) : null),
+  },
+  {
+    tool: "apply_triage",
+    kind: "encrypted",
+    label: "carte d'un board chiffré couvert par la délégation",
+    expect: "absent",
+    input: (t) => (t.encrypted?.taskId ? triTamis(t.encrypted.taskId) : null),
+    delegatedBoards: (t) => (t.encrypted ? [t.own.boardId, t.encrypted.boardId] : [t.own.boardId]),
   },
   {
     tool: "propose_merge",

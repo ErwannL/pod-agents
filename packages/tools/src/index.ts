@@ -46,7 +46,8 @@ export function createDefaultRegistry(): ToolRegistry {
   // Écritures `delegated` (dépôt d'Écho V3) : refusées par le registre hors délégation ; leurs sondes
   // sont jouées sous délégation par le banc commun (`evals/isolation/delegated.ts`).
   registry.register(depositReportCardTool).register(notifyAuthorTool);
-  // Tamis : propose_triage, propose_merge, propose_move_board (apply_triage : voir tamis/ecriture.ts).
+  // Tamis : propose_triage, apply_triage (delegated, joué sous délégation par le banc), propose_merge,
+  // propose_move_board.
   enregistrerOutilsTamis(registry);
   for (const tool of CASTOR_TOOLS) registry.register(tool);
   return registry;

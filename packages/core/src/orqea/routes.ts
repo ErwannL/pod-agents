@@ -265,13 +265,15 @@ export const ORQEA_ROUTES = Object.freeze({
     method: "GET",
     path: "/api/mcp/lists/:listId/tasks",
     query: ["created_after", "limit"],
-    tool: false,
+    tool: true,
     status: "à créer dans Orqea",
     publicEquivalent: "GET /api/cards?list_id=<id> (cartes d'une liste, sans filtre de date)",
     note:
-      "Tamis seulement, lu par son pipeline (jamais par un outil) : rattrapage horaire des cartes arrivées dans la liste " +
-      "surveillée pendant une panne de la file sortante. `created_after` (ISO) et `limit` (≤ 200) ; chaque carte avec " +
-      "`revision`, `source` et `created_by` (voir agents/tamis/ORQEA_CONTRAT.md). 404 si la liste est hors des droits.",
+      "Tamis seulement, lu par son pipeline (aucun outil ne l'expose au modèle) : rattrapage horaire des cartes arrivées " +
+      "dans la liste surveillée pendant une panne de la file sortante. Lisible par le lecteur des outils (`tool: true`) " +
+      "parce que l'exécuteur différé ne donne à un agent que ce lecteur (`DeferredRunInput.orqea`). `created_after` (ISO) " +
+      "et `limit` (≤ 200) ; chaque carte avec `revision`, `source` et `created_by` (voir agents/tamis/ORQEA_CONTRAT.md). " +
+      "404 si la liste est hors des droits ou, avec un jeton délégué, hors des boards de la délégation.",
   }),
   addTaskLabel: route({
     method: "POST",
@@ -498,7 +500,8 @@ export type ToolRouteKey =
   | "castorReadFile"
   | "castorSearch"
   | "castorDiff"
-  | "castorCiRun";
+  | "castorCiRun"
+  | "listListTasks";
 
 /** Routes de la copie de travail d'un run (POST, `workspaceWrite: true`). */
 export const WORKSPACE_ROUTE_KEYS: readonly OrqeaRouteKey[] = Object.freeze(

@@ -9,7 +9,7 @@ Conventions : JSON en snake_case, ids entiers côté Orqea (texte dans le contex
 Quand une carte est créée dans une liste surveillée par une délégation Tamis active, Orqea émet l'événement par sa file sortante : `emitEvent("card.created", …)` écrit dans `relais_outbox`, et le relais livre au Pod, avec réessais et livraison unique.
 
 - Ajouter `card.created` à `relais/eventCatalog.js`, avec la charge utile ci-dessous.
-- Appel : `POST /agents/tamis/runs` de la passerelle du socle, authentifié par le **secret de service** `POD_RUNS_SECRET` (jamais le jeton admin). Corps validé par le socle (`runEventSchema`, objet strict) ; Tamis le revalide (`versEvenementCarte`) et relit la carte avec le jeton.
+- Appel : `POST /agents/tamis/runs` de la passerelle du socle, authentifié par le **secret de service** `POD_RUNS_SECRET` (jamais le jeton admin). Corps validé par le socle (`runEventSchema`, objet strict) ; l'exécuteur différé de la passerelle écarte un événement d'un board hors de la délégation ou d'une autre liste que `listId`, puis Tamis le revalide (`versEvenementCarte`) et relit la carte avec le jeton délégué.
 
 ```json
 {
@@ -30,38 +30,76 @@ Quand une carte est créée dans une liste surveillée par une délégation Tami
 
 | Champ | Attendu |
 | --- | --- |
+| `idempotencyKey` | **`card.created:<cardId>:<revision>`** (ex. `card.created:4001:1`), la même à chaque réessai du relais pour le même événement. Format du socle : `^[A-Za-z0-9_.:-]{8,128}$`. Une clé déjà acceptée est refusée par la passerelle (409 `DUPLICATE_RUN`) pendant 7 jours : le relais doit la tenir pour **livrée**, pas réessayer. Une autre clé pour la même carte et la même révision ne trie pas deux fois (garantie interne de Tamis), mais coûte une exécution : la clé doit donc être stable. |
 | `revision` | **Requis par Tamis** (optionnel dans le socle). Compteur de version de la carte, incrémenté à chaque écriture. Sert à l'idempotence (`carte + révision`) et à `expected_revision`. |
 | `actor` | Id Orqea de l'utilisateur à l'origine, s'il y en a un (jamais un nom). |
 | `source` | **Requis par Tamis**. `form`, `poche`, `bug_report`, `vigie`, `extension`, `mcp`, `manual`, `rule`, `agent`… Tamis ne trie par défaut que les six premières, et jamais `rule` ni `agent`. |
 
 Pas de boucle : l'événement du socle ne porte ni le type d'auteur ni la chaîne causale. Orqea doit donc donner `source: "agent"` à toute écriture d'agent, et `source: "rule"` à toute carte créée par une règle de board (#407), même déclenchée par Tamis. La chaîne causale reste lue dans `created_by.via` de la carte, au rattrapage (§ 3).
 
-Seul `card.created` déclenche. Les autres événements sont inutiles à Tamis : Orqea peut ne pas les lui envoyer. Le lot horaire arrive par le même point, avec `"trigger": "schedule"` et sans `event`.
+Seul `card.created` déclenche. Les autres événements sont inutiles à Tamis : Orqea peut ne pas les lui envoyer.
+
+Réponses de la passerelle : 202 `{ "runId" }` (accepté, exécuté en arrière-plan), 409 `DUPLICATE_RUN` (déjà accepté : livré), 503 `DEFERRED_BUSY` ou `AGENT_DISABLED` (réessayer plus tard), 400 `INVALID_REQUEST` (corps hors contrat : ne pas réessayer).
+
+## 1 bis. Lot horaire : `schedule`, une fois par heure et par délégation active
+
+Une fois par heure, **pour chaque délégation Tamis active**, Orqea appelle le même point :
+
+```json
+{ "trigger": "schedule", "delegationId": "del_42", "idempotencyKey": "schedule:del_42:2026-12-10T09" }
+```
+
+- Clé : **`schedule:<delegationId>:<heure UTC AAAA-MM-JJTHH>`** : un seul lot par délégation et par heure, même si le planificateur d'Orqea tourne sur plusieurs instances ou rejoue une heure.
+- Le lot reprend la file d'attente de la délégation (plafond, quota, indisponibilité), rattrape les cartes dont l'événement n'est jamais arrivé (50 au plus) et envoie le résumé quotidien. Il tient dans 5 min et 400 000 jetons ; le reste attend l'heure suivante.
+- Avant le lot, l'exécuteur relit chaque board de la délégation (`listLists`, 20 au plus), boards de routage compris : un board perdu arrête la délégation (§ 2).
 
 ## 2. Délégation et jeton délégué
 
-La délégation se crée dans les **réglages de la liste** (« Trier avec Tamis »), par un utilisateur qui a accès au board. Le socle la reçoit avec le contexte (`Delegation` de `@pod/core`) :
+La délégation se crée dans les **réglages de la liste** (« Trier avec Tamis »), par un utilisateur qui a accès au board. À chaque exécution, l'exécuteur différé de la passerelle la demande à Orqea avec le **secret du Pod** (`ORQEA_POD_SERVICE_SECRET`), avec un **jeton `pod` délégué** (portée `pod`, lié à la délégation, courte durée) :
+
+`POST /api/pod/delegations/:delegationId/token`, corps `{ "agentId": "tamis" }` → 200 :
 
 ```json
 {
-  "id": "del_42",
-  "agentId": "tamis",
-  "boardIds": ["10", "11", "30"],
-  "listId": "100",
-  "tools": ["propose_triage", "apply_triage", "propose_merge", "propose_move_board"],
-  "writesWithoutConfirmation": ["apply_triage", "apply_triage:label", "apply_triage:priority", "apply_triage:move_same_board"],
-  "createdAt": "2026-12-01T08:00:00Z",
-  "options": { "tamis.trier_manuelles": false, "tamis.passer_essai": false, "tamis.resume_quotidien": true, "tamis.fuseau": "Europe/Paris" }
+  "token": "<jeton pod délégué>",
+  "delegation": {
+    "id": "del_42",
+    "userId": "1",
+    "agentId": "tamis",
+    "boardIds": ["10", "11", "30"],
+    "listId": "100",
+    "tools": ["propose_triage", "apply_triage", "propose_merge", "propose_move_board"],
+    "writesWithoutConfirmation": ["apply_triage"],
+    "options": {
+      "tamis.gestes": "label,priority,move_same_board",
+      "tamis.cree_le": "2026-12-01T08:00:00Z",
+      "tamis.trier_manuelles": false,
+      "tamis.passer_essai": false,
+      "tamis.resume_quotidien": true,
+      "tamis.fuseau": "Europe/Paris"
+    }
+  }
 }
 ```
 
+404 si la délégation n'existe pas ou n'est pas à cet agent ; 410 `DELEGATION_REVOKED` ou `DELEGATION_EXPIRED` si elle est tombée (l'exécution s'arrête sans rien lire).
+
 - `boardIds[0]` est le board de la liste surveillée ; les suivants sont les boards vers lesquels Tamis peut **proposer** un changement de board (V3). Tamis n'y lit que les listes, jamais les cartes.
-- `writesWithoutConfirmation` vide = V1 (suggestions seules). Pour la V2, il contient `apply_triage` (sans quoi le registre du socle refuse l'outil) et un `apply_triage:<geste>` par geste coché : `label`, `priority`, `move_same_board`.
-- `createdAt` démarre la période d'essai de 7 jours et borne le rattrapage ; `options` porte les réglages de la liste. **Ces deux champs n'existent pas encore dans `Delegation`** : attendus du socle (`agents/tamis/src/socle.ts`).
+- `writesWithoutConfirmation` ne contient **que des noms d'outils** (la passerelle refuse toute la délégation sinon) : vide = V1 (suggestions seules) ; `["apply_triage"]` dès qu'un geste est coché (V2).
+- **Gestes cochés** : dans `options["tamis.gestes"]`, séparés par des virgules, parmi `label`, `priority`, `move_same_board`. Un geste absent n'est jamais appliqué sans clic.
+- **Date de création** : dans `options["tamis.cree_le"]` (ISO 8601). Elle démarre la période d'essai de 7 jours et borne le rattrapage. La passerelle ne garde pas un champ `createdAt` de la délégation (attendu du socle, `agents/tamis/src/socle.ts`).
+- `options` : 32 réglages au plus, clés `^[a-z][a-z0-9_.-]{0,63}$`, valeurs texte (200 caractères au plus), nombre ou booléen.
+- `userId` : l'auteur de la délégation ; la passerelle le compare à l'identité lue avec le jeton.
 - La délégation **tombe** quand l'utilisateur perd l'accès au board ; révoquée, son jeton est refusé (401 `TOKEN_REVOKED`).
 - Un board chiffré ne peut pas recevoir de délégation Tamis : Orqea masque la case, et le Pod refuse de toute façon (`GET /agents/tamis/boards/:boardId/activable`).
 
-Pour les exécutions différées, le Pod a besoin d'un **jeton `pod` délégué** (portée `pod`, lié à la délégation, 15 min), frappé par Orqea à la demande du Pod avec le secret de service, et de la **liste des délégations Tamis actives** pour le lot horaire. Les deux points sont communs à tous les agents différés et relèvent du socle ; Tamis n'en suppose que le résultat (`env.ctxDelegue` dans la simulation).
+Autres routes dont l'exécuteur a besoin, communes aux agents différés :
+
+| Route | Jeton | Attendu |
+| --- | --- | --- |
+| `POST /api/pod/delegations/:delegationId/stop` `{ "agentId", "reason" }` | secret du Pod | 204. Orqea **arrête de déclencher Tamis** pour cette délégation et prévient l'utilisateur. Raisons venant de Tamis : `delegation_revoked`, `board_access_lost`, `board_chiffre`, `delegation_invalide` (réglages illisibles, `propose_triage` absent des outils, pas de liste). |
+| `GET /api/user/me` | délégué | Identité du propriétaire : `{ "id", "username", "locale", "timezone", "plan" }`. |
+| `POST /api/pod/ai-executions` `{ "agent", "trigger" }` | délégué | Quota IA du plan du **propriétaire de la délégation**, décompté au premier appel du modèle de chaque exécution : 204, ou 402 `AI_QUOTA_EXCEEDED` quand il est épuisé (Tamis suspend le tri, met les cartes en attente et prévient le propriétaire ; le lot horaire réessaie). Un lot horaire compte **une** exécution, quel que soit le nombre de cartes. |
 
 ## 3. Lectures (jeton `pod`, routes `/api/mcp` du catalogue)
 
@@ -73,9 +111,9 @@ Pour les exécutions différées, le Pod a besoin d'un **jeton `pod` délégué*
 | `listLabels` `GET /api/mcp/boards/:boardId/labels` | `{ "labels": [{ "id", "board_id", "title" }] }` |
 | `listPriorities` `GET /api/mcp/boards/:boardId/priorities` | `{ "priorities": [{ "id", "board_id", "title", "rank" }] }` |
 | `searchTasks` `GET /api/mcp/search?q=&board_id=&limit=` | `{ "tasks": [{ "id", "board_id", "list_id", "title" }] }`. Le filtre `board_id` doit être appliqué **dans la requête SQL**, pas après (SEC-07). Le Pod rejette quand même tout résultat d'un autre board. |
-| `listListTasks` `GET /api/mcp/lists/:listId/tasks?created_after=&limit=` (**ajoutée au catalogue pour Tamis, à créer**) | `{ "tasks": [...] }`, mêmes champs que `getTask`, triées par `created_at` puis `id` croissants, archivées exclues, `limit` ≤ 200. Sert au rattrapage horaire. |
+| `listListTasks` `GET /api/mcp/lists/:listId/tasks?created_after=&limit=` (**ajoutée au catalogue pour Tamis, à créer**) | `{ "tasks": [...] }`, mêmes champs que `getTask`, triées par `created_at` puis `id` croissants, archivées exclues, `limit` ≤ 200. Sert au rattrapage horaire ; **doit accepter le jeton délégué** (route lue par le lecteur des outils, le seul que l'exécuteur donne à un agent) et ne servir que la liste d'un board de la délégation. |
 
-Champs dont Tamis a besoin et que les outils partagés du socle ne rendent pas : `revision`, `label_ids`, `priority_id`, `source`, `created_at`, `archived`, `created_by`. Les lectures acceptent un jeton délégué et n'exposent que les boards de la délégation.
+Champs dont Tamis a besoin et que les outils partagés du socle ne rendent pas : `revision`, `label_ids`, `priority_id`, `source`, `created_at`, `archived`, `created_by`. Les lectures acceptent un jeton délégué et n'exposent que les boards de la délégation. `listBoards` est la seule lecture de Tamis sans board : il n'en garde que les boards de la délégation.
 
 ## 4. Écritures déléguées (V2, jeton délégué, sans clic)
 
@@ -134,17 +172,19 @@ Le bandeau affiche la raison en **texte brut** (SEC-10) et les libellés constru
 
 ## 7. Notifications et données personnelles
 
-- Notifications (notifieur attendu du socle) : résumé quotidien facultatif ; alerte avec incident Vigie quand le quota du propriétaire est épuisé, puis à la reprise.
+- Notifications (notifieur attendu du socle) : résumé quotidien facultatif ; alerte avec incident Vigie quand le quota du propriétaire est épuisé, puis à la reprise. Tant que le socle n'a pas de notifieur, ces notifications sont journalisées par le Pod, pas transmises.
 - Effacement : le chemin unique d'Orqea (`privacy/accountErasure.js`) appelle `DELETE /users/:id/data` du Pod, qui efface suggestions, journal et état des délégations de l'utilisateur (`eraseUserData`).
 - Conservation : 90 jours, purge quotidienne (`purge`).
 
 ## 8. À confirmer côté Orqea
 
-- [ ] `card.created` dans `relais/eventCatalog.js`, avec `revision` et `source` toujours remplis.
+- [ ] `card.created` dans `relais/eventCatalog.js`, avec `revision` et `source` toujours remplis, livré avec la clé `card.created:<cardId>:<revision>` ; 409 `DUPLICATE_RUN` tenu pour livré.
+- [ ] Planificateur : `schedule` une fois par heure et par délégation Tamis active, clé `schedule:<delegationId>:<heure UTC>`.
 - [ ] `source: "agent"` pour les écritures d'agent, `source: "rule"` pour les cartes des règles de board, et `created_by.via` propagé par les règles (#407).
-- [ ] Délégations avec `boardIds`, `listId`, gestes cochés, `createdAt`, `options` ; chute à la perte d'accès.
-- [ ] Jeton `pod` délégué frappé pour le Pod, et liste des délégations actives (socle).
-- [ ] Routes du catalogue « à confirmer » (`listBoards`, `getTask`, vocabulaire) avec les champs du § 3 ; « à créer » : `searchTasks` filtré par `board_id` en SQL, `listListTasks`.
+- [ ] Délégations avec `boardIds`, `listId`, `writesWithoutConfirmation: ["apply_triage"]` dès qu'un geste est coché, gestes dans `options["tamis.gestes"]`, date dans `options["tamis.cree_le"]`, autres réglages dans `options` ; chute à la perte d'accès.
+- [ ] Routes de service `POST /api/pod/delegations/:id/token` (jeton délégué + délégation) et `/stop` (arrêt de la programmation, utilisateur prévenu), avec le secret du Pod.
+- [ ] `GET /api/user/me` et `POST /api/pod/ai-executions` (402 `AI_QUOTA_EXCEEDED`) avec le jeton délégué.
+- [ ] Routes du catalogue « à confirmer » (`listBoards`, `getTask`, vocabulaire) avec les champs du § 3 ; « à créer » : `searchTasks` filtré par `board_id` en SQL, `listListTasks` avec le jeton délégué.
 - [ ] Écritures déléguées `addTaskLabel`, `setTaskPriority`, `moveTask` : refus serveur hors délégation, `expected_revision` et 409, auteur délégué dans l'activité.
 - [ ] `PUT /api/cards/:id` vers un board dont l'utilisateur n'est que membre, et sort des étiquettes et de la priorité.
 - [ ] `encrypted` et `title: null` sur un board chiffré.

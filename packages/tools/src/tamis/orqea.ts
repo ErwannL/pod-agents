@@ -3,8 +3,9 @@
  * (`OrqeaClient` de `@pod/core`) et ses routes du catalogue `ORQEA_ROUTES` :
  *
  * - lectures par le lecteur des outils (`OrqeaReader`, routes `tool: true`) :
- *   `listBoards`, `getTask`, `listLists`, `listLabels`, `listPriorities`, `searchTasks` ;
- * - rattrapage horaire par `listListTasks` (route `tool: false`, lue par le pipeline seulement) ;
+ *   `listBoards`, `getTask`, `listLists`, `listLabels`, `listPriorities`, `searchTasks`,
+ *   et `listListTasks` pour le rattrapage horaire (lue par le pipeline seulement : aucun
+ *   outil ne l'expose au modèle) ;
  * - écritures déléguées d'`apply_triage` par l'écrivain du socle (`OrqeaWriter`), sur
  *   les seules routes `delegatedWrite: true` : `addTaskLabel`, `setTaskPriority`, `moveTask`.
  *
@@ -12,7 +13,7 @@
  * au nommage tant que les routes `/api/mcp` sont « à confirmer contre workRoutes.js ».
  * Le contrat attendu d'Orqea est décrit dans `agents/tamis/ORQEA_CONTRAT.md`.
  */
-import { OrqeaError, type OrqeaClient, type OrqeaReader, type OrqeaWriter, type RouteParams, type ToolRouteKey, type UserContext } from "@pod/core";
+import { OrqeaError, type OrqeaReader, type OrqeaWriter, type RouteParams, type ToolRouteKey } from "@pod/core";
 import { asList, bool, boardRows, isEncrypted, isRecord, isoDate, pick, str, taskRows, type Raw } from "../normalize.ts";
 import { fail, ok, type Result } from "./resultat.ts";
 
@@ -231,15 +232,27 @@ function corpsChiffre(corps: unknown): boolean {
 // Lectures
 // ---------------------------------------------------------------------------
 
-/** Boards de l'utilisateur (owner ou membre), chiffrés compris mais marqués et sans titre. */
-export async function lireBoards(lecteur: OrqeaReader): Promise<Result<Board[], ErreurLecture>> {
+/**
+ * Les boards demandés parmi ceux de l'utilisateur (owner ou membre), chiffrés compris mais
+ * marqués et sans titre. `listBoards` est la seule lecture de Tamis qui ne vise pas un board :
+ * elle est bornée ici, à la lecture même, aux ids demandés (le board de la délégation et ses
+ * boards de routage). Les autres boards de l'utilisateur ne sortent jamais de cette fonction.
+ */
+export async function lireBoardsParmi(lecteur: OrqeaReader, ids: readonly number[]): Promise<Result<Board[], ErreurLecture>> {
+  const demandes = new Set(ids);
+  if (demandes.size === 0) return ok([]);
   const lu = await lire(lecteur, "listBoards");
   if (!lu.ok) return lu;
-  return ok(boardRows(lu.data).map(lireBoardJson).filter((b): b is Board => b !== undefined));
+  const boards: Board[] = [];
+  for (const brut of boardRows(lu.data)) {
+    const board = lireBoardJson(brut);
+    if (board && demandes.has(board.id) && !boards.some((b) => b.id === board.id)) boards.push(board);
+  }
+  return ok(boards);
 }
 
 export async function lireBoard(lecteur: OrqeaReader, boardId: number): Promise<Result<Board, ErreurLecture>> {
-  const boards = await lireBoards(lecteur);
+  const boards = await lireBoardsParmi(lecteur, [boardId]);
   if (!boards.ok) return boards;
   const board = boards.data.find((b) => b.id === boardId);
   return board ? ok(board) : fail("not_found");
@@ -305,30 +318,25 @@ export async function rechercherDansBoard(
 }
 
 /**
- * Cartes d'une liste créées depuis une date (rattrapage horaire). Route `tool: false` :
- * seul le pipeline la lit, avec le contexte de la délégation.
+ * Cartes d'une liste créées depuis une date (rattrapage horaire), par le lecteur GET du
+ * socle (`listListTasks`). Aucun outil ne l'expose : seul le pipeline la lit, avec le
+ * contexte de la délégation.
  */
 export async function lireCartesDeListe(
-  orqea: OrqeaClient,
-  ctx: UserContext,
+  lecteur: OrqeaReader,
   listId: number,
   creeesApres: string | undefined,
   limite: number,
-  signal?: AbortSignal,
 ): Promise<Result<CarteDeListe[], ErreurLecture>> {
-  try {
-    const corps = await orqea.request(ctx, "listListTasks", { listId, created_after: creeesApres, limit: limite }, { signal });
-    if (corpsChiffre(corps)) return fail("not_found");
-    return ok(
-      asList(corps, "tasks", "cards")
-        .filter((r) => !isEncrypted(r))
-        .map(lireCarteDeListeJson)
-        .filter((c): c is CarteDeListe => c !== undefined),
-    );
-  } catch (erreur) {
-    const code = versErreurOrqea(erreur);
-    return fail(code === "conflict" ? "unavailable" : code);
-  }
+  const lu = await lire(lecteur, "listListTasks", { listId, created_after: creeesApres, limit: limite });
+  if (!lu.ok) return lu;
+  if (corpsChiffre(lu.data)) return fail("not_found");
+  return ok(
+    asList(lu.data, "tasks", "cards")
+      .filter((r) => !isEncrypted(r))
+      .map(lireCarteDeListeJson)
+      .filter((c): c is CarteDeListe => c !== undefined),
+  );
 }
 
 // ---------------------------------------------------------------------------

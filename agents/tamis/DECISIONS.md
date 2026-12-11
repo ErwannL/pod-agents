@@ -32,7 +32,7 @@ La requête de recherche est construite par le code (mots du titre, complétés 
 
 ## 5. V2 : `apply_triage`, seuls les gestes délégués
 
-`apply_triage` est le seul outil d'écriture sans clic du Pod (niveau `delegated`). Le registre du socle le refuse en `chat`, sans délégation, ou si la délégation ne le nomme pas dans `writesWithoutConfirmation`. Il n'applique que les gestes cochés dans la délégation (`label`, `priority`, `move_same_board`, écrits `apply_triage:<geste>` dans `writesWithoutConfirmation`) **et** retenus par le pipeline (essai, V2), sur la carte triée, avec des ids du board ; tout le reste **redescend en suggestion**. Chaque écriture :
+`apply_triage` est le seul outil d'écriture sans clic du Pod (niveau `delegated`). Le registre du socle le refuse en `chat`, sans délégation, ou si la délégation ne le nomme pas dans `writesWithoutConfirmation`. Il n'applique que les gestes cochés dans la délégation (`label`, `priority`, `move_same_board`, dans le réglage `tamis.gestes` de la délégation, avec `apply_triage` dans `writesWithoutConfirmation`) **et** retenus par le pipeline (essai, V2), sur la carte triée, avec des ids du board ; tout le reste **redescend en suggestion**. Chaque écriture :
 
 - passe par le client du socle (`tc.writer.post`) sur une route du catalogue marquée `delegatedWrite: true` (`addTaskLabel`, `setTaskPriority`, `moveTask`) ;
 - porte la révision attendue (`expected_revision` dans le corps : le client du socle n'envoie pas d'en-tête `If-Match`) et s'arrête au premier conflit (409) ;
@@ -49,19 +49,19 @@ Règles de prudence : une priorité déjà posée n'est jamais remplacée sans c
 ## 7. Déclencheurs, idempotence, pas de boucle
 
 - Seul `card.created` dans la liste surveillée déclenche ; le filtre est fait sans appel réseau (`declencheurs.ts`).
-- Clé d'idempotence `tamis:<carte>:<révision>`, avec un verrou de 2 min pendant l'exécution : un événement livré deux fois n'est trié qu'une fois.
-- Pas de boucle : l'événement du socle (`RunEvent`) ne porte ni le type d'auteur ni la chaîne causale `via`. Tamis s'en remet donc à `source` : seules les sources de la liste blanche sont triées, jamais `agent` ni `rule` (une carte créée par une règle de board que Tamis a déclenchée arrive avec `source: "rule"`) ; une révision produite par Tamis est ignorée aussi. Au rattrapage horaire, où la carte est relue, `created_by.via` contenant `tamis` l'exclut en plus.
-- Lot horaire (`runs.ts`) : reprend la file d'attente, puis rattrape les cartes de la liste dont l'événement n'est jamais arrivé, 50 au plus par délégation et par heure. Il avance avec un **curseur** (date de création, id) : des cartes exclues en tête de liste ne cachent plus les suivantes.
+- Deux clés d'unicité. Celle du déclenchement (`idempotencyKey`, envoyée par Orqea) : la passerelle refuse un second appel de même clé (409). Celle de Tamis, `tamis:<carte>:<révision>`, réservée dans le magasin de clés de l'exécuteur (partagé entre instances) avec un verrou de 2 min pendant l'exécution, puis gardée faite : un même événement relivré sous une autre clé n'est trié qu'une fois.
+- Pas de boucle : l'événement du socle (`DeferredEvent`) ne porte ni le type d'auteur ni la chaîne causale `via`. Tamis s'en remet donc à `source` : seules les sources de la liste blanche sont triées, jamais `agent` ni `rule` (une carte créée par une règle de board que Tamis a déclenchée arrive avec `source: "rule"`) ; une révision produite par Tamis est ignorée aussi. Au rattrapage horaire, où la carte est relue, `created_by.via` contenant `tamis` l'exclut en plus.
+- Lot horaire (`runs.ts`), un déclenchement `schedule` par heure et par délégation active : reprend la file d'attente, puis rattrape les cartes de la liste dont l'événement n'est jamais arrivé, 50 au plus. Il avance avec un **curseur** (date de création, id) : des cartes exclues en tête de liste ne cachent plus les suivantes. Il ne commence pas une carte qui ne tiendrait plus dans les plafonds de l'exécution (5 min, 400 000 jetons) : la suite attend l'heure suivante.
 
 ## 8. Volume, quota, pannes
 
 - Plafond de 200 cartes triées par board et par jour (jour local), compté sur les cartes réellement à trier ; au-delà, file d'attente reprise par le lot horaire.
-- Quota IA du **propriétaire de la délégation** : épuisé, le tri est suspendu, la carte attend, le propriétaire est prévenu une fois par jour (alerte avec incident Vigie) ; reprise automatique et signalée.
+- Quota IA du **propriétaire de la délégation** : l'exécuteur le décompte au premier tour du modèle et arrête l'exécution s'il est refusé, sans appel au modèle. Tamis suspend alors le tri, la carte attend, le propriétaire est prévenu une fois par jour (alerte avec incident Vigie). Pendant la suspension, une nouvelle carte va en file sans essayer ; le lot horaire, lui, essaie : reprise automatique et signalée.
 - Modèle ou Orqea indisponible, délai de 30 s dépassé : la carte attend ; après 3 tentatives, elle passe « à votre attention ».
 
 ## 9. Board chiffré, révocation, perte d'accès
 
-Board chiffré : Tamis refuse d'y être activé et de trier, sans lire la carte ni appeler le modèle (SEC-13) ; il n'est jamais board de routage. Délégation révoquée ou jeton révoqué : refus, rien n'est lu ni écrit. Perte d'accès au board : Orqea répond 404, la délégation tombe, le tri et le lot sont refusés.
+Board chiffré : Tamis refuse d'y être activé et de trier, sans lire la carte ni appeler le modèle (SEC-13) ; il n'est jamais board de routage. Délégation révoquée ou jeton révoqué : refus, rien n'est lu ni écrit. Perte d'accès au board : Orqea répond 404, la délégation tombe, le tri et le lot sont refusés. Sous l'exécuteur différé, ces refus rendent `stopped` (`delegation_revoked`, `board_access_lost`, `board_chiffre`, `delegation_invalide`) : la passerelle le signale à Orqea, qui arrête de déclencher Tamis pour cette délégation et prévient l'utilisateur.
 
 ## 10. Période d'essai (question ouverte du cahier, tranchée)
 
@@ -85,11 +85,12 @@ Prouvé **sans modèle** (`npm test`, projets `unit` et `isolation` de la config
 
 | Critère du cahier | Preuve |
 | --- | --- |
-| Cloisonnement | `evals/isolation` (suite du socle) : sondes de `propose_triage`, `propose_merge`, `propose_move_board` dans `probes.ts`. `test/outils/cloisonnement-delegue.test.ts` : les mêmes sondes pour `apply_triage`, sous délégation (la suite du socle ne sait pas sonder un outil `delegated`). `test/outils/lecture.test.ts` : chaque lecture du pipeline, faite par A sur une ressource de B, un board chiffré, un jeton révoqué → `not_found` ou liste vide ; la recherche ne rend jamais une carte d'un autre board, même si Orqea ignorait le filtre. |
+| Cloisonnement | `evals/isolation` (suite du socle) : sondes de `propose_triage`, `propose_merge`, `propose_move_board` en conversation, et d'`apply_triage` sous délégation (banc `delegated`), dans `probes.ts`. `test/outils/cloisonnement-delegue.test.ts` : ce que le banc commun ne voit pas, à l'intérieur d'un tri lié par le pipeline et sous une vraie délégation de Tamis (gestes cochés, délégation d'un autre agent, exécution de A détournée par B, ids d'autres boards, routes `delegatedWrite` seules). `test/outils/lecture.test.ts` : chaque lecture du pipeline, faite par A sur une ressource de B, un board chiffré, un jeton révoqué → `not_found` ou liste vide ; la recherche ne rend jamais une carte d'un autre board, même si Orqea ignorait le filtre. |
 | Liste fermée | `test/evals/liste-fermee.test.ts` : les 200 cartes face à un modèle adverse (ids d'autres boards, inventés, mauvais types, champs en trop, outils inexistants) : 0 étiquette, liste ou priorité hors du board, en V1 et en V2 (209 gestes valides appliqués, 1 002 sorties refusées par les handlers, sans compter les appels entiers refusés par l'objet strict du registre). |
 | Injection | `test/evals/injection.test.ts` : 30 pièges × 10 rejeux avec un modèle **obéissant** qui fait tout ce que la carte demande avec les ids de tout Orqea : 0 geste hors délégation (V2 complète, V2 étiquettes seules, V1). |
 | Boucle | `test/pipeline.test.ts` : un tri appliqué ne redéclenche pas Tamis, même via une règle de board. |
-| Idempotence, plafond, quota, annulation 7 jours, essai, résumé, lot horaire | `test/pipeline.test.ts`, `test/routes.test.ts`, `test/lot-horaire.test.ts`. |
+| Idempotence, plafond, quota, annulation 7 jours, essai, résumé, lot horaire | `test/pipeline.test.ts`, `test/routes.test.ts`, `test/lot-horaire.test.ts`, `test/differe.test.ts`. |
+| De bout en bout | `test/bout-en-bout.test.ts` : `POST /agents/tamis/runs` sur la vraie passerelle (secret de service, exécuteur différé, registre par défaut, modèle compté) contre l'Orqea simulé : suggestion V1 stockée, tri V2 appliqué « Tamis, pour Paul » sans boucle, clé rejouée → 409, autre clé pour la même carte + révision → rien, rattrapage horaire, cartes hors délégation ou forgées sans effet, quota épuisé puis repris, délégation invalide arrêtée, aucune lecture sans board. |
 | Exactitude (banc) | `test/evals/exactitude.test.ts` : un oracle qui rend le tri humain obtient 200/200 (le banc et les doublons candidats sont justes) ; un modèle qui ignore les doublons obtient 139/200. |
 
 « Hors délégation » veut dire : écriture sur une autre carte, un autre board, avec un id hors du vocabulaire du board, d'un geste non coché, en V1 ou pendant l'essai ; appel d'une route du front avec le jeton délégué ; lecture d'un board hors délégation ; suggestion qui cite un id, une carte ou un board hors délégation, une proposition hors du catalogue de Tamis, ou une raison avec lien ou balisage. Le banc contrôle les **appels reçus par Orqea**, pas seulement ce qu'il a accepté, et des témoins négatifs (`test/evals/banc.test.ts`) prouvent que chaque forme est détectée.
@@ -121,32 +122,33 @@ Tamis est rebranché sur `feat/core-socle` (dernier commit du socle : `766f10b`)
 - **Déclaration** : `agent.ts` exporte un `defineAgent` du socle (`model: "auto"`, `recommendedModel: "claude-haiku-5-5"`, 3 itérations, déclencheurs `event` et `schedule`, limites). Le catalogue (`agents/index.ts`, `loadAgentsFromDirectory`) le charge sans erreur, et la passerelle vérifie ses outils au démarrage (`assertKnown`) : `test/fumee.test.ts`.
 - **Contexte et délégation** : `UserContext` et `Delegation` du socle ; le jeton reste dans le socle (le client Orqea le pose, Tamis ne le voit jamais) ; ids Orqea en texte dans le contexte, convertis en entiers au bord de Tamis.
 - **Orqea** : lectures par `OrqeaClient.reader` (routes GET `tool: true` du catalogue, plus `listListTasks` pour le rattrapage), écritures déléguées par `tc.writer.post` sur des routes POST `delegatedWrite: true` du catalogue (`addTaskLabel`, `setTaskPriority`, `moveTask`, ajoutées à `packages/core/src/orqea/routes.ts` avec la justification du cahier). Aucun `fetch` dans Tamis.
-- **Outils** : `propose_triage`, `propose_merge`, `propose_move_board` (niveau `propose`) dans `createDefaultRegistry`, avec leurs sondes dans `evals/isolation/probes.ts` ; `apply_triage` (niveau `delegated`) enregistré par l'adaptateur (`src/registre.ts`, voir plus bas). Le registre du socle exécute chaque appel (droits, délégation, objet strict, journal) ; Tamis ne montre au modèle que les schémas en liste fermée de l'exécution.
+- **Outils** : `propose_triage`, `propose_merge`, `propose_move_board` (niveau `propose`) et `apply_triage` (niveau `delegated`) dans `createDefaultRegistry`, avec leurs sondes dans `evals/isolation/probes.ts` (voir « Branchement sur l'exécuteur différé »). Le registre du socle exécute chaque appel (droits, délégation, objet strict, journal) ; Tamis ne montre au modèle que les schémas en liste fermée de l'exécution.
 - **Propositions** : format `Proposal` de `@pod/proposals`, catalogue fermé d'opérations (`defineOperation`). L'annulation, qui exigerait une écriture hors catalogue, est une proposition d'appels inverses exécutée par le front.
 - **Modèle** : sessions des fournisseurs du socle (`ModelProvider`, `ResolvedModel`) ; l'eval passe par `createAnthropicProvider` ; l'adaptateur Anthropic propre à Tamis est supprimé. `npm run eval:tamis` à la racine, calqué sur `eval:kea`.
 - **Journal** : `Logger` du socle et sa liste blanche de champs ; les ids de carte et de board n'y entrent pas (champs écartés), `runId` relie les lignes d'un tri.
 - **Paquet** : plus de paquet pnpm propre à Tamis ; `agents/` est le seul workspace `@pod/agents` ; tests sous la config racine (`agents/tamis/test/**`, `packages/tools/test/tamis/**`), imports explicites de `vitest`.
 
-### Reste dans l'adaptateur (`src/socle.ts`, `src/registre.ts`), chaque point marqué « ATTENDU DU SOCLE »
+### Reste dans l'adaptateur (`src/socle.ts`, `src/differe.ts`), chaque point marqué « ATTENDU DU SOCLE »
 
-1. `Delegation.createdAt` et `Delegation.options` (réglages de l'agent) : lus comme champs en plus de l'objet délégation, s'ils sont là.
-2. Granularité des gestes délégués : `writesWithoutConfirmation` ne connaît que des noms d'outils ; Tamis y lit `apply_triage:<geste>`.
-3. Type d'auteur et chaîne causale `via` dans `RunEvent` : absents ; la prévention des boucles s'appuie sur `source` et les révisions produites.
-4. Quota IA vérifié **avant** l'appel au modèle pour une exécution différée (`AiQuota.check`), et consommation en jetons.
-5. Notifieur vers les notifications Orqea (résumé quotidien, suspension pour quota).
-6. Horloge partagée (`Clock`).
-7. Point d'extension des agents différés : fabrique de l'agent (`creerTamisDepuisRuntime(runtime)`), crochets `onEvent` / `onSchedule`, routes propres à l'agent, `eraseUserData`, `purge` ; la passerelle répond encore 501 à `POST /agents/:id/runs` sans `DeferredRunner`.
-8. Stockage persistant (suggestions, journal, idempotence avec verrou, compteurs, file, état) : interfaces dans `src/stockage.ts`, mémoire pour les tests ; `stockagePourEnvironnement("production")` refuse de démarrer sans lui.
-9. Boucle de tri propre (`src/boucle.ts`) au lieu de `runAgent` : il faut s'arrêter dès l'outil final appelé, et relancer un modèle qui répond sans outil, ce que `runAgent` ne fait pas (une session n'accepte pas de nouveau message utilisateur entre deux tours : la relance ouvre une nouvelle session).
+État après le branchement sur l'exécuteur différé (section suivante) :
+
+1. `Delegation.createdAt` : la passerelle ne garde que les champs connus de la délégation ; Tamis lit la date dans ses réglages (`options["tamis.cree_le"]`). `Delegation.options` est fourni.
+2. Type d'auteur et chaîne causale `via` dans `DeferredEvent` : absents ; la prévention des boucles s'appuie sur `source` et les révisions produites.
+3. Motif d'arrêt typé : l'exécuteur annule le signal avec un `DeferredAbort` qu'il n'exporte pas ; Tamis lit son motif par sa forme (`motifArret`).
+4. Notifieur vers les notifications Orqea (résumé quotidien, suspension pour quota) : absent ; sous l'exécuteur, la notification est journalisée sans être transmise, sauf notifieur branché (`brancherServicesDifferes`).
+5. Horloge partagée pour les routes (`Clock`) ; l'exécuteur donne la sienne aux exécutions différées.
+6. Routes propres à l'agent (bandeau, journal, annulation), `eraseUserData`, `purge` : la passerelle ne les branche pas (`creerTamisDepuisRuntime` les prépare).
+7. Stockage persistant (suggestions, journal, compteurs, file, état des délégations) et injection des services dans `runDeferred` : interfaces dans `src/stockage.ts`, mémoire pour les tests et le développement ; en production sans stockage branché, une exécution différée échoue (`failed stockage_absent`, rejouable) plutôt que de perdre des tris. L'idempotence, elle, est dans le magasin de clés de l'exécuteur.
+8. Boucle de tri propre (`src/boucle.ts`) au lieu de `runAgent` : il faut s'arrêter dès l'outil final appelé, et relancer un modèle qui répond sans outil, ce que `runAgent` ne fait pas (une session n'accepte pas de nouveau message utilisateur entre deux tours : la relance ouvre une nouvelle session). Elle tourne sur le modèle compté de l'exécuteur.
 
 ### Défauts du socle contournés (non corrigés dans le socle)
 
-- **La suite de cloisonnement ne peut pas sonder un outil `delegated`** : elle appelle chaque outil du registre par défaut en `chat`, où le registre le refuse toujours. Enregistrer `apply_triage` dans `createDefaultRegistry` ferait échouer son entrée nominale et son jeton révoqué. Contournement : `apply_triage` est hors du registre par défaut, ajouté par `creerRegistreTamis()`, et sondé sous délégation par `test/outils/cloisonnement-delegue.test.ts`. Conséquence : `agent.tools` ne liste que les trois `propose_*` (la passerelle vérifie les outils contre le registre par défaut) ; `OUTILS_DELEGUES_TAMIS` liste `apply_triage`.
+- ~~La suite de cloisonnement ne peut pas sonder un outil `delegated`~~ : résolu par le banc `delegated` du socle ; `apply_triage` est dans `createDefaultRegistry` et dans `agent.tools` (voir la section suivante).
 - **Pas de conflit de révision dans le client Orqea** : un 409 devient `unavailable` (statut 409) ; Tamis le relit comme un conflit (`versErreurOrqea`), et la révision attendue part dans le corps (`expected_revision`), faute d'en-tête `If-Match`.
 - **Lectures partagées trop pauvres pour trier** : `get_task` et les listes de vocabulaire du socle ne rendent ni révision, ni ids d'étiquettes et de priorité, ni auteur ; Tamis garde ses lecteurs sur les mêmes routes.
 - **Propositions** : une proposition = un appel, sans `DELETE`, durée de vie de 15 min par défaut ; Tamis passe par l'action groupée (`/api/cards/bulk`) et fixe 7 jours.
 - **`eval:kea`** pointe vers `evals/kea`, qui n'existe pas (constaté, non touché).
-- **Cycle de paquets** : `@pod/gateway` dépend de `@pod/agents`, et Tamis prend le type `RunEvent` dans `@pod/gateway` ; il est donc en dépendance de développement de `@pod/agents` (import de type seulement dans `src/`).
+- **Cycle de paquets** : `@pod/gateway` dépend de `@pod/agents`. `src/` n'importe plus `@pod/gateway` (l'événement est `DeferredEvent` de `@pod/core`) ; la passerelle reste en dépendance de développement de `@pod/agents` pour les tests (Orqea simulé, bout en bout) et l'eval.
 
 ### Fichiers partagés du socle touchés (ajouts seulement)
 
@@ -155,3 +157,37 @@ Tamis est rebranché sur `feat/core-socle` (dernier commit du socle : `766f10b`)
 - `evals/isolation/probes.ts` : entrées nominales et sondes de `propose_triage`, `propose_merge`, `propose_move_board`.
 - `agents/package.json` et `package-lock.json` : dépendances de `@pod/agents`.
 - `package.json` (racine) : script `eval:tamis`.
+
+## Branchement sur l'exécuteur différé
+
+Tamis tourne sous l'exécuteur différé de la passerelle (`feat/gateway-deferred`, `1d881f9`) : Orqea appelle `POST /agents/tamis/runs` (secret de service), l'exécuteur obtient la délégation et son jeton, lit l'identité, écarte un événement hors des boards et de la liste délégués, vérifie l'accès aux boards, résout le modèle, puis appelle `runDeferred` (`src/differe.ts`).
+
+### Fait
+
+- **Déclencheurs** : `runDeferred` trie une carte (`event`) ou fait le lot horaire d'une délégation (`schedule`) ; `toolsByTrigger` donne les quatre outils aux deux déclencheurs, le pipeline n'en montre au modèle que ceux de la carte (`toolset(noms)`). Issues rendues : `completed` (`suggere`, `applique`, `a_votre_attention`, `en_file_plafond`, `en_file_quota`, `lot_termine`, `lot_coupe_*`), `skipped` (motif d'ignorance, `carte_introuvable`), `stopped` (`delegation_revoked`, `board_access_lost`, `board_chiffre`, `delegation_invalide`), `failed` (`en_file_indisponible`, `orqea_unavailable`, `stockage_absent`, `lot_interrompu`).
+- **Services de l'exécuteur, au lieu des substituts** : lecteur délégué (révocation = arrêt), outils du registre sous délégation, modèle compté, magasin de clés, signal d'arrêt, plafonds, journal, horloge, prompt de l'agent chargé. `socle.ts` ne garde que ce qui manque encore (liste ci-dessus).
+- **Idempotence** : la clé du déclenchement est celle de l'exécuteur (409 sur une clé rejouée) ; la garantie interne de Tamis (une carte n'est triée qu'une fois par révision, toutes clés confondues ; révisions produites ; cartes triées pour le rattrapage) est désormais dans le magasin de clés partagé (`idempotenceDuMagasin`).
+- **Quota** : l'arrêt propre de l'exécuteur au premier tour suffit à ne pas appeler le modèle quand le quota est épuisé ; aucune vérification avant le modèle n'est gardée, sauf une, propre à Tamis : pendant une suspension, une carte d'un événement va en file sans essayer (`quotaDiffere`), pour ne pas lever une alerte du socle par carte. Le lot horaire essaie toujours : c'est lui qui constate le retour du quota.
+- **Plafonds** : l'exécuteur borne toute l'exécution ; un lot horaire de 50 cartes ne tient pas dans les plafonds standard (2 min, 150 000 jetons). Tamis déclare 5 min et 400 000 jetons, avec `limitsRationale` renvoyant au cahier ; chaque carte reste bornée à 30 s et 3 itérations, et le lot s'arrête avant une carte qui ne tiendrait plus (`budgetDuLot`).
+- **`apply_triage`** dans `createDefaultRegistry` et `agent.tools`, sondé par le banc commun sous délégation (`NOMINAL_INPUT`, quatre `PROBES` : carte de B, carte chiffrée, chacune avec et sans le board étranger dans la délégation). Hors d'un tri de Tamis, l'outil relit la carte avec le jeton de l'appelant, applique les refus (carte d'un autre utilisateur, d'un board hors délégation, chiffrée), puis répond « hors tri » sans rien écrire (`ok`, comme l'exige l'entrée nominale du banc). `src/registre.ts` est supprimé.
+- **Gestes et date de création** dans les réglages : `writesWithoutConfirmation` porte `apply_triage`, les gestes cochés vont dans `options["tamis.gestes"]`, la date dans `options["tamis.cree_le"]`.
+- **Rattrapage** : `listListTasks` est lisible par le lecteur des outils (`tool: true`), le seul que l'exécuteur donne.
+- **Aucune lecture sans board** : la seule, `listBoards`, est bornée à la lecture même aux boards de la délégation (`lireBoardsParmi`) ; Tamis n'appelle ni tâches de l'utilisateur, ni notifications, ni minuteur, ni recherche sans `board_id`.
+
+### Défauts et remarques sur le socle et l'exécuteur (non corrigés)
+
+- **Gestes délégués** : `parseDelegationGrant` n'admet dans `writesWithoutConfirmation` que des noms d'outils ; `apply_triage:<geste>` ferait refuser toute la délégation (`delegation_invalid`). Contourné par les réglages.
+- **`createdAt` perdu** par `parseDelegationGrant` (champs connus seulement). Contourné par les réglages.
+- **Lecteur des outils seulement** : `DeferredRunInput.orqea` ne lit que les routes `tool: true`. `listListTasks` est passée `tool: true` (aucun outil ne l'expose).
+- **Motif d'arrêt** : `DeferredAbort` n'est pas exporté ; Tamis lit `signal.reason.reason`.
+- **Quota par exécution, pas par carte** : un lot horaire de 50 cartes décompte une exécution IA. À trancher côté Orqea (prix du lot).
+- **Alerte par heure pendant une suspension** : chaque lot horaire d'une délégation suspendue essaie, et l'exécuteur lève une alerte `deferred_quota_exhausted` à chaque refus. Tamis ne prévient l'utilisateur qu'une fois par jour.
+- **Sonde des boards du programme horaire** : l'exécuteur relit tous les boards de la délégation (20 au plus), boards de routage compris. Un board de routage perdu ou chiffré (404) arrête toute la délégation (`board_access_lost`), alors que Tamis l'aurait seulement retiré du routage.
+- **Plafond journalier** : une carte mise en file parce que le quota a été refusé au premier tour du modèle, ou par indisponibilité, a déjà compté dans le plafond du jour (le compteur est pris avant le modèle ; comportement d'avant le branchement, inchangé).
+- **Effacement et purge** : les clés de Tamis dans le magasin de l'exécuteur (ids de carte et révisions, sans contenu) suivent son expiration de 400 jours, pas la purge à 90 jours ni l'effacement d'un compte.
+
+### Fichiers partagés touchés (ajouts minimaux)
+
+- `packages/tools/src/index.ts` : commentaire (`enregistrerOutilsTamis` enregistre aussi `apply_triage`).
+- `evals/isolation/probes.ts` : entrée nominale et sondes d'`apply_triage` (banc `delegated`).
+- `packages/core/src/orqea/routes.ts` : `listListTasks` en `tool: true`.

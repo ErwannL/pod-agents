@@ -1,6 +1,6 @@
 /**
  * Banc des outils de Tamis : un monde de démonstration (Paul = A, Léa = B), une
- * exécution liée (`executerDansRun`) et le registre de Tamis, appelé comme le fait la
+ * exécution liée (`executerDansRun`) et le registre par défaut du socle, appelé comme le fait la
  * boucle (`toolsetFor(...).execute`) : droits du registre, puis contrôles du handler.
  */
 import {
@@ -10,8 +10,7 @@ import {
   type ToolExecutionResult,
   type UserContext,
 } from "@pod/core";
-import { tamis } from "@pod/tools";
-import { creerRegistreTamis } from "../../src/registre.ts";
+import { createDefaultRegistry, tamis } from "@pod/tools";
 import { A, BOARDS, creerMondeDemo, delegationTamis, LISTES } from "../simulation/monde-demo.ts";
 import type { OrqeaSimule } from "../simulation/orqea-simule.ts";
 
@@ -89,7 +88,7 @@ export async function banc(o: Options = {}) {
     input: unknown,
     options: { ctx?: UserContext; client?: OrqeaClient; lie?: boolean } = {},
   ): Promise<ToolExecutionResult> => {
-    const outils = creerRegistreTamis().toolsetFor(
+    const outils = createDefaultRegistry().toolsetFor(
       { id: "tamis", tools: TOUS_LES_OUTILS },
       { orqea: options.client ?? orqea.client(), links: createLinkPolicy({ publicOrigin: "https://orqea.test" }), now: () => MAINTENANT },
     );

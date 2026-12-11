@@ -15,7 +15,7 @@
  */
 import type { OrqeaReader } from "@pod/core";
 import type { Board, Carte, CarteTrouvee, ErreurLecture, Etiquette, Liste, Priorite } from "./orqea.ts";
-import { lireBoards, lireCarte, lireEtiquettes, lireListes, lirePriorites, rechercherDansBoard } from "./orqea.ts";
+import { lireBoardsParmi, lireCarte, lireEtiquettes, lireListes, lirePriorites, rechercherDansBoard } from "./orqea.ts";
 import { fail, ok, type Result } from "./resultat.ts";
 
 const marque: unique symbol = Symbol("PorteeLecture");
@@ -46,7 +46,7 @@ function verifierDans(boards: readonly Board[], boardId: number): Result<Board, 
 
 /** Vérifie un board avant d'y lire quoi que ce soit (SEC-13). */
 export async function verifierBoard(lecteur: OrqeaReader, boardId: number): Promise<Result<Board, ErreurPortee>> {
-  const boards = await lireBoards(lecteur);
+  const boards = await lireBoardsParmi(lecteur, [boardId]);
   if (!boards.ok) return fail(versErreurPortee(boards.error));
   return verifierDans(boards.data, boardId);
 }
@@ -57,7 +57,7 @@ export async function preparerPorteeLecture(
   boardId: number,
   boardsRoutage: readonly number[] = [],
 ): Promise<Result<PorteeLecture, ErreurPortee>> {
-  const boards = await lireBoards(lecteur);
+  const boards = await lireBoardsParmi(lecteur, [boardId, ...boardsRoutage]);
   if (!boards.ok) return fail(versErreurPortee(boards.error));
   const board = verifierDans(boards.data, boardId);
   if (!board.ok) return board;

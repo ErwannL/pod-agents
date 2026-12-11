@@ -1,15 +1,16 @@
 /**
  * Fumée : Tamis tel que le catalogue du Pod le déclare (`agent.ts`, `defineAgent` du
- * socle, chargé par `agents/index.ts`) et tel que la fabrique d'agent différé
- * l'instanciera depuis les services du socle, trie une carte de bout en bout.
+ * socle, chargé par `agents/index.ts`, `runDeferred` pour l'exécuteur différé) et tel que
+ * la fabrique des routes d'agent l'instanciera depuis les services du socle. Le parcours
+ * complet par la passerelle est dans `bout-en-bout.test.ts`.
  */
-import { createLinkPolicy, createMemoryLogger, isAgentDefinition, loadAgentsFromDirectory } from "@pod/core";
+import { allToolsOf, createLinkPolicy, createMemoryLogger, isAgentDefinition, loadAgentsFromDirectory } from "@pod/core";
 import { AGENTS_DIR, loadAllAgents } from "@pod/agents";
 import { createDefaultRegistry } from "@pod/tools";
 import { describe, expect, it } from "vitest";
 import agentTamis, { OUTILS_DELEGUES_TAMIS, OUTILS_TAMIS } from "../agent.ts";
 import { CONFIG_TAMIS } from "../src/config.ts";
-import { creerRegistreTamis } from "../src/registre.ts";
+import { bilanDiffere, issueDifferee } from "../src/differe.ts";
 import type { AgentRuntime } from "../src/socle.ts";
 import { creerTamisDepuisRuntime, lirePromptTamis, stockagePourEnvironnement } from "../src/tamis.ts";
 import { trieur } from "./aides.ts";
@@ -35,22 +36,31 @@ describe("catalogue des agents", () => {
       maxIterations: 3,
       triggers: ["event", "schedule"],
       tools: [...OUTILS_TAMIS],
+      toolsByTrigger: { event: [...OUTILS_TAMIS], schedule: [...OUTILS_TAMIS] },
     });
+    expect(agentTamis.runDeferred).toBeTypeOf("function");
+    // Plafonds de toute l'exécution (lot horaire compris), dérogation justifiée par le cahier.
     expect(agentTamis.limits).toMatchObject({
       maxIterations: 3,
-      maxDurationMs: CONFIG_TAMIS.delaiSuggestionMs,
+      maxDurationMs: CONFIG_TAMIS.dureeExecutionMs,
+      maxTotalTokens: CONFIG_TAMIS.jetonsExecution,
       maxOutputTokensPerCall: CONFIG_TAMIS.maxTokensSortie,
       maxToolCallsPerIteration: CONFIG_TAMIS.appelsParTour,
     });
+    expect(agentTamis.limitsRationale).toMatch(/docs\/agents\/tamis\.md/);
+    // Une carte tient toujours dans l'exécution, avec sa marge.
+    expect(CONFIG_TAMIS.dureeExecutionMs).toBeGreaterThan(CONFIG_TAMIS.delaiSuggestionMs + CONFIG_TAMIS.margeMs);
     expect(Object.isFrozen(agentTamis)).toBe(true);
   });
 
-  it("la passerelle accepte ses outils (registre par défaut) ; apply_triage reste au registre de Tamis", () => {
-    expect(() => createDefaultRegistry().assertKnown(agentTamis.id, agentTamis.tools)).not.toThrow();
-    expect(createDefaultRegistry().has("apply_triage")).toBe(false);
-    const registre = creerRegistreTamis();
-    expect(() => registre.assertKnown("tamis", [...OUTILS_TAMIS, ...OUTILS_DELEGUES_TAMIS])).not.toThrow();
-    expect(registre.get("apply_triage")?.level).toBe("delegated");
+  it("la passerelle accepte ses outils (registre par défaut, apply_triage compris, niveau delegated)", () => {
+    const registre = createDefaultRegistry();
+    expect(() => registre.assertKnown(agentTamis.id, allToolsOf(agentTamis))).not.toThrow();
+    expect(agentTamis.tools).toEqual(expect.arrayContaining([...OUTILS_DELEGUES_TAMIS]));
+    for (const nom of OUTILS_DELEGUES_TAMIS) expect(registre.get(nom)?.level).toBe("delegated");
+    for (const nom of OUTILS_TAMIS.filter((n) => !OUTILS_DELEGUES_TAMIS.some((d) => d === n))) {
+      expect(registre.get(nom)?.level, nom).toBe("propose");
+    }
   });
 });
 
@@ -70,16 +80,17 @@ describe("fumée", () => {
       environment: "test",
     };
     const hooks = creerTamisDepuisRuntime(runtime);
-    expect(hooks.onEvent).toBeTypeOf("function");
-    expect(hooks.onSchedule).toBeTypeOf("function");
     expect(hooks.routes?.length).toBeGreaterThan(5);
+    expect(hooks.eraseUserData).toBeTypeOf("function");
+    expect(hooks.purge).toBeTypeOf("function");
 
     delegationTamis(orqea);
     const ctx = orqea.contexte(orqea.emettreJetonDelegue("del_paul_produit"));
     const { evenement } = orqea.creerCarte({ listId: LISTES.aTrier, titre: "Le paiement échoue", source: "form" });
-    expect(await hooks.onEvent?.(ctx, evenement)).toEqual({ status: "trie" });
-    expect(await hooks.onEvent?.(ctx, evenement)).toEqual({ status: "ignore", reason: "deja_traite" });
-    expect(await hooks.onSchedule?.(ctx)).toEqual({ status: "termine" });
+    // Issues telles que l'exécuteur différé les reçoit.
+    expect(issueDifferee(await hooks.traiterEvenement(ctx, evenement))).toEqual({ status: "completed", reason: "suggere" });
+    expect(issueDifferee(await hooks.traiterEvenement(ctx, evenement))).toEqual({ status: "skipped", reason: "deja_traite" });
+    expect(bilanDiffere(await hooks.lotHoraire(ctx))).toEqual({ status: "completed", reason: "lot_termine" });
     expect(modele.requetes).toHaveLength(1);
     const journaux = logger.entries();
     expect(journaux.some((j) => j["event"] === "tamis.run" && j["outcome"] === "trie" && j["agent"] === "tamis")).toBe(true);

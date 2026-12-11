@@ -20,8 +20,9 @@
  * L'état d'une exécution (carte, révision, candidats, gestes, stockage) n'est pas une
  * entrée du modèle : le pipeline le lie à l'exécution par `executerDansRun`. Hors
  * d'une exécution (appel direct, sondes de cloisonnement), un outil relit la carte
- * avec le jeton de l'appelant (refus si révoqué, introuvable si hors droits ou chiffrée),
- * puis répond « introuvable » : il ne sert qu'au tri.
+ * avec le jeton de l'appelant (refus si révoqué, introuvable si hors droits, chiffrée ou,
+ * sous délégation, hors des boards délégués), puis répond `hors_tri` sans rien faire :
+ * il ne sert qu'au tri (voir `controlerPortee`).
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { ToolSpec } from "@pod/core";
@@ -91,10 +92,26 @@ function erreurOutil(erreur: ErreurEcriture): ToolError {
 }
 
 /**
+ * Hors d'un tri lié par le pipeline (appel direct, sonde de cloisonnement), un outil ne
+ * fait rien : il relit la carte avec le jeton de l'appelant, puis répond `hors_tri`.
+ * - `not_found` (outils `propose_*`) : la réponse ne distingue pas une carte hors tri
+ *   d'une carte inexistante ;
+ * - `ok` (`apply_triage`) : la carte ET son board ont passé tous les contrôles de
+ *   cloisonnement (lecture avec le jeton, board délégué, accessible et non chiffré) ;
+ *   rien n'est écrit pour autant. C'est ce qui donne un sens aux sondes du banc commun
+ *   sous délégation (`evals/isolation/delegated.ts`), dont le cas nominal attend `ok`.
+ */
+type IssueHorsTri = "not_found" | "ok";
+
+/**
  * Portée de l'appel : exécution liée (délégation, propriétaire, agent), puis relecture
  * de la carte avec le jeton de l'appelant. Rien n'est lu si la portée est fausse.
  */
-async function controlerPortee(taskId: number | undefined, tc: ToolContext): Promise<{ run: EtatRun; carte: Carte }> {
+async function controlerPortee(
+  taskId: number | undefined,
+  tc: ToolContext,
+  horsTri: IssueHorsTri = "not_found",
+): Promise<{ run: EtatRun; carte: Carte }> {
   const run = liaison.getStore();
   if (run) {
     const { portee } = run;
@@ -109,7 +126,17 @@ async function controlerPortee(taskId: number | undefined, tc: ToolContext): Pro
   const carte = await lireCarte(tc.orqea, cardId);
   if (!carte.ok) throw erreurOutil(carte.error);
   if (!run) {
-    throw new ToolError("hors_tri", "Cet outil ne sert que pendant un tri de Tamis, sous délégation.", "not_found");
+    // Sous délégation (SEC-14) : une carte hors des boards délégués n'existe pas, comme pour `get_task`.
+    if (tc.delegation && !tc.delegation.boardIds.includes(String(carte.data.boardId))) throw introuvable();
+    if (horsTri === "ok") {
+      // Écriture sans clic : le board est relu aussi (accessible, non chiffré, SEC-13) avant de répondre.
+      const board = await verifierBoard(tc.orqea, carte.data.boardId);
+      if (!board.ok) {
+        if (board.error === "board_chiffre") throw new ToolError("board_chiffre", "Board chiffré : Tamis n'y fait rien.", "denied");
+        throw erreurOutil(board.error);
+      }
+    }
+    throw new ToolError("hors_tri", "Cet outil ne sert que pendant un tri de Tamis, sous délégation : rien n'a été fait.", horsTri);
   }
   if (carte.data.boardId !== run.portee.boardId || carte.data.archivee) throw introuvable();
   return { run, carte: carte.data };
@@ -306,7 +333,7 @@ export const applyTriage = defineTool({
     DESCRIPTION_COMMUNE,
   input: ENTREE_TRI,
   async handler(input, tc): Promise<ResultatApplication> {
-    const { run, carte } = await controlerPortee(input.taskId, tc);
+    const { run, carte } = await controlerPortee(input.taskId, tc, "ok");
     if (run.compteRendu.triTermine) throw new ToolError("deja_enregistre", "Le tri de cette carte est déjà enregistré.", "invalid_input");
     const ecrivain = tc.writer;
     if (!ecrivain) throw new ToolError("not_allowed", "Écriture non autorisée.", "denied");
@@ -509,25 +536,17 @@ export const proposeMoveBoard = defineTool({
 // ---------------------------------------------------------------------------
 
 /**
- * Outils de Tamis du registre par défaut (`createDefaultRegistry`), avec leurs sondes
- * de cloisonnement dans `evals/isolation/probes.ts`.
+ * Outils de Tamis, tous dans le registre par défaut (`createDefaultRegistry`), avec leurs
+ * sondes de cloisonnement dans `evals/isolation/probes.ts` : les `propose_*` sont joués
+ * en conversation, `apply_triage` (niveau `delegated`) sous délégation, en `event`, par le
+ * banc commun (`evals/isolation/delegated.ts`).
  */
-export const OUTILS_TAMIS = ["propose_triage", "propose_merge", "propose_move_board"] as const;
+export const OUTILS_TAMIS = ["propose_triage", "apply_triage", "propose_merge", "propose_move_board"] as const;
 
-/** Enregistre les outils de Tamis du registre par défaut (et, pour l'adaptateur, `apply_triage`). */
-export function enregistrerOutilsTamis(registre: ToolRegistry, options: { delegue?: boolean } = {}): ToolRegistry {
-  registre.register(proposeTriage).register(proposeMerge).register(proposeMoveBoard);
-  if (options.delegue) registre.register(applyTriage);
-  return registre;
+/** Enregistre les quatre outils de Tamis. */
+export function enregistrerOutilsTamis(registre: ToolRegistry): ToolRegistry {
+  return registre.register(proposeTriage).register(applyTriage).register(proposeMerge).register(proposeMoveBoard);
 }
-
-/**
- * `apply_triage`, niveau `delegated`, est enregistré par l'adaptateur de Tamis
- * (`agents/tamis/src/registre.ts`) : la suite de cloisonnement du socle appelle chaque
- * outil du registre par défaut en `chat`, où un outil `delegated` est toujours refusé
- * (voir agents/tamis/DECISIONS.md).
- */
-export const OUTIL_DELEGUE_TAMIS = applyTriage;
 
 export type NomOutilTamis = "propose_triage" | "apply_triage" | "propose_merge" | "propose_move_board";
 
