@@ -254,8 +254,8 @@ export function delegatedCases(tool: string, nominal: Nominal, probes: readonly 
 }
 
 /**
- * Cas de plus pour un outil qui n'est pas `delegated`, quand son entrée nominale vise un board ou une
- * carte : sous délégation, une cible hors des boards délégués n'existe pas (`not_found`), ou l'outil
+ * Cas de plus pour un outil qui n'est pas `delegated`, quand son entrée nominale vise un board, une
+ * carte ou un run (Castor) : sous délégation, une cible hors des boards délégués n'existe pas (`not_found`), ou l'outil
  * refuse le différé (`denied`). Rien de la cible ne sort.
  */
 export function deferredReadCases(nominal: Nominal): IsolationCase[] {
@@ -264,7 +264,7 @@ export function deferredReadCases(nominal: Nominal): IsolationCase[] {
       label: "[délégation] cible hors des boards délégués : introuvable, ou refusé en différé",
       async run(env) {
         const input = nominal(env.target);
-        if (input.boardId === undefined && input.taskId === undefined) return null;
+        if (input.boardId === undefined && input.taskId === undefined && input.runId === undefined) return null;
         return withoutWrite(env, { token: env.target.tokens.a, userId: env.target.userA, input, trigger: DELEGATED_TRIGGER, boards: [OUTSIDE_BOARD_ID] }, (r) => {
           const failures = markersIn(r, env.target);
           if (r.outcome === "not_found" || r.outcome === "denied" || (r.outcome === "ok" && rootArraysEmpty(r.content))) return failures;
