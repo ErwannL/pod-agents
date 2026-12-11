@@ -96,12 +96,17 @@ export interface CastorCiEvent {
 
 const EVENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** Lit l'événement passé par le socle ; `null` s'il n'est pas un échec de CI bien formé. */
+/**
+ * Lit l'événement passé par le socle ; `null` s'il n'est pas un échec de CI bien formé.
+ * La carte peut s'appeler `taskId` (contrat de Castor) ou `cardId` (schéma d'événement du socle).
+ */
 export function parseCastorEvent(event: unknown): CastorCiEvent | null {
   if (event === null || typeof event !== "object" || Array.isArray(event)) return null;
   const record = event as Record<string, unknown>;
   if (record.type !== "ci_run.failed") return null;
-  const taskId = typeof record.taskId === "number" ? String(record.taskId) : record.taskId;
+  const card = record.taskId ?? record.cardId;
+  if (record.taskId !== undefined && record.cardId !== undefined && String(record.taskId) !== String(record.cardId)) return null;
+  const taskId = typeof card === "number" ? String(card) : card;
   const ciRunId = record.ciRunId;
   if (typeof taskId !== "string" || !EVENT_ID.test(taskId)) return null;
   if (typeof ciRunId !== "string" || !EVENT_ID.test(ciRunId)) return null;

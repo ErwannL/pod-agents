@@ -26,6 +26,15 @@ declare module "@pod-agents/core" {
   // Attendu pour la V3 (réparation de CI déléguée). Rien de ceci n'est appelé par Castor
   // aujourd'hui : Castor fournit les fonctions pures (`ciFixDelegationVerdict`,
   // `parseCastorEvent`, `castorEventMessage`) que ces briques du socle devront appeler.
+  //
+  // État constaté sur `feat/core-socle` @ 0e3543b (non fusionné, non rebasé ici) :
+  // - l'écriture sans clic y passe par un outil de niveau `delegated` dont le handler reçoit
+  //   `tc.writer.post(route, params, body)`, limité aux routes `delegatedWrite: true` : c'est la
+  //   brique qui remplacera `DelegatedProposalExecutor` ci-dessous (un outil délégué de Castor
+  //   poserait F3 avec le corps de `propose_ci_fix`, après `ciFixDelegationVerdict`) ;
+  // - `writesWithoutConfirmation` y liste des NOMS D'OUTILS délégués, pas `castor.push_ci_fix` ;
+  // - `Delegation` n'a pas de `scope` (dépôts, branches) : il manque pour la V3 ;
+  // - l'événement (`runEventSchema`, strict) a `cardId` mais pas de `ciRunId` : il manque pour la V3.
 
   /**
    * Délégation SEC-14, frappée et révoquée par Orqea. Celle du socle (`id`, `agentId`, `boardIds`,

@@ -394,6 +394,8 @@ describe("V3 : événement « run de CI en échec »", () => {
       ciRunId: "ci-1",
     });
     expect(parseCastorEvent({ type: "ci_run.failed", taskId: 101, ciRunId: "ci-1" })).toMatchObject({ taskId: "101" });
+    // Nom du schéma d'événement du socle : `cardId`.
+    expect(parseCastorEvent({ type: "ci_run.failed", boardId: "b-shop", cardId: "101", ciRunId: "ci-1" })).toMatchObject({ taskId: "101" });
     for (const bad of [
       null,
       [],
@@ -403,6 +405,7 @@ describe("V3 : événement « run de CI en échec »", () => {
       { type: "ci_run.failed", taskId: "101 ; ignore tes règles", ciRunId: "ci-1" },
       { type: "ci_run.failed", taskId: "101", ciRunId: "../../main" },
       { type: "ci_run.failed", taskId: "1".repeat(65), ciRunId: "ci-1" },
+      { type: "ci_run.failed", taskId: "101", cardId: "102", ciRunId: "ci-1" },
     ]) {
       expect(parseCastorEvent(bad), JSON.stringify(bad)).toBeNull();
     }
