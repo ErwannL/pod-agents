@@ -12,7 +12,7 @@ import type { UserContext } from "@pod/core";
 import { tamis } from "@pod/tools";
 import { confirmerAnnulation, preparerAnnulation, type ErreurAnnulation } from "./annulation.ts";
 import { veille } from "./config.ts";
-import type { ContexteTamis } from "./pipeline.ts";
+import type { ContexteTamisClient } from "./pipeline.ts";
 import { construireResume, tauxAccord } from "./resume.ts";
 import type { AgentRoute, AgentRouteResponse } from "./socle.ts";
 
@@ -79,7 +79,7 @@ function vueTri(e: EntreeJournal) {
 
 /** Vérifie que l'utilisateur voit la liste dans Orqea (board non chiffré). */
 async function listeAccessible(
-  t: ContexteTamis,
+  t: ContexteTamisClient,
   ctx: UserContext,
   boardId: number,
   listeId: number,
@@ -110,7 +110,7 @@ function reponseAnnulation(erreur: ErreurAnnulation): AgentRouteResponse {
   }
 }
 
-export function routesTamis(t: ContexteTamis): AgentRoute[] {
+export function routesTamis(t: ContexteTamisClient): AgentRoute[] {
   return [
     {
       // Bandeau de la carte : « Tamis suggère… » et « Rangé par Tamis · Annuler ».

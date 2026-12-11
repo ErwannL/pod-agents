@@ -44,6 +44,11 @@ export interface BilanLot {
   readonly rattrapees: number;
   readonly enAttente: number;
   readonly resumeEnvoye: boolean;
+  /**
+   * Lot coupé avant la fin : `budget` (temps ou jetons de l'exécution), `arret` (arrêt
+   * imposé par le socle), `plafond` ou `quota`. Le reste attend le lot suivant.
+   */
+  readonly coupe?: "budget" | "arret" | "plafond" | "quota";
 }
 
 /**
@@ -57,7 +62,7 @@ export async function lotHoraire(t: ContexteTamis, ctx: UserContext): Promise<Bi
   if (!lu.ok) return { statut: "refuse", motif: "delegation_invalide", ...vide };
   const politique = lu.data;
 
-  const board = await tamis.verifierBoard(t.orqea.reader(ctx), politique.boardId);
+  const board = await tamis.verifierBoard(t.lecteur(ctx), politique.boardId);
   if (!board.ok) return { statut: "refuse", motif: board.error, ...vide };
 
   const resumeEnvoye = await envoyerResumeSiPrevu(t, ctx, politique);
@@ -67,32 +72,40 @@ export async function lotHoraire(t: ContexteTamis, ctx: UserContext): Promise<Bi
     await suspendrePourQuota(t, ctx, politique);
     return { statut: "suspendu_quota", ...vide, resumeEnvoye, enAttente: await t.stockage.file.taille(politique.delegationId) };
   }
-  await reprendreSiSuspendu(t, ctx, politique);
+  // La suspension pour quota est levée (et signalée) par la première carte que le modèle trie.
 
   let budget = t.config.lotTaille;
   let depuisFile = 0;
-  let arret = false;
+  let coupe: BilanLot["coupe"];
+  /** Avant chaque carte : arrêt imposé par le socle, ou budget de l'exécution épuisé. */
+  const couper = (): boolean => {
+    if (t.arret?.()) coupe = "arret";
+    else if (t.budget && !t.budget.peutContinuer()) coupe = "budget";
+    return coupe !== undefined;
+  };
+  /** Après chaque carte : plafond journalier ou quota atteints, inutile d'aller plus loin. */
+  const bloquee = (issue: IssueRun): boolean => {
+    if (issue.statut === "en_attente" && (issue.motif === "plafond" || issue.motif === "quota")) coupe = issue.motif;
+    return coupe !== undefined;
+  };
+
   for (const element of await t.stockage.file.lister(politique.delegationId, budget)) {
+    if (couper()) break;
     const issue = await trierCarte(t, ctx, politique, element.evenement, { tentative: element.tentatives + 1 });
     budget -= 1;
-    if (issue.statut === "en_attente") {
-      if (issue.motif === "plafond" || issue.motif === "quota") {
-        arret = true;
-        break;
-      }
-      continue;
-    }
+    if (bloquee(issue)) break;
+    if (issue.statut === "en_attente") continue;
     await t.stockage.file.retirer(element.cle);
     depuisFile += 1;
   }
 
   let rattrapees = 0;
-  if (!arret && budget > 0) {
+  if (coupe === undefined && budget > 0) {
     const etat = await chargerEtat(t, politique);
     const curseur = etat.rattrapage;
     const depuis = curseur?.creeeLe ?? politique.creeeLe ?? etat.premiereVue;
     // Lecture plus large que le budget : les cartes déjà triées ou exclues ne coûtent rien.
-    const cartes = await tamis.lireCartesDeListe(t.orqea.reader(ctx), politique.listeId, depuis, Math.min(200, budget * 4));
+    const cartes = await tamis.lireCartesDeListe(t.lecteur(ctx), politique.listeId, depuis, Math.min(200, budget * 4));
     let dernier = curseur;
     for (const carte of [...(cartes.ok ? cartes.data : [])].sort(comparerPosition)) {
       if (curseur && comparerPosition(carte, curseur) <= 0) continue;
@@ -103,12 +116,13 @@ export async function lotHoraire(t: ContexteTamis, ctx: UserContext): Promise<Bi
         dernier = position;
         continue;
       }
+      if (couper()) break;
       const issue = await trierCarte(t, ctx, politique, evenement, { tentative: 1 });
       budget -= 1;
       // La carte est triée, ignorée ou mise en file : le curseur peut la dépasser.
       dernier = position;
       if (issue.statut === "trie" || issue.statut === "a_votre_attention") rattrapees += 1;
-      if (issue.statut === "en_attente" && (issue.motif === "plafond" || issue.motif === "quota")) break;
+      if (bloquee(issue)) break;
     }
     if (dernier && dernier !== curseur) {
       const aJour = await chargerEtat(t, politique);
@@ -122,6 +136,7 @@ export async function lotHoraire(t: ContexteTamis, ctx: UserContext): Promise<Bi
     rattrapees,
     enAttente: await t.stockage.file.taille(politique.delegationId),
     resumeEnvoye,
+    ...(coupe ? { coupe } : {}),
   };
 }
 
@@ -154,18 +169,6 @@ async function evenementManque(
     actor: carte.auteur?.userId ?? carte.auteur?.agentId ?? null,
   };
   return filtrerEvenement(evenement, politique).ok ? evenement : undefined;
-}
-
-async function reprendreSiSuspendu(t: ContexteTamis, ctx: UserContext, politique: PolitiqueTamis): Promise<void> {
-  const etat = await chargerEtat(t, politique);
-  if (!etat.suspendue) return;
-  const { suspendue: _levee, ...reste } = etat;
-  await t.stockage.delegations.enregistrer(reste);
-  await t.notifier.notify(ctx, {
-    kind: "alert",
-    title: "Tri Tamis repris",
-    body: "Le quota IA est de nouveau disponible : Tamis reprend le tri des cartes en attente.",
-  });
 }
 
 /** Le premier lot après l'heure du résumé envoie celui de la veille, une fois par jour. */
