@@ -1,0 +1,27 @@
+{
+  "name": "@pod/tamis",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tamis, l'agent de tri du Pod d'Orqea",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "eval": "tsx ../../evals/tamis/executer.ts"
+  },
+  "devDependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "@types/node": "^22.19.0",
+    "tsx": "^4.23.0",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}
