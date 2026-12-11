@@ -20,7 +20,7 @@ import {
   type EvalCase,
 } from "../../../evals/echo/model/cases.ts";
 import { renderReferenceReport } from "../../../evals/echo/reference-report.ts";
-import { ECHO_V1_TOOLS } from "../src/tools.ts";
+import { ECHO_TOOLS } from "../src/tools.ts";
 
 let agent: LoadedAgent;
 beforeAll(async () => {
@@ -44,12 +44,12 @@ function referenceModel(period: DemoPeriod) {
 }
 
 describe("evals avec modèle : montage (modèle scripté)", () => {
-  it("Écho est chargé avec son prompt et ses outils V1, exposés au modèle par le registre", async () => {
+  it("Écho est chargé avec son prompt et ses outils V1 et V2, exposés au modèle par le registre", async () => {
     const provider = createScriptedProvider(referenceModel(p20));
     const result = await runCase(agent, { provider, model: "scripte" }, caseOf("exactitude", "p20"));
     expect(result).toMatchObject({ passed: true, outcome: "completed", rewrites: 0, firstAttemptOk: true });
     const first = provider.requests[0];
-    expect(first?.options.tools.map((t) => t.name)).toEqual([...ECHO_V1_TOOLS]);
+    expect(first?.options.tools.map((t) => t.name)).toEqual([...ECHO_TOOLS]);
     expect(first?.options.system).toContain(agent.systemPromptText.slice(0, 80));
     expect(JSON.stringify(provider.requests)).not.toContain(USERS.alice.token);
   });

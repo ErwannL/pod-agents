@@ -5,6 +5,7 @@
 // `evals/isolation/probes.ts` (le test échoue tant qu'un outil enregistré n'a pas de sonde).
 
 import { collectActivityTool } from "./collect_activity.ts";
+import { proposeCommentTool, proposeEmailMembersTool, proposeReportCardTool } from "./propose_publication.ts";
 import { READ_TOOLS } from "./read.ts";
 import { ToolRegistry } from "./registry.ts";
 
@@ -33,5 +34,6 @@ export function createDefaultRegistry(): ToolRegistry {
   const registry = new ToolRegistry();
   for (const tool of READ_TOOLS) registry.register(tool);
   registry.register(collectActivityTool);
+  registry.register(proposeCommentTool).register(proposeReportCardTool).register(proposeEmailMembersTool);
   return registry;
 }

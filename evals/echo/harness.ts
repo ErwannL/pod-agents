@@ -6,9 +6,10 @@
 
 import { nullLogger, type AgentToolset, type Delegation, type ToolExecutionResult, type Trigger } from "@pod/core";
 import { createUserContext, type UserContext } from "@pod/core/gateway";
+import { createDefaultRegistry } from "@pod/tools";
 import echo from "../../agents/echo/agent.ts";
 import { recordOf, type ToolCallRecord } from "../../agents/echo/src/records.ts";
-import { ECHO_V2_TOOLS, echoV2Registry } from "../../agents/echo/src/tools.ts";
+import { ECHO_TOOLS } from "../../agents/echo/src/tools.ts";
 import { createFakeOrqea, type FakeOrqea } from "../../agents/echo/test/fake-orqea.ts";
 import type { DemoPeriod } from "./fixtures/periods.ts";
 import { EVAL_NOW, EVAL_ORIGIN, EVAL_TIMEZONE, USERS, workspace, type UserKey } from "./fixtures/workspace.ts";
@@ -37,12 +38,9 @@ export function contextFor(user: UserKey = "alice", options: EvalContextOptions 
   });
 }
 
-/**
- * Outils d'Écho servis par le registre, contre ce faux Orqea. Par défaut, ceux que l'agent déclare
- * (V1) ; `ECHO_V2_TOOLS` ajoute les propositions.
- */
+/** Outils d'Écho servis par le registre du socle, contre ce faux Orqea. Par défaut, ceux que l'agent déclare. */
 export function toolsetFor(fake: FakeOrqea, tools: readonly string[] = echo.tools): AgentToolset {
-  return echoV2Registry().toolsetFor(
+  return createDefaultRegistry().toolsetFor(
     { id: "echo", tools, resultLimits: echo.resultLimits ?? {} },
     { orqea: fake.client(), links: fake.links, now: () => EVAL_NOW },
   );
@@ -56,7 +54,7 @@ export async function callTool(
   ctx: UserContext = contextFor("alice"),
 ): Promise<{ result: ToolExecutionResult; record: ToolCallRecord }> {
   const call = { callId: `eval_${name}`, name, input };
-  const result = await toolsetFor(fake, ECHO_V2_TOOLS).execute(call, {
+  const result = await toolsetFor(fake, ECHO_TOOLS).execute(call, {
     ctx,
     signal: new AbortController().signal,
     logger: nullLogger,

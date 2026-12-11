@@ -5,10 +5,10 @@
 
 import { nullLogger, type AgentToolset, type Delegation, type ToolExecutionResult, type Trigger } from "@pod/core";
 import { createUserContext, type UserContext } from "@pod/core/gateway";
-import type { ToolRegistry } from "@pod/tools";
+import { createDefaultRegistry, type ToolRegistry } from "@pod/tools";
 import echo from "../agent.ts";
 import { recordOf, type ToolCallRecord } from "../src/records.ts";
-import { ECHO_V2_TOOLS, echoV2Registry } from "../src/tools.ts";
+import { ECHO_TOOLS } from "../src/tools.ts";
 import { at, createFakeOrqea, type FakeOrqea, type FakeWorkspace } from "./fake-orqea.ts";
 
 export const NOW = new Date("2026-12-10T09:00:00.000Z");
@@ -95,6 +95,8 @@ export interface ContextOptions {
   readonly timeZone?: string;
   readonly trigger?: Trigger;
   readonly delegation?: Delegation | null;
+  /** Agent du contexte (`echo` par défaut). */
+  readonly agentId?: string;
 }
 
 /** Contexte utilisateur tel que la passerelle le construit (seuls les tests y ont droit). */
@@ -106,16 +108,16 @@ export function contextFor(token: string, options: ContextOptions = {}): UserCon
       locale: options.locale ?? "fr",
       timeZone: options.timeZone ?? "Europe/Paris",
     },
-    agentId: "echo",
+    agentId: options.agentId ?? "echo",
     trigger: options.trigger ?? "chat",
     delegation: options.delegation ?? null,
   });
 }
 
-/** Outils d'Écho (V1 et V2) servis par le registre, avec les limites de résultat d'Écho. */
-export function echoToolset(fake: FakeOrqea, registry: ToolRegistry = echoV2Registry(), now: Date = NOW): AgentToolset {
+/** Outils déclarés par Écho (V1 et V2), servis par le registre par défaut, avec ses limites de résultat. */
+export function echoToolset(fake: FakeOrqea, registry: ToolRegistry = createDefaultRegistry(), now: Date = NOW): AgentToolset {
   return registry.toolsetFor(
-    { id: "echo", tools: [...ECHO_V2_TOOLS], resultLimits: echo.resultLimits ?? {} },
+    { id: "echo", tools: [...ECHO_TOOLS], resultLimits: echo.resultLimits ?? {} },
     { orqea: fake.client(), links: fake.links, now: () => now },
   );
 }

@@ -31,6 +31,9 @@ export interface Probe {
   delegatedBoards?(t: IsolationTarget): readonly number[];
 }
 
+/** Texte des sondes de publication d'Écho. */
+const PROPOSED_TEXT = "Compte rendu de la semaine.";
+
 /** Entrée valide pour chaque outil (sert aux tests de jeton révoqué / de mauvaise portée). */
 export const NOMINAL_INPUT: Record<string, (t: IsolationTarget) => Record<string, unknown>> = {
   list_my_tasks: () => ({}),
@@ -45,6 +48,11 @@ export const NOMINAL_INPUT: Record<string, (t: IsolationTarget) => Record<string
   list_notifications: () => ({}),
   get_timer: () => ({}),
   collect_activity: (t) => ({ boardId: t.own.boardId, ...lastSevenDays() }),
+  // Propositions de publication d'Écho (V2) : une liste du faux serveur (board × 10 + 1) ; en
+  // recette, une liste inconnue rend `not_found`.
+  propose_comment: (t) => ({ taskId: t.own.taskId, text: PROPOSED_TEXT }),
+  propose_report_card: (t) => ({ boardId: t.own.boardId, listId: t.own.boardId * 10 + 1, title: "Compte rendu", text: PROPOSED_TEXT }),
+  propose_email_members: (t) => ({ boardId: t.own.boardId, memberIds: [t.userA], subject: "Compte rendu", text: PROPOSED_TEXT }),
 };
 
 /** Période du jour d'il y a 7 jours à aujourd'hui compris (fuseau des contextes de test). */
@@ -215,26 +223,8 @@ export const PROBES: readonly Probe[] = [
     },
     richOnly: true,
   },
-];
-
-// ── Outils de proposition d'Écho (V2) ─────────────────────────────────────────────────────
-// `propose_comment`, `propose_report_card`, `propose_email_members` ne sont pas encore dans
-// `createDefaultRegistry` : leur handler doit connaître l'agent du contexte, que `ToolContext`
-// ne donne pas (voir packages/tools/src/propose_publication.ts). Leurs sondes sont donc à part et
-// jouées par agents/echo/test/isolation.test.ts. Le jour où le registre par défaut les porte :
-// fusionner ces deux tables dans NOMINAL_INPUT et PROBES, et supprimer ce test d'Écho.
-
-const PROPOSED_TEXT = "Compte rendu de la semaine.";
-
-/** Entrée valide de chaque outil de proposition (sert aux tests de jeton révoqué / de mauvaise portée). */
-export const PROPOSAL_NOMINAL_INPUT: Record<string, (t: IsolationTarget) => Record<string, unknown>> = {
-  propose_comment: (t) => ({ taskId: t.own.taskId, text: PROPOSED_TEXT }),
-  // Liste du faux serveur (board × 10 + 1) ; en recette, une liste inconnue rend `not_found`.
-  propose_report_card: (t) => ({ boardId: t.own.boardId, listId: t.own.boardId * 10 + 1, title: "Compte rendu", text: PROPOSED_TEXT }),
-  propose_email_members: (t) => ({ boardId: t.own.boardId, memberIds: [t.userA], subject: "Compte rendu", text: PROPOSED_TEXT }),
-};
-
-export const PROPOSAL_PROBES: readonly Probe[] = [
+  // Propositions de publication d'Écho (V2) : une sonde réussie rend `not_found` ou un refus, donc
+  // aucune proposition (le registre n'en émet que sur une issue `ok`).
   // propose_comment
   {
     tool: "propose_comment",

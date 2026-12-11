@@ -6,13 +6,13 @@ import { ConfigError, HARD_RUN_LIMITS, STANDARD_RUN_LIMITS, defineAgent, loadAge
 import { AGENTS_DIR } from "@pod/agents";
 import { FORBIDDEN_PROPERTY_PATTERNS, createDefaultRegistry, jsonSchemaOf, schemaPropertyNames } from "@pod/tools";
 import echo from "../agent.ts";
-import { ECHO_PROPOSAL_TOOLS, ECHO_V1_TOOLS, echoV2Registry } from "../src/tools.ts";
+import { ECHO_PROPOSAL_TOOLS, ECHO_TOOLS, ECHO_V1_TOOLS } from "../src/tools.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const prompt = readFileSync(join(here, "..", echo.systemPrompt), "utf8");
 const registry = createDefaultRegistry();
 
-describe("configuration d'Écho V1", () => {
+describe("configuration d'Écho", () => {
   it("suit le cahier : id, nom, modèle, itérations, déclencheurs", () => {
     expect(echo).toMatchObject({
       id: "echo",
@@ -42,11 +42,11 @@ describe("configuration d'Écho V1", () => {
     expect(() => defineAgent({ ...echo, limitsRationale: undefined })).toThrow(/limitsRationale/);
   });
 
-  it("déclare exactement les outils V1, tous enregistrés et en lecture", () => {
-    expect([...echo.tools]).toEqual([...ECHO_V1_TOOLS]);
+  it("déclare les outils V1 (lecture) et V2 (proposition), tous dans le registre par défaut", () => {
+    expect([...echo.tools]).toEqual([...ECHO_TOOLS]);
     expect(() => registry.assertKnown("echo", echo.tools)).not.toThrow();
-    for (const name of echo.tools) expect(registry.get(name)?.level, name).toBe("read");
-    expect(echo.tools.some((t) => t.startsWith("propose_"))).toBe(false);
+    for (const name of ECHO_V1_TOOLS) expect(registry.get(name)?.level, name).toBe("read");
+    for (const name of ECHO_PROPOSAL_TOOLS) expect(registry.get(name)?.level, name).toBe("propose");
   });
 
   it("est chargé par le catalogue des agents, prompt compris (comme au démarrage de la passerelle)", async () => {
@@ -61,16 +61,18 @@ describe("configuration d'Écho V1", () => {
     expect(() => defineAgent({ ...echo, tools: ["collect_activity", "orqea_api"] })).toThrow(/SEC-04/);
   });
 
-  it("aucun schéma d'outil d'Écho (V1 et V2) n'expose d'identifiant d'utilisateur, de propriétaire, de jeton ni d'adresse", () => {
-    const v2 = echoV2Registry();
-    for (const name of [...ECHO_V1_TOOLS, ...ECHO_PROPOSAL_TOOLS]) {
-      const schema = jsonSchemaOf(v2.get(name)!);
+  it("aucun schéma d'outil d'Écho (V1, V2) n'expose d'identifiant d'utilisateur, de propriétaire, de jeton ni d'adresse", () => {
+    const all = registry;
+    for (const name of ECHO_TOOLS) {
+      const schema = jsonSchemaOf(all.get(name)!);
       for (const prop of schemaPropertyNames(schema)) {
         for (const pattern of FORBIDDEN_PROPERTY_PATTERNS) expect(pattern.test(prop), `${name}.${prop}`).toBe(false);
-        if (name.startsWith("propose_")) {
-          expect(["to", "cc", "bcc", "address", "addresses", "emails", "recipients"]).not.toContain(prop.toLowerCase());
+        if (!ECHO_V1_TOOLS.includes(name as never)) {
+          expect(["to", "cc", "bcc", "address", "addresses", "emails", "recipients", "userid", "url"]).not.toContain(prop.toLowerCase());
         }
       }
+      const text = JSON.stringify(schema).toLowerCase();
+      for (const word of ["userid", "user_id", "token", "password", "apikey", "api_key"]) expect(text.includes(word), `${name} : ${word}`).toBe(false);
       expect(schema.additionalProperties, name).toBe(false);
     }
   });
@@ -109,12 +111,16 @@ describe("prompt système d'Écho", () => {
     ["liens limités aux cartes", /Les seuls liens admis sont les `url` des cartes/],
     ["introuvable", /Je ne trouve pas ce board\./],
     ["quatre tours au plus", /quatre tours au plus, réponse comprise/],
+    ["publication sur demande seulement", /que si l'utilisateur le demande dans sa consigne/],
+    ["confirmer ou annuler", /puis confirme ou annule/],
+    ["destinataires par identifiant", /désignés par leur identifiant[^.]*jamais par une adresse/],
+    ["jamais « publié »", /Ne dis jamais qu'un texte est publié ou envoyé/],
   ])("contient la règle : %s", (_label, pattern) => {
     expect(prompt).toMatch(pattern);
   });
 
-  it("ne cite que des outils d'Écho V1", () => {
+  it("ne cite que des outils déclarés par Écho", () => {
     const cited = [...prompt.matchAll(/`([a-z]+_[a-z_]+)`/g)].map((m) => m[1]);
-    for (const name of cited) expect([...ECHO_V1_TOOLS, "not_found"]).toContain(name);
+    for (const name of cited) expect([...ECHO_TOOLS, "not_found"]).toContain(name);
   });
 });

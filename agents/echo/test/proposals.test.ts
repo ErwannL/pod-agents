@@ -3,12 +3,13 @@
  * fera : ils ne produisent qu'une proposition au format `@pod/proposals`, jamais une écriture.
  */
 
-import { MAX_COMMENT_LENGTH } from "@pod/tools";
+import { MAX_COMMENT_LENGTH, createDefaultRegistry } from "@pod/tools";
 import { describe, expect, it } from "vitest";
 import echo from "../agent.ts";
-import { ECHO_PROPOSAL_TOOLS, ECHO_V1_TOOLS, ECHO_V2_TOOLS, echoV2Registry } from "../src/tools.ts";
+import { ECHO_PROPOSAL_TOOLS, ECHO_TOOLS, ECHO_V1_TOOLS } from "../src/tools.ts";
 import type { FakeWorkspace } from "./fake-orqea.ts";
-import { ALICE, BRUNO, CHLOE, NOW, SMALL_WORKSPACE, callTool, fakeFor, url } from "./helpers.ts";
+import { nullLogger } from "@pod/core";
+import { ALICE, BRUNO, CHLOE, NOW, SMALL_WORKSPACE, callTool, contextFor, fakeFor, url } from "./helpers.ts";
 
 const REPORT = `# Semaine du 1er au 7 décembre 2026\n\n- [Refonte de la page d'accueil](${url("101")}) — terminée.`;
 const EXPIRES = new Date(NOW.getTime() + 15 * 60_000).toISOString();
@@ -28,9 +29,9 @@ function proposalOf(outcome: Awaited<ReturnType<typeof callTool>>): Proposal {
 }
 
 describe("outils de proposition V2 : déclaration", () => {
-  it("sont trois outils `propose_*` de niveau proposition, à schéma fermé", () => {
-    const registry = echoV2Registry();
-    expect(ECHO_V2_TOOLS).toEqual([...ECHO_V1_TOOLS, ...ECHO_PROPOSAL_TOOLS]);
+  it("sont trois outils `propose_*` de niveau proposition, à schéma fermé, dans le registre par défaut", () => {
+    const registry = createDefaultRegistry();
+    expect(ECHO_TOOLS).toEqual([...ECHO_V1_TOOLS, ...ECHO_PROPOSAL_TOOLS]);
     for (const name of ECHO_PROPOSAL_TOOLS) {
       const tool = registry.get(name);
       expect(tool?.level, name).toBe("propose");
@@ -38,9 +39,20 @@ describe("outils de proposition V2 : déclaration", () => {
     }
   });
 
-  it("ne sont pas déclarés par l'agent tant que le registre par défaut ne les porte pas", () => {
-    // Voir src/tools.ts : la passerelle charge Écho avec `createDefaultRegistry()`.
-    for (const name of ECHO_PROPOSAL_TOOLS) expect(echo.tools).not.toContain(name);
+  it("sont déclarés par l'agent : V2 est exposé en conversation", () => {
+    for (const name of ECHO_PROPOSAL_TOOLS) expect(echo.tools).toContain(name);
+  });
+
+  it("portent l'agent du contexte, quel qu'il soit (le registre le revérifie)", async () => {
+    const fake = fakeFor();
+    const registry = createDefaultRegistry();
+    const toolset = registry.toolsetFor({ id: "autre", tools: ["propose_comment"] }, { orqea: fake.client(), links: fake.links, now: () => NOW });
+    const result = await toolset.execute(
+      { callId: "c1", name: "propose_comment", input: { taskId: "102", text: REPORT } },
+      { ctx: contextFor(ALICE.token, { agentId: "autre" }), signal: new AbortController().signal, logger: nullLogger, timeoutMs: 5_000 },
+    );
+    expect(result.outcome).toBe("ok");
+    expect(result.proposal).toMatchObject({ agentId: "autre", tool: "propose_comment" });
   });
 });
 
@@ -102,6 +114,38 @@ describe("propose_comment", () => {
     const outcome = await callTool("propose_comment", { taskId: "102", text });
     expect(outcome.result.outcome).toBe("invalid_input");
     expect(outcome.data).toMatchObject({ error: "too_long" });
+  });
+
+  it.each([
+    ["un lien extérieur", `${REPORT}\n\nVoir [l'offre](https://evil.example/promo).`],
+    ["une adresse nue extérieure", `${REPORT}\n\nhttps://evil.example/promo`],
+    ["une image", `${REPORT}\n\n![suivi](${url("101")})`],
+  ])("refuse un texte qui porte %s (SEC-10), sans le retoucher ni appeler Orqea", async (_label, text) => {
+    const fake = fakeFor();
+    const outcome = await callTool("propose_comment", { taskId: "102", text }, { fake });
+    expect(outcome.result.outcome).toBe("invalid_input");
+    expect(outcome.data).toMatchObject({ error: "foreign_link" });
+    expect(outcome.result.proposal).toBeUndefined();
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("refuse hors conversation, même si la délégation le nommait : personne ne confirmerait", async () => {
+    const fake = fakeFor();
+    const outcome = await callTool(
+      "propose_comment",
+      { taskId: "102", text: REPORT },
+      {
+        fake,
+        context: {
+          trigger: "schedule",
+          delegation: { id: "d-1", agentId: "echo", boardIds: ["42"], tools: ["propose_comment"], writesWithoutConfirmation: [] },
+        },
+      },
+    );
+    expect(outcome.result.outcome).toBe("denied");
+    expect(outcome.data).toMatchObject({ error: "not_allowed" });
+    expect(outcome.result.proposal).toBeUndefined();
+    expect(fake.calls).toEqual([]);
   });
 
   it("n'existe qu'à la demande : une délégation différée ne le couvre pas", async () => {

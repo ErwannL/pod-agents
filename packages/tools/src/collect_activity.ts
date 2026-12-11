@@ -14,7 +14,9 @@
  * - réponse relue champ par champ (liste blanche) ; liens calculés par le Pod (`LinkPolicy`),
  *   et une réponse dont un lien sortirait du domaine d'Orqea est refusée ;
  * - plafond de 300 faits, au-delà regroupement par liste ;
- * - boards chiffrés jamais lus, comptés dans un avis de pied (SEC-13).
+ * - boards chiffrés jamais lus, comptés dans un avis de pied (SEC-13) ;
+ * - sous délégation (SEC-14, rapport programmé), `boardId` est obligatoire : « tous les boards »
+ *   sortirait de la délégation. Le registre vérifie ensuite que ce board est délégué.
  */
 
 import { OrqeaError, type LinkPolicy } from "@pod/core";
@@ -699,6 +701,17 @@ export const collectActivityTool = defineTool({
   ].join(" "),
   input: collectActivityInput,
   async handler(input, tc): Promise<CollectActivityData> {
+    if (tc.delegation !== null && input.boardId === undefined) {
+      // Le registre ne contrôle que `input.boardId` : sans board, la collecte couvrirait tous les
+      // boards de l'auteur, délégués ou non.
+      throw new ToolError(
+        "board_required",
+        tc.user.locale === "en"
+          ? "Under a delegation, a report covers one delegated board: boardId is required."
+          : "Sous délégation, un rapport vise un board délégué : boardId est obligatoire.",
+        "denied",
+      );
+    }
     const timezone = isValidTimeZone(tc.user.timeZone) ? tc.user.timeZone : "Europe/Paris";
     const validated = validateCollectActivityArgs(input, timezone, tc.now);
     if (!validated.ok) throw new ToolError("invalid_period", validated.error.message, "invalid_input");

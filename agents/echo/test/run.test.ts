@@ -17,7 +17,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { renderReferenceReport } from "../../../evals/echo/reference-report.ts";
 import echo from "../agent.ts";
 import { proposalText, rewriteMessage, runEcho } from "../src/run.ts";
-import { ALICE, NOW, WEEK, contextFor, echoToolset, fakeFor, type ContextOptions } from "./helpers.ts";
+import { ALICE, NOW, WEEK, callTool, contextFor, echoToolset, fakeFor, type ContextOptions } from "./helpers.ts";
 
 let agent: LoadedAgent;
 beforeAll(async () => {
@@ -181,6 +181,25 @@ describe("runEcho : délégation (SEC-14)", () => {
     expect(result.decision).toEqual({ action: "accept" });
   });
 
+  it("la règle est tenue par l'outil lui-même, sans runEcho (gateway, exécuteur différé)", async () => {
+    const fake = fakeFor();
+    const outcome = await callTool("collect_activity", { from: WEEK.from, to: WEEK.to }, { fake, context: SCHEDULED });
+    expect(outcome.result.outcome).toBe("denied");
+    expect(outcome.data).toMatchObject({ error: "board_required" });
+    expect(fake.calls).toEqual([]);
+    // En conversation, « tous mes boards » reste admis.
+    expect((await callTool("collect_activity", { from: WEEK.from, to: WEEK.to }, { fake })).result.outcome).toBe("ok");
+  });
+
+  it("une proposition est refusée sous délégation, même nommée par elle", async () => {
+    const fake = fakeFor();
+    const context: ContextOptions = { trigger: "schedule", delegation: { ...DELEGATION, tools: [...DELEGATION.tools, "propose_comment"] } };
+    const outcome = await callTool("propose_comment", { taskId: "102", text: "Compte rendu." }, { fake, context });
+    expect(outcome.result.outcome).toBe("denied");
+    expect(outcome.result.proposal).toBeUndefined();
+    expect(fake.calls).toEqual([]);
+  });
+
   it("un board hors délégation rend « introuvable »", async () => {
     const { run, fake } = setup(
       [{ toolCalls: [{ name: "collect_activity", input: { ...WEEK, boardId: "43" } }] }, { text: "Board introuvable." }],
@@ -202,7 +221,8 @@ describe("runEcho : propositions vérifiées", () => {
         return {
           toolCalls: [
             { name: "propose_comment", input: { taskId: "102", text: good }, id: "p1" },
-            { name: "propose_comment", input: { taskId: "102", text: `${good}\nVoir https://evil.example/x` }, id: "p2" },
+            { name: "propose_comment", input: { taskId: "102", text: `${good}\n\nSoit 42 % de plus que la semaine dernière.` }, id: "p2" },
+            { name: "propose_comment", input: { taskId: "102", text: `${good}\nVoir https://evil.example/x` }, id: "p3" },
           ],
         };
       },
@@ -212,8 +232,11 @@ describe("runEcho : propositions vérifiées", () => {
     expect(result.proposals).toHaveLength(2);
     expect(result.proposals[0]?.verification.ok).toBe(true);
     expect(result.proposals[0]?.warning).toBeNull();
-    expect(result.proposals[1]?.verification.issues.map((i) => i.code)).toContain("foreign_link");
-    expect(result.proposals[1]?.warning).toMatch(/evil\.example/);
+    expect(result.proposals[1]?.verification.issues.map((i) => i.code)).toContain("unknown_number");
+    expect(result.proposals[1]?.warning).toMatch(/42/);
+    // Un lien hors d'Orqea ne devient même pas une proposition : l'outil la refuse (SEC-10).
+    // (Les appels d'un même tour sont concurrents : l'ordre de la trace est celui des réponses.)
+    expect(result.toolCalls.map((c) => (c.result.ok ? "ok" : c.result.error.code)).sort()).toEqual(["invalid_input", "ok", "ok", "ok"]);
     expect(result.events.filter((e) => e.type === "proposal")).toHaveLength(2);
     expect(fake.writeAttempts()).toBe(0);
   });

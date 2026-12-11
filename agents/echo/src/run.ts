@@ -14,8 +14,9 @@
  *   réécriture : un second `runAgent` sans outil, qui reçoit le brouillon, la consigne et les
  *   résultats d'outils de la rédaction. Il retire le crochet `reviewAnswer` de l'agent pour ne
  *   pas vérifier deux fois ni mêler un avertissement au texte vérifié.
- * - Sous délégation (SEC-14), `runEcho` refuse aussi une collecte sans board : le registre ne
- *   contrôle que `input.boardId` et un outil ne voit pas la délégation.
+ * - Les règles de délégation (SEC-14) sont tenues par les outils eux-mêmes, qui voient le
+ *   déclencheur et la délégation dans `ToolContext` : `collect_activity` exige un board sous
+ *   délégation, une proposition n'existe qu'en conversation. `runEcho` ne fait que tracer.
  *
  * `checkEchoAnswer` est le corps commun : vérification et décision.
  * ─────────────────────────────────────────────────────────────────────────────────────────
@@ -28,16 +29,12 @@ import {
   type LoadedAgent,
   type RunAgentOptions,
   type RunResult,
-  type ToolExecutionResult,
   type Trigger,
   type UserContext,
 } from "@pod/core";
 import { recordOf, type ToolCallRecord } from "./records.ts";
 import { buildWarning, decideAfterVerification, type VerificationDecision } from "./verification.ts";
 import { verifyEchoOutput, type VerificationResult } from "./verifier/index.ts";
-
-/** Outils qui couvrent tous les boards de l'utilisateur quand `boardId` est omis. */
-const MULTI_BOARD_TOOLS: ReadonlySet<string> = new Set(["collect_activity"]);
 
 export interface CheckEchoAnswerInput {
   readonly text: string;
@@ -65,24 +62,13 @@ export function checkEchoAnswer(input: CheckEchoAnswerInput): {
   };
 }
 
-function denied(message: string): ToolExecutionResult {
-  return { content: JSON.stringify({ error: "not_allowed", message }), isError: true, outcome: "denied" };
-}
-
-function hasBoardId(input: unknown): boolean {
-  return typeof input === "object" && input !== null && (input as Record<string, unknown>)["boardId"] !== undefined;
-}
-
-/** Enveloppe le jeu d'outils : trace chaque appel et applique la portée de la délégation. */
+/** Enveloppe le jeu d'outils : trace chaque appel tel que le modèle l'a vu (pour le vérificateur). */
 export function tracedToolset(inner: AgentToolset, calls: ToolCallRecord[]): AgentToolset {
   return {
     specs: inner.specs,
     activityLabel: (name, locale) => inner.activityLabel(name, locale),
     async execute(call, env) {
-      const result =
-        env.ctx.delegation && MULTI_BOARD_TOOLS.has(call.name) && !hasBoardId(call.input)
-          ? denied("Sous délégation, un rapport vise un board délégué : boardId est obligatoire.")
-          : await inner.execute(call, env);
+      const result = await inner.execute(call, env);
       calls.push(recordOf(call, result));
       return result;
     },
