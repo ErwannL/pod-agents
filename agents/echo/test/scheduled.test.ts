@@ -1,8 +1,8 @@
 /**
- * V3 de bout en bout, sans l'exécuteur différé du socle (pas encore écrit) : `runScheduledReport`
- * avec les pièces qu'il branchera (`deferred.ts`) — rédaction par `runEcho` sous le contexte délégué
- * (modèle scripté, collecte seule), vérification, puis dépôt par les outils `delegated` du registre
- * contre le faux Orqea.
+ * V3, l'orchestrateur seul (sans la passerelle) : `runScheduledReport` avec les pièces de
+ * `deferred.ts` — rédaction par `runEcho` sous le contexte délégué (modèle scripté, collecte seule),
+ * vérification, puis dépôt par les outils `delegated` du registre contre le faux Orqea d'Écho.
+ * Le branchement complet, par l'exécuteur différé de la passerelle, est testé dans `deferred-run.test.ts`.
  */
 
 import { fileURLToPath } from "node:url";

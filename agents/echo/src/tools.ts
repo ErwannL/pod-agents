@@ -30,5 +30,12 @@ export const ECHO_SCHEDULED_TOOLS = ["collect_activity"] as const;
 export const ECHO_DEPOSIT_TOOLS = ["deposit_report_card", "notify_author"] as const;
 export type EchoDepositToolName = (typeof ECHO_DEPOSIT_TOOLS)[number];
 
+/**
+ * V3 — Outils du déclencheur `schedule` (`toolsByTrigger`) : la collecte pour le modèle, le dépôt pour
+ * l'orchestrateur. La délégation d'Orqea doit les couvrir (`tools`), dépôts compris dans
+ * `writesWithoutConfirmation`.
+ */
+export const ECHO_SCHEDULE_TRIGGER_TOOLS = [...ECHO_SCHEDULED_TOOLS, ...ECHO_DEPOSIT_TOOLS] as const;
+
 /** Outils partagés de lecture du socle qu'Écho utilise. */
 export const SHARED_TOOLS_FROM_SOCLE = ["get_task", "list_boards", "list_lists", "list_labels"] as const;

@@ -2,10 +2,10 @@
  * Écho V3 — rapport programmé (jour, semaine, sprint).
  *
  * Ce module contient la logique propre à Écho, en fonctions pures, et un orchestrateur dont
- * toutes les dépendances sont injectées. Le déclencheur lui-même (horloge, file, appel
- * `POST /agents/echo/runs` par Orqea, verrou Redis) appartient à la passerelle du socle, dont
- * l'exécuteur différé (`DeferredRunner`) n'est encore qu'une interface. Les pièces qu'il branchera
- * (rédaction par `runEcho`, dépôt par les outils `delegated` du registre) sont dans `deferred.ts`.
+ * toutes les dépendances sont injectées. La planification appartient à Orqea (appel
+ * `POST /agents/echo/runs` à chaque échéance), l'exécution à l'exécuteur différé de la passerelle
+ * (`GatewayDeferredRunner`) ; le traitement d'Écho qui les relie est `scheduled.ts` (`runDeferred`),
+ * avec les pièces de `deferred.ts` (rédaction par `runEcho`, dépôt par les outils `delegated`).
  *
  * Délégation (SEC-14) : c'est la passerelle qui obtient d'Orqea la délégation et son jeton, puis
  * construit le `UserContext` (déclencheur `schedule`, `ctx.delegation`). Orqea frappe et révoque

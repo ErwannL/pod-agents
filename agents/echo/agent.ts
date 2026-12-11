@@ -3,14 +3,15 @@
  *
  * V1 : rédaction à la demande (lecture seule). V2 : propositions de publication « Confirmer /
  * Annuler » (`propose_*`), que le front exécute après le clic ; le Pod n'écrit pas. V3 : le rapport
- * programmé (`src/schedule.ts`) dépose par deux outils `delegated` que le modèle ne voit jamais ; il
- * attend l'exécuteur différé de la passerelle, d'où le seul déclencheur `chat` ici
- * (voir docs/agents/echo-implementation.md).
+ * programmé, déclenché par Orqea (`schedule`) et exécuté par l'exécuteur différé de la passerelle
+ * sous délégation (`src/scheduled.ts`) : collecte, rédaction vérifiée, puis dépôt par deux outils
+ * `delegated` que le modèle ne voit jamais (voir docs/agents/echo-implementation.md).
  */
 
 import { defineAgent } from "@pod/core";
 import { reviewEchoAnswer } from "./src/review.ts";
-import { ECHO_TOOLS } from "./src/tools.ts";
+import { runEchoDeferred } from "./src/scheduled.ts";
+import { ECHO_SCHEDULE_TRIGGER_TOOLS, ECHO_TOOLS } from "./src/tools.ts";
 
 /** Plafond de faits de `collect_activity` : le résultat ne doit pas être coupé à 50 éléments. */
 const MAX_FACTS = 300;
@@ -24,8 +25,12 @@ export default defineAgent({
   systemPrompt: "./prompt.md",
   tools: [...ECHO_TOOLS],
   maxIterations: 4, // la collecte est faite par un outil, pas par le modèle
-  triggers: ["chat"],
-  version: "1.1.0",
+  triggers: ["chat", "schedule"],
+  // Rapport programmé : la collecte (modèle) et le dépôt (orchestrateur) ; ni lecture libre ni
+  // proposition. Le traitement est `runEchoDeferred`, pas la boucle par défaut.
+  toolsByTrigger: { schedule: [...ECHO_SCHEDULE_TRIGGER_TOOLS] },
+  runDeferred: runEchoDeferred,
+  version: "1.2.0",
   // Un rapport porte jusqu'à 300 faits (cahier) : ni la liste des faits ni celle des cartes ne
   // doivent être coupées à 50. Le JSON reste borné à 128 Ko.
   resultLimits: { maxItems: MAX_FACTS, maxResultBytes: 128_000 },

@@ -2,11 +2,12 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { ConfigError, HARD_RUN_LIMITS, STANDARD_RUN_LIMITS, defineAgent, loadAgentsFromDirectory } from "@pod/core";
+import { ConfigError, HARD_RUN_LIMITS, STANDARD_RUN_LIMITS, allToolsOf, defineAgent, loadAgentsFromDirectory, toolsFor } from "@pod/core";
 import { AGENTS_DIR } from "@pod/agents";
 import { FORBIDDEN_PROPERTY_PATTERNS, createDefaultRegistry, jsonSchemaOf, schemaPropertyNames } from "@pod/tools";
 import echo from "../agent.ts";
-import { ECHO_DEPOSIT_TOOLS, ECHO_PROPOSAL_TOOLS, ECHO_TOOLS, ECHO_V1_TOOLS } from "../src/tools.ts";
+import { runEchoDeferred } from "../src/scheduled.ts";
+import { ECHO_DEPOSIT_TOOLS, ECHO_PROPOSAL_TOOLS, ECHO_SCHEDULE_TRIGGER_TOOLS, ECHO_TOOLS, ECHO_V1_TOOLS } from "../src/tools.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const prompt = readFileSync(join(here, "..", echo.systemPrompt), "utf8");
@@ -20,7 +21,7 @@ describe("configuration d'Écho", () => {
       model: "auto",
       systemPrompt: "./prompt.md",
       maxIterations: 4,
-      triggers: ["chat"],
+      triggers: ["chat", "schedule"],
     });
     expect(echo.limits.maxIterations).toBe(4);
     expect(Object.isFrozen(echo)).toBe(true);
@@ -55,6 +56,15 @@ describe("configuration d'Écho", () => {
       expect(registry.get(name)?.level, name).toBe("delegated");
     }
     for (const name of echo.tools) expect(registry.get(name)?.level, name).not.toBe("delegated");
+  });
+
+  it("V3 : le déclencheur schedule a ses outils (collecte et dépôt) et son traitement, sans lecture libre ni proposition", () => {
+    expect(echo.toolsByTrigger).toEqual({ schedule: [...ECHO_SCHEDULE_TRIGGER_TOOLS] });
+    expect([...toolsFor(echo, "schedule")]).toEqual(["collect_activity", "deposit_report_card", "notify_author"]);
+    expect([...toolsFor(echo, "chat")]).toEqual([...ECHO_TOOLS]);
+    for (const name of ECHO_PROPOSAL_TOOLS) expect(toolsFor(echo, "schedule")).not.toContain(name);
+    expect(echo.runDeferred).toBe(runEchoDeferred);
+    expect(() => registry.assertKnown("echo", allToolsOf(echo))).not.toThrow();
   });
 
   it("est chargé par le catalogue des agents, prompt compris (comme au démarrage de la passerelle)", async () => {
