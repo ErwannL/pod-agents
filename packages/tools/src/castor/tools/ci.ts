@@ -20,7 +20,7 @@ import { MESSAGES, castorError } from "../errors.ts";
 import { MAX_COMMIT_MESSAGE, PUSH_CI_FIX } from "../operations.ts";
 import { isAgentBranch, normalizeRepoPath } from "../paths.ts";
 import { containsSecret } from "../redact.ts";
-import { agentRun, assertFinished, assertTaskDelegated, assertSafeDiff, ciRunIdInput, level1Files, redacted, repairScope, repoRules, runIdInput, taskIdInput, totals, UNTRUSTED_NOTICE } from "./common.ts";
+import { agentRun, assertFinished, assertRunDelegated, assertTaskDelegated, assertSafeDiff, ciRunIdInput, level1Files, redacted, repairScope, repoRules, runIdInput, taskIdInput, totals, UNTRUSTED_NOTICE } from "./common.ts";
 import { assertBodySize, previewDiff } from "./propose.ts";
 
 const MAX_FAILURES = 50;
@@ -117,6 +117,7 @@ export const proposeCiFix = defineTool({
     "Réparation de CI : propose le commit de correction (le diff du run de réparation) sur la branche agent/* du run de CI, jamais sur la branche par défaut. À appeler après finish_run. Le commit n'est poussé qu'après la confirmation de l'utilisateur dans Orqea : ne dites pas qu'il est poussé.",
   input: z.strictObject({ runId: runIdInput, commitMessage: commitMessageInput }),
   async handler(input, tc) {
+    await assertRunDelegated(castorApi(tc), input.runId, tc);
     const { run, ci, diff, body } = await prepareCiFix(castorApi(tc), input.runId, input.commitMessage);
     const proposal = buildProposal(PUSH_CI_FIX, {
       agentId: tc.agentId,
@@ -163,9 +164,10 @@ export const pushCiFix = defineTool({
   input: z.strictObject({ runId: runIdInput, commitMessage: commitMessageInput }),
   async handler(input, tc: ToolContext) {
     const api = castorApi(tc);
-    const { run, body } = await prepareCiFix(api, input.runId, input.commitMessage);
     // SEC-14 : la carte du run doit être sur un board délégué, sinon le run « n'existe pas » (SEC-05).
-    await assertTaskDelegated(Number(run.taskId), tc);
+    // Vérifié avant toute lecture du run, de son diff ou de son run de CI.
+    await assertRunDelegated(api, input.runId, tc);
+    const { run, body } = await prepareCiFix(api, input.runId, input.commitMessage);
     const verdict = ciFixDelegationVerdict(tc.delegation, {
       repository: run.repository.fullName,
       branch: run.branch,

@@ -25,6 +25,17 @@ export async function assertTaskDelegated(taskId: number, tc: ToolContext): Prom
   await getTask.handler({ taskId }, tc);
 }
 
+/**
+ * Même règle pour un outil qui reçoit un `runId` : sous délégation, le run est relu chez Orqea, puis sa
+ * carte avec `get_task`. Un run dont la carte n'est pas sur un board délégué n'existe pas (SEC-05,
+ * SEC-14), même si l'utilisateur y a accès. Sans délégation, aucun appel de plus.
+ */
+export async function assertRunDelegated(api: CastorApi, runId: string, tc: ToolContext): Promise<void> {
+  if (tc.delegation === null) return;
+  const run = await api.getRun(runId);
+  await assertTaskDelegated(Number(run.taskId), tc);
+}
+
 export const taskIdInput = z.number().int().positive().describe("Identifiant de la carte Orqea (par exemple 123).");
 
 export const runIdInput = z
