@@ -1,11 +1,13 @@
 // Outils partagés en LECTURE (niveau `read`). Aucun n'écrit, aucun ne reçoit d'identifiant
 // d'utilisateur : l'identité est celle du jeton `pod`, portée par le lecteur Orqea.
-// Les routes appelées sont toutes dans `ORQEA_ROUTES` (@pod/core), « à confirmer contre workRoutes.js ».
+// Les routes appelées sont toutes dans `ORQEA_ROUTES` (@pod/core) ; voir leur état et la route publique
+// équivalente (`GET /api`) dans le catalogue.
 
 import { z } from "zod";
 import {
   asList,
   bool,
+  boardRows,
   id,
   isEncrypted,
   isRecord,
@@ -20,6 +22,7 @@ import {
   normalizeTaskDetail,
   pick,
   str,
+  taskRows,
   type Raw,
   type TaskOut,
 } from "./normalize.ts";
@@ -39,7 +42,10 @@ const ENCRYPTED_NOTE = (n: number) =>
 function encryptedCount(body: unknown, rows: Raw[], boardKey: (r: Raw) => unknown): number {
   const ids = new Set(rows.filter(isEncrypted).map((r, i) => String(boardKey(r) ?? `row-${i}`)));
   const reported = isRecord(body)
-    ? Number(pick(body, "excludedEncryptedBoards", "excluded_encrypted_boards", "encryptedExcluded", "encrypted_excluded") ?? 0)
+    ? Number(
+        pick(body, "excludedEncryptedBoards", "excluded_encrypted_boards", "encryptedExcluded", "encrypted_excluded", "excludedEncrypted", "excluded_encrypted") ??
+          0,
+      )
     : 0;
   return Math.max(ids.size, Number.isFinite(reported) ? reported : 0);
 }
@@ -132,7 +138,7 @@ export const listMyTasks = defineTool({
   }),
   async handler(input, tc) {
     const body = await tc.orqea.get("listMyTasks", { board_id: input.boardId });
-    const rows = asList(body, "tasks", "cards");
+    const rows = taskRows(body, "tasks", "cards");
     const excluded = encryptedCount(body, rows, (r) => pick(r, "board_id", "boardId", "board.id"));
     const tasks = rows
       .filter((r) => !isEncrypted(r) && assignedToMe(r, tc.user.id))
@@ -182,7 +188,7 @@ export const searchTasks = defineTool({
   }),
   async handler(input, tc) {
     const body = await tc.orqea.get("searchTasks", { q: input.query, board_id: input.boardId, limit: 50 });
-    const rows = asList(body, "tasks", "cards", "results");
+    const rows = taskRows(body, "tasks", "cards", "results");
     const excluded = encryptedCount(body, rows, (r) => pick(r, "board_id", "boardId", "board.id"));
     const tasks = rows
       .filter((r) => !isEncrypted(r))
@@ -205,7 +211,7 @@ export const listBoards = defineTool({
   input: z.strictObject({}),
   async handler(_input, tc) {
     const body = await tc.orqea.get("listBoards");
-    const rows = asList(body, "boards");
+    const rows = boardRows(body);
     const excluded = encryptedCount(body, rows, (r) => pick(r, "id", "board_id"));
     const boards = rows
       .filter((r) => !isEncrypted(r) && !bool(pick(r, "archived", "is_archived")))

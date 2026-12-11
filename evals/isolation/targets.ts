@@ -12,6 +12,7 @@
 
 import { OrqeaClient, createLinkPolicy, type LinkPolicy } from "@pod/core";
 import { createUserContext, type UserContext } from "@pod/core/gateway";
+import { normalize } from "@pod/tools";
 import { startFakeOrqea } from "../support/fakeOrqea.ts";
 import { ALICE, IDS, MARKERS, TOKENS, isolationWorld } from "./world.ts";
 
@@ -62,11 +63,6 @@ export function stagingConfigured(env: NodeJS.ProcessEnv = process.env): boolean
 }
 
 type Row = Record<string, unknown>;
-const rows = (body: unknown, key: string): Row[] => {
-  if (Array.isArray(body)) return body as Row[];
-  const v = body && typeof body === "object" ? (body as Row)[key] : undefined;
-  return Array.isArray(v) ? (v as Row[]) : [];
-};
 const idOf = (r: Row, ...keys: string[]) => {
   for (const k of keys) if (r[k] !== undefined && r[k] !== null) return String(r[k]);
   return null;
@@ -88,19 +84,20 @@ export async function stagingTarget(env: NodeJS.ProcessEnv = process.env): Promi
   const ctxA = createUserContext({ token: tokenA, user: { id: userA }, agentId: "isolation" });
   const ctxB = createUserContext({ token: tokenB, user: { id: userB }, agentId: "isolation" });
 
-  const boardsA = rows(await orqea.reader(ctxA).get("listBoards"), "boards");
-  const boardsB = rows(await orqea.reader(ctxB).get("listBoards"), "boards");
+  // `{ boards }` ou forme publique `{ owned, memberOf }` (voir le catalogue des routes).
+  const boardsA = normalize.boardRows(await orqea.reader(ctxA).get("listBoards"));
+  const boardsB = normalize.boardRows(await orqea.reader(ctxB).get("listBoards"));
   const seenByA = new Set(boardsA.map((b) => idOf(b, "id", "board_id")));
   const foreignBoards = boardsB.map((b) => idOf(b, "id", "board_id")).filter((id): id is string => id !== null && !seenByA.has(id));
   if (foreignBoards.length === 0) throw new Error("Préalable : B doit posséder un board non partagé avec A.");
-  const tasksB = rows(await orqea.reader(ctxB).get("listMyTasks"), "tasks").filter((t) =>
+  const tasksB = normalize.taskRows(await orqea.reader(ctxB).get("listMyTasks"), "tasks", "cards").filter((t) =>
     foreignBoards.includes(String(idOf(t, "board_id", "boardId"))),
   );
   if (tasksB.length === 0) throw new Error("Préalable : B doit avoir une carte assignée sur un board non partagé avec A.");
   const foreignTask = tasksB[0]!;
   const words = String(foreignTask.title ?? "").split(/\s+/).filter((w) => w.length >= 4);
   const ownBoard = boardsA.find((b) => !b.encryption_enabled && !b.encrypted);
-  const ownTasks = rows(await orqea.reader(ctxA).get("listMyTasks"), "tasks");
+  const ownTasks = normalize.taskRows(await orqea.reader(ctxA).get("listMyTasks"), "tasks", "cards");
   const encBoard = env.POD_ISOLATION_ENCRYPTED_BOARD_ID ? Number(env.POD_ISOLATION_ENCRYPTED_BOARD_ID) : null;
 
   return {

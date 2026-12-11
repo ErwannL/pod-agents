@@ -2,7 +2,9 @@
 //
 // - Liste blanche de champs : seuls ceux utiles à l'agent entrent dans son contexte (jamais
 //   d'adresse e-mail, jamais `activities.details`, jamais de contenu d'un board chiffré).
-// - Tolérante au nommage (snake_case / camelCase) tant que les routes sont « à confirmer ».
+// - Tolérante au nommage (snake_case / camelCase) tant que les routes `/api/mcp` sont « à confirmer
+//   contre workRoutes.js », et aux formes des routes publiques équivalentes documentées par `GET /api`
+//   (`{ owned, memberOf }` des boards, `dated` / `undated` du calendrier, checklist `{ total, done }`).
 // - Chaque carte reçoit son lien Orqea, calculé par le Pod (`LinkPolicy`).
 
 import type { LinkPolicy } from "@pod/core";
@@ -68,6 +70,26 @@ export function asList(body: unknown, ...keys: string[]): Raw[] {
   return [];
 }
 
+/**
+ * Lignes de boards : `{ boards }`, tableau nu, ou forme publique `GET /api/boards` → `{ owned, memberOf }`
+ * (le rôle, absent des lignes, est déduit de la partition).
+ */
+export function boardRows(body: unknown): Raw[] {
+  const direct = asList(body, "boards");
+  if (direct.length > 0 || !isRecord(body)) return direct;
+  const part = (value: unknown, role: string): Raw[] =>
+    (Array.isArray(value) ? value.filter(isRecord) : []).map((r) => (pick(r, "role", "access", "membership") === undefined ? { ...r, role } : r));
+  return [...part(pick(body, "owned"), "owner"), ...part(pick(body, "memberOf", "member_of", "shared"), "member")];
+}
+
+/** Lignes de cartes : sous l'une des clés données, ou forme du calendrier `{ dated, undated }`. */
+export function taskRows(body: unknown, ...keys: string[]): Raw[] {
+  const direct = asList(body, ...keys);
+  if (direct.length > 0 || !isRecord(body)) return direct;
+  const rows = (value: unknown): Raw[] => (Array.isArray(value) ? value.filter(isRecord) : []);
+  return [...rows(pick(body, "dated")), ...rows(pick(body, "undated"))];
+}
+
 /** Vrai si l'objet (board ou carte) appartient à un board chiffré (SEC-13). */
 export function isEncrypted(raw: Raw): boolean {
   return [
@@ -109,7 +131,7 @@ export function normalizeBoard(raw: Raw, links: LinkPolicy): BoardOut | null {
   return {
     id: boardId,
     title: str(pick(raw, "title", "name")) ?? String(boardId),
-    role: str(pick(raw, "role", "membership")) ?? null,
+    role: str(pick(raw, "role", "access", "membership")) ?? null,
     url: links.boardUrl(boardId),
   };
 }
@@ -157,6 +179,8 @@ export function normalizeTask(raw: Raw, links: LinkPolicy): TaskOut | null {
 export interface TaskDetailOut extends TaskOut {
   description: string | null;
   checklist: Array<{ title: string; done: boolean }>;
+  /** Avancement de la checklist (`{ total, done }`), calculé ou donné par Orqea. */
+  checklistProgress: { total: number; done: number } | null;
   comments: Array<{ author: string | null; at: string | null; text: string }>;
   commentCount: number;
 }
@@ -169,10 +193,20 @@ export function normalizeTaskDetail(body: unknown, links: LinkPolicy): TaskDetai
   const base = normalizeTask(raw, links);
   if (!base) return null;
   const checklistRaw = pick(raw, "checklist", "checklist_items", "checklistItems");
-  const checklist = (Array.isArray(checklistRaw) ? checklistRaw : [])
+  // Tableau d'éléments (ou de groupes `{ items }`), ou objet `{ items?, total, done }` (GET /api/cards/:id/checklist).
+  const checklistItems = Array.isArray(checklistRaw) ? checklistRaw : isRecord(checklistRaw) && Array.isArray(checklistRaw.items) ? checklistRaw.items : [];
+  const checklist = checklistItems
     .filter(isRecord)
     .flatMap((item) => (Array.isArray(item.items) ? item.items.filter(isRecord) : [item]))
     .map((item) => ({ title: str(pick(item, "title", "text", "name")) ?? "", done: bool(pick(item, "done", "checked", "completed")) }));
+  const summaryTotal = isRecord(checklistRaw) ? Number(pick(checklistRaw, "total")) : Number.NaN;
+  const summaryDone = isRecord(checklistRaw) ? Number(pick(checklistRaw, "done", "checked", "completed")) : Number.NaN;
+  const checklistProgress =
+    Number.isFinite(summaryTotal) && Number.isFinite(summaryDone)
+      ? { total: summaryTotal, done: summaryDone }
+      : checklist.length > 0
+        ? { total: checklist.length, done: checklist.filter((i) => i.done).length }
+        : null;
   const commentsRaw = asList(pick(raw, "comments") ?? pick(isRecord(body) ? body : undefined, "comments"));
   const comments = commentsRaw.slice(-MAX_COMMENTS).map((c) => ({
     author: personName(pick(c, "author", "user", "username", "author_name")),
@@ -183,6 +217,7 @@ export function normalizeTaskDetail(body: unknown, links: LinkPolicy): TaskDetai
     ...base,
     description: str(pick(raw, "description", "ai_prompt", "prompt")),
     checklist,
+    checklistProgress,
     comments,
     commentCount: commentsRaw.length,
   };
