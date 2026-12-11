@@ -1,0 +1,15 @@
+{
+  "name": "@pod/tools",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Registre et outils partagés du Pod (lecture seule pour l'instant).",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@pod/core": "0.1.0",
+    "zod": "^4.6.7",
+    "@pod/proposals": "0.1.0"
+  }
+}
