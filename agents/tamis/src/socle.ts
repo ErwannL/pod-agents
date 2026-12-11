@@ -18,32 +18,37 @@ const { entier } = tamis;
 type Result<T, E extends string = string> = tamis.Result<T, E>;
 
 // ---------------------------------------------------------------------------
-// 1. Délégation : date de création et réglages de l'agent
-//    ATTENDU DU SOCLE : `Delegation.createdAt` (ISO) et `Delegation.options`
-//    (réglages propres à l'agent, clés préfixées `tamis.`), lus dans Orqea avec la
-//    délégation. En attendant, l'adaptateur les lit, s'ils sont là, comme champs en
-//    plus de l'objet délégation (`structuredClone` du socle les garde).
+// 1. Délégation : réglages de l'agent et date de création
+//    Fournis par le socle : `Delegation.options` (réglages saisis à l'écran de délégation,
+//    lus par la passerelle dans la réponse d'Orqea). Tamis n'en garde que ses clés
+//    (`tamis.*`).
+//    ATTENDU DU SOCLE : `Delegation.createdAt` (ISO). La passerelle ne garde que les champs
+//    connus de la délégation (`parseDelegationGrant`) : un `createdAt` envoyé par Orqea
+//    est perdu. En attendant, Tamis le lit dans ses réglages (`tamis.cree_le`), et prend
+//    `createdAt` s'il apparaît un jour dans l'objet délégation.
 // ---------------------------------------------------------------------------
 
 export type ValeurOption = string | number | boolean;
+
+/** Réglage de Tamis qui porte la date de création de la délégation, faute de `Delegation.createdAt`. */
+export const OPTION_CREE_LE = "tamis.cree_le";
 
 export interface ExtrasDelegation {
   readonly createdAt?: string;
   readonly options: Readonly<Record<string, ValeurOption>>;
 }
 
+function dateIso(valeur: unknown): string | undefined {
+  return typeof valeur === "string" && valeur.length <= 40 && !Number.isNaN(Date.parse(valeur)) ? new Date(valeur).toISOString() : undefined;
+}
+
 export function extrasDelegation(delegation: Delegation): ExtrasDelegation {
-  const brut = delegation as unknown as Record<string, unknown>;
-  const createdAt = typeof brut["createdAt"] === "string" && !Number.isNaN(Date.parse(brut["createdAt"])) ? brut["createdAt"] : undefined;
   const options: Record<string, ValeurOption> = {};
-  const source = brut["options"];
-  if (typeof source === "object" && source !== null && !Array.isArray(source)) {
-    for (const [cle, valeur] of Object.entries(source)) {
-      if (/^tamis\.[a-z_]{1,40}$/.test(cle) && ["string", "number", "boolean"].includes(typeof valeur)) {
-        options[cle] = valeur as ValeurOption;
-      }
-    }
+  for (const [cle, valeur] of Object.entries(delegation.options ?? {})) {
+    if (/^tamis\.[a-z_]{1,40}$/.test(cle) && ["string", "number", "boolean"].includes(typeof valeur)) options[cle] = valeur;
   }
+  const brut = delegation as unknown as Record<string, unknown>;
+  const createdAt = dateIso(brut["createdAt"]) ?? dateIso(options[OPTION_CREE_LE]);
   return { ...(createdAt ? { createdAt } : {}), options };
 }
 

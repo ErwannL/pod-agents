@@ -15,21 +15,34 @@ export function estGeste(valeur: unknown): valeur is Geste {
 }
 
 /**
- * Un geste délégué s'écrit `apply_triage:<geste>` dans `writesWithoutConfirmation` de
- * la délégation du socle, à côté de `apply_triage` lui-même (que le registre exige).
- * Le socle ne connaît que des noms d'outils : la granularité par geste est propre à
- * Tamis (voir agents/tamis/DECISIONS.md, « Rebranchement sur le socle »).
+ * Gestes cochés par l'utilisateur, dans les réglages de la délégation (`Delegation.options`
+ * du socle) : `"tamis.gestes": "label,priority,move_same_board"`. Le registre du socle
+ * exige en plus `apply_triage` dans `writesWithoutConfirmation`.
+ *
+ * Pourquoi pas `apply_triage:<geste>` dans `writesWithoutConfirmation` : la passerelle
+ * n'y admet que des noms d'outils (`[a-z0-9_]`) et refuse toute la délégation sinon.
+ * ATTENDU DU SOCLE : une granularité des écritures déléguées plus fine que l'outil (voir
+ * agents/tamis/DECISIONS.md, « Branchement sur l'exécuteur différé »).
  */
-export const PREFIXE_GESTE = "apply_triage:";
+export const OPTION_GESTES = "tamis.gestes";
 
-export function ecritureGeste(geste: Geste): string {
-  return `${PREFIXE_GESTE}${geste}`;
+/** Valeur de l'option `tamis.gestes` pour ces gestes (simulation d'Orqea, tests). */
+export function optionGestes(gestes: readonly Geste[]): string {
+  return GESTES_DELEGABLES.filter((g) => gestes.includes(g)).join(",");
 }
 
 /** Gestes que la délégation autorise sans confirmation ; aucun sans `apply_triage` lui-même. */
-export function gestesDeLaDelegation(delegation: { readonly writesWithoutConfirmation: readonly string[] } | null): Geste[] {
+export function gestesDeLaDelegation(
+  delegation: {
+    readonly writesWithoutConfirmation: readonly string[];
+    readonly options?: Readonly<Record<string, string | number | boolean>> | undefined;
+  } | null,
+): Geste[] {
   if (!delegation || !delegation.writesWithoutConfirmation.includes("apply_triage")) return [];
-  return GESTES_DELEGABLES.filter((g) => delegation.writesWithoutConfirmation.includes(ecritureGeste(g)));
+  const brut = delegation.options?.[OPTION_GESTES];
+  if (typeof brut !== "string") return [];
+  const coches = new Set(brut.split(",").map((g) => g.trim()));
+  return GESTES_DELEGABLES.filter((g) => coches.has(g));
 }
 
 /** Geste appliqué par `apply_triage`, avec l'état d'avant pour l'annulation. */

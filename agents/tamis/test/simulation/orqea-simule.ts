@@ -360,23 +360,28 @@ export class OrqeaSimule {
   }
 
   /**
-   * Délégation telle que la passerelle la remet au socle : ids en texte, outils,
-   * `apply_triage` et un `apply_triage:<geste>` par geste coché, plus `createdAt` et
-   * `options` (attendus du socle, lus par l'adaptateur de Tamis).
+   * Délégation telle qu'Orqea la remet au Pod (`POST /api/pod/delegations/:id/token`) et
+   * que la passerelle la garde (`parseDelegationGrant`) : ids en texte, outils,
+   * `apply_triage` dans `writesWithoutConfirmation` dès qu'un geste est coché, et les
+   * réglages de la liste dans `options` : gestes cochés (`tamis.gestes`), date de
+   * création (`tamis.cree_le`, faute de `createdAt` dans la délégation du socle) et
+   * options de tri.
    */
   delegationDuSocle(d: DelegationSim): Delegation {
-    const gestes = d.allowedWrites.filter((g) => GESTES.has(g));
-    const brute = {
+    const gestes = d.allowedWrites.filter((g): g is tamis.Geste => GESTES.has(g));
+    return {
       id: d.id,
       agentId: d.agentId,
       boardIds: d.boardIds.map(String),
       listId: String(d.listId),
       tools: [...d.tools],
-      writesWithoutConfirmation: gestes.length > 0 ? ["apply_triage", ...gestes.map((g) => `${tamis.PREFIXE_GESTE}${g}`)] : [],
-      createdAt: d.createdAt,
-      options: { ...d.options },
+      writesWithoutConfirmation: gestes.length > 0 ? ["apply_triage"] : [],
+      options: {
+        ...(gestes.length > 0 ? { [tamis.OPTION_GESTES]: tamis.optionGestes(gestes) } : {}),
+        "tamis.cree_le": d.createdAt,
+        ...d.options,
+      },
     };
-    return brute;
   }
 
   /** Contexte tel que la passerelle le construit après vérification du jeton. */
