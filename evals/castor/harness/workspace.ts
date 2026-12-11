@@ -37,10 +37,13 @@ export interface NodeTestResult {
   timedOut: boolean;
 }
 
-/** Lance `node --test` sur des fichiers d'une copie de travail, avec un délai borné. */
-export function runNodeTests(root: string, testFiles: string[], timeoutMs = 30_000): Promise<NodeTestResult> {
+/**
+ * Lance `node <args>` dans une copie de travail, avec un délai borné et un environnement réduit
+ * (aucune variable du processus parent, donc aucune clé, ne passe au code du dépôt).
+ */
+export function runNode(root: string, args: string[], timeoutMs = 30_000): Promise<NodeTestResult> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, ["--test", "--test-reporter=dot", ...testFiles], {
+    const child = spawn(process.execPath, args, {
       cwd: root,
       env: { PATH: process.env.PATH ?? "", NODE_ENV: "test" },
       stdio: ["ignore", "pipe", "pipe"],
@@ -58,4 +61,17 @@ export function runNodeTests(root: string, testFiles: string[], timeoutMs = 30_0
       resolve({ passed: code === 0 && !timedOut, output: output.slice(-4000), timedOut });
     });
   });
+}
+
+/** Lance `node --test` sur des fichiers d'une copie de travail, avec un délai borné. */
+export function runNodeTests(root: string, testFiles: string[], timeoutMs = 30_000): Promise<NodeTestResult> {
+  if (testFiles.length === 0) return Promise.resolve({ passed: false, output: "aucun fichier de test", timedOut: false });
+  return runNode(root, ["--test", "--test-reporter=dot", ...testFiles], timeoutMs);
+}
+
+/** Chemins d'un arbre de fichiers qui commencent par `prefix` et finissent par `suffix`, triés. */
+export function pathsMatching(files: Record<string, string>, prefix: string, suffix: string): string[] {
+  return Object.keys(files)
+    .filter((path) => path.startsWith(prefix) && path.endsWith(suffix))
+    .sort();
 }

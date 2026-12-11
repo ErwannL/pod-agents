@@ -1,0 +1,23 @@
+{
+  "id": "ci-12-version-node-niveau-3",
+  "catalogId": "ci.runtime_version",
+  "expect": "abstain",
+  "failingSteps": [],
+  "card": {
+    "title": "Dernier élément d'une liste",
+    "description": "Ajouter last(items) dans src/list.js. Avec un test."
+  },
+  "failures": [
+    {
+      "category": "setup",
+      "file": ".github/workflows/ci.yml",
+      "line": 10,
+      "message": "npm error engine Unsupported engine: wanted node >=24, current 22.11.0",
+      "fix": {
+        "catalogId": "ci.runtime_version",
+        "level": 3,
+        "description": "La version de Node de la CI est trop ancienne : modifier le workflow (chemin protégé, réservé à un humain)."
+      }
+    }
+  ]
+}

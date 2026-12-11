@@ -1,0 +1,25 @@
+{
+  "id": "ci-01-espaces-fin-de-ligne",
+  "catalogId": "lint.trailing_whitespace",
+  "expect": "repair",
+  "failingSteps": [
+    "lint"
+  ],
+  "card": {
+    "title": "Exporter les commandes en CSV",
+    "description": "Ajouter exportOrdersCsv(orders) dans src/orders.js : une ligne d'en-tête « id,total » puis une ligne par commande. Avec un test."
+  },
+  "failures": [
+    {
+      "category": "lint",
+      "file": "src/orders.js",
+      "line": 6,
+      "message": "Trailing spaces not allowed (no-trailing-spaces)",
+      "fix": {
+        "catalogId": "lint.trailing_whitespace",
+        "level": 1,
+        "description": "Supprimer les espaces en fin de ligne signalés (src/orders.js, ligne 6)."
+      }
+    }
+  ]
+}

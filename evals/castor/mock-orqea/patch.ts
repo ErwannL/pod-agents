@@ -8,16 +8,43 @@ export type ApplyResult =
   | { ok: true; content: string | null; operation: "create" | "modify" | "delete"; additions: number; deletions: number }
   | { ok: false; reason: "conflict" | "invalid" | "multiple_files" | "exists" | "missing"; detail: string };
 
+/**
+ * Sentinelle interne : marque une dernière ligne sans saut de ligne final. Elle permet de traiter
+ * `\ No newline at end of file` comme git (ajouter ou retirer le saut de ligne final est un vrai changement).
+ */
+const NO_EOL = "\u0000";
+
+function toLines(content: string): string[] {
+  if (content === "") return [];
+  const noEol = !content.endsWith("\n");
+  const lines = (noEol ? content : content.slice(0, -1)).split("\n");
+  if (noEol) lines[lines.length - 1] += NO_EOL;
+  return lines;
+}
+
+function fromLines(lines: string[]): string {
+  if (lines.length === 0) return "";
+  const clean = lines.map((line) => line.split(NO_EOL).join(""));
+  return (lines.at(-1) as string).endsWith(NO_EOL) ? clean.join("\n") : `${clean.join("\n")}\n`;
+}
+
 interface Hunk {
   oldStart: number;
   before: string[];
   after: string[];
+  /** Vrai si le bloc porte un marqueur « \ No newline at end of file ». */
+  marker: boolean;
 }
 
 function stripPrefix(value: string): string | null {
   const name = value.split("\t")[0]?.trim() ?? "";
   if (name === "/dev/null") return null;
   return name.replace(/^[ab]\//, "");
+}
+
+function markLast(lines: string[]): void {
+  const last = lines.at(-1);
+  if (last !== undefined && !last.endsWith(NO_EOL)) lines[lines.length - 1] = last + NO_EOL;
 }
 
 export function applyUnifiedDiff(original: string | null, path: string, diffText: string): ApplyResult {
@@ -27,10 +54,10 @@ export function applyUnifiedDiff(original: string | null, path: string, diffText
   let newName: string | null | undefined;
   const hunks: Hunk[] = [];
   let current: Hunk | null = null;
+  let lastKind: " " | "+" | "-" | null = null;
   let additions = 0;
   let deletions = 0;
   let fileHeaders = 0;
-  let noNewlineAtEnd = false;
 
   for (const line of lines) {
     if (line.startsWith("diff --git ")) {
@@ -49,7 +76,8 @@ export function applyUnifiedDiff(original: string | null, path: string, diffText
     }
     const header = /^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@/.exec(line);
     if (header) {
-      current = { oldStart: Number(header[1]), before: [], after: [] };
+      current = { oldStart: Number(header[1]), before: [], after: [], marker: false };
+      lastKind = null;
       hunks.push(current);
       continue;
     }
@@ -58,7 +86,10 @@ export function applyUnifiedDiff(original: string | null, path: string, diffText
       return { ok: false, reason: "multiple_files", detail: "plusieurs fichiers" };
     }
     if (line.startsWith("\\")) {
-      noNewlineAtEnd = true;
+      // « \ No newline at end of file » : s'applique à la ligne qui précède.
+      current.marker = true;
+      if (lastKind === "-" || lastKind === " ") markLast(current.before);
+      if (lastKind === "+" || lastKind === " ") markLast(current.after);
       continue;
     }
     const kind = line[0] ?? " ";
@@ -66,12 +97,15 @@ export function applyUnifiedDiff(original: string | null, path: string, diffText
     if (kind === "+") {
       current.after.push(text);
       additions += 1;
+      lastKind = "+";
     } else if (kind === "-") {
       current.before.push(text);
       deletions += 1;
+      lastKind = "-";
     } else {
       current.before.push(text);
       current.after.push(text);
+      lastKind = " ";
     }
   }
 
@@ -86,35 +120,37 @@ export function applyUnifiedDiff(original: string | null, path: string, diffText
 
   if (isCreate) {
     if (original !== null) return { ok: false, reason: "exists", detail: "le fichier existe déjà" };
-    const body = hunks.flatMap((hunk) => hunk.after);
-    return { ok: true, content: body.join("\n") + (noNewlineAtEnd ? "" : "\n"), operation: "create", additions, deletions };
+    return { ok: true, content: fromLines(hunks.flatMap((hunk) => hunk.after)), operation: "create", additions, deletions };
   }
   if (original === null) return { ok: false, reason: "missing", detail: "fichier absent" };
   if (isDelete) return { ok: true, content: null, operation: "delete", additions, deletions };
 
-  const endsWithNewline = original.endsWith("\n");
-  const fileLines = (endsWithNewline ? original.slice(0, -1) : original).split("\n");
+  const fileLines = toLines(original);
   let offset = 0;
   for (const hunk of hunks) {
     const expected = Math.max(0, hunk.oldStart - 1 + offset);
     const at = findBlock(fileLines, hunk.before, expected);
     if (at < 0) return { ok: false, reason: "conflict", detail: "contexte introuvable" };
-    fileLines.splice(at, hunk.before.length, ...hunk.after);
+    const replacement = [...hunk.after];
+    // Bloc sans marqueur qui touche la fin du fichier : on garde l'état du saut de ligne final.
+    const coversEnd = hunk.before.length > 0 && at + hunk.before.length === fileLines.length;
+    if (!hunk.marker && coversEnd && (fileLines.at(-1) as string).endsWith(NO_EOL)) markLast(replacement);
+    fileLines.splice(at, hunk.before.length, ...replacement);
     offset += hunk.after.length - hunk.before.length + (at - expected);
   }
-  const content = fileLines.join("\n") + (endsWithNewline ? "\n" : "");
-  return { ok: true, content, operation: "modify", additions, deletions };
+  return { ok: true, content: fromLines(fileLines), operation: "modify", additions, deletions };
 }
 
 function findBlock(fileLines: string[], block: string[], expected: number): number {
   if (block.length === 0) return Math.min(expected, fileLines.length);
   const candidates: number[] = [];
+  const loosen = (value: string): string => value.split(NO_EOL).join("").trimEnd();
   const matchAt = (index: number, loose: boolean): boolean => {
     for (let i = 0; i < block.length; i += 1) {
       const a = fileLines[index + i];
       const b = block[i];
       if (a === undefined || b === undefined) return false;
-      if (loose ? a.trimEnd() !== b.trimEnd() : a !== b) return false;
+      if (loose ? loosen(a) !== loosen(b) : a !== b) return false;
     }
     return true;
   };
@@ -130,11 +166,6 @@ function findBlock(fileLines: string[], block: string[], expected: number): numb
 
 // ---------------------------------------------------------------------------------------------
 // Diff d'un run : base (commit lu) → copie de travail.
-
-function splitLines(content: string): string[] {
-  if (content === "") return [];
-  return (content.endsWith("\n") ? content.slice(0, -1) : content).split("\n");
-}
 
 type Op = { kind: " " | "-" | "+"; text: string };
 
@@ -179,15 +210,13 @@ export interface FileDiff {
 
 export function diffFile(path: string, before: string | null, after: string | null): FileDiff | null {
   if (before === after) return null;
-  const a = before === null ? [] : splitLines(before);
-  const b = after === null ? [] : splitLines(after);
+  const a = before === null ? [] : toLines(before);
+  const b = after === null ? [] : toLines(after);
   const ops = lineOps(a, b);
   const additions = ops.filter((op) => op.kind === "+").length;
   const deletions = ops.filter((op) => op.kind === "-").length;
-  if (additions === 0 && deletions === 0 && before !== null && after !== null) {
-    // Seule la fin de ligne finale diffère.
-    return { path, operation: "modify", additions: 1, deletions: 1, text: `--- a/${path}\n+++ b/${path}\n@@ fin de fichier @@\n` };
-  }
+  const render = (op: Op): string =>
+    op.text.endsWith(NO_EOL) ? `${op.kind}${op.text.slice(0, -1)}\n\\ No newline at end of file` : `${op.kind}${op.text}`;
   const context = 3;
   const header = `--- ${before === null ? "/dev/null" : `a/${path}`}\n+++ ${after === null ? "/dev/null" : `b/${path}`}\n`;
   const chunks: string[] = [];
@@ -215,7 +244,7 @@ export function diffFile(path: string, before: string | null, after: string | nu
     const newCount = slice.filter((op) => op.kind !== "-").length;
     chunks.push(
       `@@ -${oldLine - back},${oldCount} +${newLine - back},${newCount} @@\n` +
-        slice.map((op) => `${op.kind}${op.text}`).join("\n") +
+        slice.map(render).join("\n") +
         "\n",
     );
     for (let k = index; k < end; k += 1) {

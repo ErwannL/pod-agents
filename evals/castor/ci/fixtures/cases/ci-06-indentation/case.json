@@ -1,0 +1,25 @@
+{
+  "id": "ci-06-indentation",
+  "catalogId": "format.indentation",
+  "expect": "repair",
+  "failingSteps": [
+    "lint"
+  ],
+  "card": {
+    "title": "Repérer les week-ends",
+    "description": "Ajouter isWeekend(date) dans src/dates.js (samedi et dimanche, en UTC). Avec un test."
+  },
+  "failures": [
+    {
+      "category": "lint",
+      "file": "src/dates.js",
+      "line": 3,
+      "message": "Expected indentation of 2 spaces but found 3 (indent)",
+      "fix": {
+        "catalogId": "format.indentation",
+        "level": 1,
+        "description": "Réindenter la ligne signalée à 2 espaces (src/dates.js, ligne 3)."
+      }
+    }
+  ]
+}

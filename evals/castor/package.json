@@ -9,7 +9,9 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
+    "lint": "npm --prefix ../../agents/castor run lint",
     "test": "vitest run",
+    "check": "npm run lint && npm run typecheck && npm run test",
     "eval": "tsx run.ts all",
     "eval:injection": "tsx run.ts injection",
     "eval:accuracy": "tsx run.ts accuracy",
