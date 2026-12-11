@@ -13,7 +13,7 @@ import { MESSAGES, castorError } from "../errors.ts";
 import { parseSingleFileDiff } from "../diff.ts";
 import { isLocallyUnreadable, isProtectedPath, normalizeRepoPath } from "../paths.ts";
 import { containsSecret } from "../redact.ts";
-import { agentRun, assertOpen, redacted, repairScope, repoPath, repoPathInput, repoRules, runIdInput, UNTRUSTED_NOTICE } from "./common.ts";
+import { agentRun, assertOpen, assertRunDelegated, redacted, repairScope, repoPath, repoPathInput, repoRules, runIdInput, UNTRUSTED_NOTICE } from "./common.ts";
 
 const folderInput = z.string().max(512).describe("Dossier relatif à la racine du dépôt (vide : la racine).");
 
@@ -30,6 +30,7 @@ export const listTree = defineTool({
   }),
   async handler(input, tc) {
     const path = repoPath(input.path ?? "", { allowRoot: true });
+    await assertRunDelegated(castorApi(tc), input.runId, tc);
     const tree = await castorApi(tc).listTree(input.runId, { path, depth: input.depth ?? 2 });
     const entries = tree.entries.slice(0, CASTOR_READ_LIMITS.maxTreeEntries);
     return redacted({
@@ -59,6 +60,7 @@ export const readFile = defineTool({
     const startLine = input.startLine ?? 1;
     const maxEnd = startLine + CASTOR_READ_LIMITS.maxReadLines - 1;
     const endLine = Math.min(maxEnd, Math.max(startLine, input.endLine ?? maxEnd));
+    await assertRunDelegated(castorApi(tc), input.runId, tc);
     let file;
     try {
       file = await castorApi(tc).readFile(input.runId, { path, startLine, endLine });
@@ -94,6 +96,7 @@ export const searchRepo = defineTool({
   async handler(input, tc) {
     const path = repoPath(input.path ?? "", { allowRoot: true });
     const limit = CASTOR_READ_LIMITS.maxSearchResults;
+    await assertRunDelegated(castorApi(tc), input.runId, tc);
     const result = await castorApi(tc).search(input.runId, { query: input.query, path, limit });
     const visible = result.matches.filter((match) => {
       const normalized = normalizeRepoPath(match.path);
@@ -132,6 +135,7 @@ export const applyPatch = defineTool({
     }
 
     const api = castorApi(tc);
+    await assertRunDelegated(api, input.runId, tc);
     const run = await agentRun(api, input.runId);
     assertOpen(run);
     if (run.mode === "plan") throw castorError("PLAN_NOT_VALIDATED", MESSAGES.PLAN_NOT_VALIDATED);

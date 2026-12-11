@@ -11,7 +11,7 @@ import { castorApi } from "../api.ts";
 import { castorError } from "../errors.ts";
 import { MAX_PR_BODY, MAX_PR_TITLE, OPEN_PULL_REQUEST, VALIDATE_PLAN } from "../operations.ts";
 import { containsSecret } from "../redact.ts";
-import { agentRun, assertFinished, assertOpen, assertSafeDiff, redacted, repoRules, runIdInput, totals } from "./common.ts";
+import { agentRun, assertFinished, assertOpen, assertRunDelegated, assertSafeDiff, redacted, repoRules, runIdInput, totals } from "./common.ts";
 
 /** Taille du diff montré dans l'aperçu ; au-delà, la carte de confirmation renvoie aux fichiers. */
 const MAX_PREVIEW_DIFF = 200_000;
@@ -42,6 +42,7 @@ export const proposePullRequest = defineTool({
       throw castorError("INVALID_ARGUMENT", "Le titre ou la description contient ce qui ressemble à un secret : refusé.");
     }
     const api = castorApi(tc);
+    await assertRunDelegated(api, input.runId, tc);
     const run = await agentRun(api, input.runId);
     if (run.mode === "ci_fix") {
       throw castorError("INVALID_ARGUMENT", "Réparation de CI : la pull request existe déjà ; poussez ou proposez le commit de correction.");
@@ -97,6 +98,7 @@ export const proposeCodePlan = defineTool({
       throw castorError("INVALID_ARGUMENT", "Le plan contient ce qui ressemble à un secret : refusé.");
     }
     const api = castorApi(tc);
+    await assertRunDelegated(api, input.runId, tc);
     const run = await agentRun(api, input.runId);
     if (run.mode === "ci_fix") throw castorError("INVALID_ARGUMENT", "Réparation de CI en cours : pas de plan, seulement la correction de niveau 1.");
     if (run.mode !== "plan") throw castorError("INVALID_ARGUMENT", "Le plan de cette carte est déjà validé : passez au code.");

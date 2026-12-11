@@ -14,7 +14,7 @@ import { castorApi, type OpenRunInput, type PlanStatus, type RunOutcome, type Ru
 import { castorToolSettings } from "../config.ts";
 import { castorError } from "../errors.ts";
 import { isAgentBranch } from "../paths.ts";
-import { assertOpen, assertTaskDelegated, ciRunIdInput, redacted, repairScope, repoRules, runIdInput, taskIdInput, UNTRUSTED_NOTICE } from "./common.ts";
+import { assertOpen, assertRunDelegated, assertTaskDelegated, ciRunIdInput, redacted, repairScope, repoRules, runIdInput, taskIdInput, UNTRUSTED_NOTICE } from "./common.ts";
 
 /** V2 : ce que Castor doit faire selon l'état du plan de la carte (texte fixe, jamais tiré de la carte). */
 export const PLAN_FIRST_GUIDANCE: Record<PlanStatus, string> = {
@@ -139,6 +139,7 @@ export const finishRun = defineTool({
   }),
   async handler(input, tc) {
     const api = castorApi(tc);
+    await assertRunDelegated(api, input.runId, tc);
     const run = await api.getRun(input.runId);
     assertOpen(run);
 
