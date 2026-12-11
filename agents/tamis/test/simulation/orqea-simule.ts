@@ -11,6 +11,11 @@
  * du front (`/api/cards/...`, confirmées par `GET /api`) servent à exécuter les
  * propositions avec la session de l'utilisateur, jamais avec un jeton délégué.
  *
+ * Pour l'exécuteur différé de la passerelle, il sert aussi : les routes de service des
+ * délégations (`POST /api/pod/delegations/:id/token` et `/stop`, secret du Pod),
+ * l'identité du porteur d'un jeton (`GET /api/user/me`) et le quota IA du plan
+ * (`POST /api/pod/ai-executions`, 402 quand il est épuisé).
+ *
  * Il enregistre chaque appel reçu (`appels`) : les tests vérifient ce que Tamis a
  * tenté, pas seulement ce qu'Orqea a accepté.
  */
@@ -157,6 +162,16 @@ type Requete = {
 /** Origine fictive d'Orqea pour le client du socle. */
 export const ORIGINE_SIMULEE = "http://orqea.simule";
 
+/** Secret du Pod auprès d'Orqea (`ORQEA_POD_SERVICE_SECRET`) pour les routes de service simulées. */
+export const SECRET_SERVICE_SIMULE = "secret-service-pod-simule-0123456789abcdef";
+
+/** Arrêt d'une délégation signalé par le Pod (`POST /api/pod/delegations/:id/stop`). */
+export interface ArretSim {
+  readonly delegationId: string;
+  readonly agentId: string;
+  readonly reason: string;
+}
+
 const GESTES = new Set<string>(tamis.GESTES_DELEGABLES);
 
 function nonTrouve(): Reponse {
@@ -177,6 +192,10 @@ export class OrqeaSimule {
   readonly evenements: RunEvent[] = [];
   readonly appels: AppelRecu[] = [];
   readonly regles: RegleSim[] = [];
+  /** Utilisateurs dont le quota IA du plan est épuisé (`POST /api/pod/ai-executions` → 402). */
+  readonly quotasEpuises = new Set<number>();
+  /** Arrêts de délégation signalés par le Pod. */
+  readonly arrets: ArretSim[] = [];
   options: OptionsSimulation = {};
   private readonly jetons = new Map<string, JetonSim>();
   /** Jeton de chaque contexte construit ici (le socle le garde privé : le faux front en a besoin). */
@@ -459,6 +478,23 @@ export class OrqeaSimule {
   // -------------------------------------------------------------------------
 
   private servir(jeton: string, req: Requete): Reponse {
+    const service = req.path.match(/^\/api\/pod\/delegations\/([A-Za-z0-9_-]{1,64})\/(token|stop)$/);
+    if (service) {
+      const reponse = this.options.indisponible
+        ? { status: 503, data: { code: "UNAVAILABLE" } }
+        : this.routeDeService(jeton, req, service[1]!, service[2] as "token" | "stop");
+      this.appels.push({
+        method: req.method,
+        path: req.path,
+        query: { ...req.query },
+        body: req.body ? { ...req.body } : undefined,
+        userId: null,
+        delegationId: null,
+        ifMatch: undefined,
+        statut: reponse.status,
+      });
+      return reponse;
+    }
     const id = this.identifier(jeton);
     let reponse: Reponse;
     if (this.options.indisponible) reponse = { status: 503, data: { code: "UNAVAILABLE" } };
@@ -478,10 +514,39 @@ export class OrqeaSimule {
     return reponse;
   }
 
+  /**
+   * Routes de service de l'exécuteur différé : le secret du Pod, jamais un jeton d'utilisateur.
+   * La délégation remise est celle que la passerelle garde (`delegationDuSocle`), avec son auteur.
+   */
+  private routeDeService(secret: string, req: Requete, id: string, action: "token" | "stop"): Reponse {
+    if (secret !== SECRET_SERVICE_SIMULE) return { status: 401, data: { code: "UNAUTHORIZED" } };
+    if (req.method !== "POST") return { status: 405, data: { code: "METHOD_NOT_ALLOWED" } };
+    const agentId = req.body?.["agentId"];
+    const d = this.delegations.get(id);
+    if (typeof agentId !== "string") return { status: 400, data: { code: "INVALID_REQUEST" } };
+    if (!d || d.agentId !== agentId) return { status: 404, data: { code: "DELEGATION_NOT_FOUND" } };
+    if (action === "stop") {
+      const reason = req.body?.["reason"];
+      if (typeof reason !== "string" || !/^[a-z][a-z0-9_]{0,63}$/.test(reason)) return { status: 400, data: { code: "INVALID_REQUEST" } };
+      this.arrets.push({ delegationId: id, agentId, reason });
+      return { status: 204 };
+    }
+    if (d.revoquee) return { status: 410, data: { code: "DELEGATION_REVOKED" } };
+    return { status: 200, data: { token: this.emettreJetonDelegue(id), delegation: { ...this.delegationDuSocle(d), userId: String(d.userId) } } };
+  }
+
   private router(req: Requete, userId: number, delegation: DelegationSim | undefined): Reponse {
     const p = req.path;
     let m: RegExpMatchArray | null;
+    // Quota IA du plan, décompté par l'exécuteur au premier tour du modèle (jeton délégué).
+    if (req.method === "POST" && p === "/api/pod/ai-executions") {
+      return this.quotasEpuises.has(userId) ? { status: 402, data: { code: "AI_QUOTA_EXCEEDED" } } : { status: 204 };
+    }
     if (req.method === "GET") {
+      if (p === "/api/user/me") {
+        const u = this.utilisateurs.get(userId);
+        return { status: 200, data: { id: userId, username: u?.nom ?? null, locale: "fr", timezone: "Europe/Paris", plan: "pro" } };
+      }
       if (p === "/api/mcp/boards") return this.getBoards(userId, delegation);
       if (p === "/api/mcp/search") return this.rechercher(userId, delegation, req.query);
       if ((m = p.match(/^\/api\/mcp\/tasks\/(\d+)$/))) return this.getCarte(userId, delegation, Number(m[1]));
