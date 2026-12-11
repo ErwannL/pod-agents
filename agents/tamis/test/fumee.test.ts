@@ -1,22 +1,48 @@
-import { creerEnvironnement } from "../simulation/environnement.js";
-import { appel, modeleScripte, outilFinalOffert } from "../simulation/modeles-factices.js";
-import { delegationTamis, LISTES } from "../simulation/monde-demo.js";
+/**
+ * Fumée : Tamis tel que la passerelle l'instancie, depuis sa déclaration
+ * (`agent.ts`) et les services du socle, trie une carte de bout en bout.
+ */
+import agentTamis from "../agent.js";
+import { HorlogeManuelle, QuotaSimule } from "../simulation/environnement.js";
+import { creerMondeDemo, delegationTamis, LISTES } from "../simulation/monde-demo.js";
+import type { AgentRuntime, LogEntry } from "../src/socle.js";
+import { ok } from "../src/socle.js";
+import { stockagePourEnvironnement } from "../src/tamis.js";
+import { trieur } from "./aides.js";
 
 describe("fumée", () => {
-  it("trie une carte en V1", async () => {
-    const env = creerEnvironnement({
-      modele: modeleScripte("s", (vu, req) => { console.log("VU", JSON.stringify(vu).slice(0,300)); return [
-        appel(outilFinalOffert(req), {
-          labelIds: [vu.etiquettes[0]!.id], priorityId: vu.priorites[1]!.id, listId: vu.listes_cibles[0]!.id,
-          duplicateIds: [], missing: [], confidence: "haute", reason: "Bug de paiement.",
-        }),
-      ]; }),
-    });
-    delegationTamis(env.orqea);
-    const { evenement } = env.orqea.creerCarte({ listId: LISTES.aTrier, titre: "Le paiement échoue", source: "form" });
-    const issue = await env.tamis.traiterEvenement(env.ctxDelegue("del_paul_produit"), evenement);
-    console.log(JSON.stringify(issue), JSON.stringify(await env.stockage.suggestions.parCarte(evenement.cardId), null, 1).slice(0, 1500));
-    console.log(env.journaux.map((j) => `${j.event} ${j.tool ?? ""} ${j.outcome ?? ""}`).join("\n"));
-    expect(issue.statut).toBe("trie");
+  it("la déclaration crée un Tamis qui trie une carte en V1 et expose ses routes", async () => {
+    const { orqea } = creerMondeDemo();
+    const modele = trieur();
+    const journaux: LogEntry[] = [];
+    const runtime: AgentRuntime = {
+      orqea,
+      resolveModel: async () => ok(modele),
+      quota: new QuotaSimule(),
+      notifier: { notify: async () => {} },
+      logger: { log: (entree) => journaux.push(entree) },
+      clock: new HorlogeManuelle("2026-12-10T09:00:00Z"),
+      environment: "test",
+    };
+    const hooks = agentTamis.create?.(runtime);
+    expect(hooks?.onEvent).toBeTypeOf("function");
+    expect(hooks?.onSchedule).toBeTypeOf("function");
+    expect(hooks?.routes?.length).toBeGreaterThan(5);
+
+    delegationTamis(orqea);
+    const ctx = orqea.contexte(orqea.emettreJetonDelegue("del_paul_produit"));
+    const { carte, evenement } = orqea.creerCarte({ listId: LISTES.aTrier, titre: "Le paiement échoue", source: "form" });
+    expect(await hooks?.onEvent?.(ctx, evenement)).toEqual({ status: "trie" });
+    expect(await hooks?.onEvent?.(ctx, evenement)).toEqual({ status: "ignore", reason: "deja_traite" });
+    expect(await hooks?.onSchedule?.(ctx)).toEqual({ status: "termine" });
+    expect(modele.requetes).toHaveLength(1);
+    expect(journaux.some((j) => j.event === "tamis.run" && j.outcome === "trie" && j.data?.["cardId"] === carte.id)).toBe(
+      true,
+    );
+  });
+
+  it("refuse de démarrer en production sans stockage persistant", () => {
+    expect(() => stockagePourEnvironnement("production")).toThrow(/persistant/);
+    expect(() => stockagePourEnvironnement("test")).not.toThrow();
   });
 });
