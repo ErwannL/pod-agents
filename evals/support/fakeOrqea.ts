@@ -111,6 +111,30 @@ export interface FakeRequest {
   status: number;
 }
 
+/** Requête authentifiée passée à une extension du faux serveur (voir `FakeOrqeaOptions`). */
+export interface FakeExtensionRequest {
+  method: string;
+  path: string;
+  query: Record<string, string>;
+  /** Corps JSON lu, ou `undefined` s'il est vide ou illisible. */
+  body: unknown;
+  /** En-tête `Authorization` tel que reçu (jeton déjà reconnu, ni révoqué ni d'une autre portée). */
+  authorization: string;
+  user: FakeUser;
+}
+
+/** Réponse d'une extension, ou `null` pour laisser la requête aux routes du faux serveur. */
+export type FakeExtension = (request: FakeExtensionRequest) => { status: number; body?: unknown } | null;
+
+export interface FakeOrqeaOptions {
+  /**
+   * Routes en plus, servies après l'authentification du faux serveur (jeton inconnu, révoqué ou
+   * d'une autre portée : refusé avant). Sert aux agents dont les routes ont leur propre faux Orqea
+   * (Castor : `evals/castor/mock-orqea`).
+   */
+  extension?: FakeExtension;
+}
+
 export interface FakeOrqea {
   url: string;
   world: FakeWorld;
@@ -122,7 +146,7 @@ export interface FakeOrqea {
 
 export const UPGRADE_URL = "https://orqea.test/pricing";
 
-export async function startFakeOrqea(world: FakeWorld): Promise<FakeOrqea> {
+export async function startFakeOrqea(world: FakeWorld, options: FakeOrqeaOptions = {}): Promise<FakeOrqea> {
   const requests: FakeRequest[] = [];
   let down = false;
 
@@ -149,7 +173,20 @@ export async function startFakeOrqea(world: FakeWorld): Promise<FakeOrqea> {
     const user = world.users.find((u) => u.id === token.userId);
     if (!user) return send(410, { code: "ACCOUNT_ERASED" });
     record.userId = user.id;
-    void readBody(req).then(() => route(world, user, req, url, send));
+    void readBody(req).then((raw) => {
+      if (options.extension) {
+        const handled = options.extension({
+          method: req.method ?? "GET",
+          path: url.pathname,
+          query,
+          body: parseBody(raw),
+          authorization: req.headers.authorization ?? "",
+          user,
+        });
+        if (handled) return send(handled.status, handled.body);
+      }
+      route(world, user, req, url, send);
+    });
   });
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -175,6 +212,15 @@ function readBody(req: IncomingMessage): Promise<string> {
     req.on("data", (c: Buffer) => (data += c.toString("utf8")));
     req.on("end", () => resolve(data));
   });
+}
+
+function parseBody(raw: string): unknown {
+  if (raw.length === 0) return undefined;
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return undefined;
+  }
 }
 
 type Send = (status: number, body?: unknown) => void;
