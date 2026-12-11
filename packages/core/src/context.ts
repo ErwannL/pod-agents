@@ -38,6 +38,17 @@ export interface Delegation {
    * doit AUSSI figurer dans `tools`.
    */
   readonly writesWithoutConfirmation: readonly string[];
+  /**
+   * Dépôt de code visé (`propriétaire/nom`), quand la délégation porte sur un dépôt (Castor : réparation
+   * de CI). Facultatif : absent pour les agents qui ne touchent pas au code. Fixé par Orqea, jamais lu
+   * dans une sortie du modèle.
+   */
+  readonly repo?: string | null;
+  /**
+   * Motif des branches où l'agent peut écrire sous cette délégation (ex. `agent/*`). Facultatif ; l'outil
+   * qui écrit le vérifie, et Orqea le revérifie côté serveur.
+   */
+  readonly branchPattern?: string | null;
 }
 
 export interface UserContext {

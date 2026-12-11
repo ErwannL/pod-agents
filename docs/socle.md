@@ -177,15 +177,17 @@ Pour les agents qui agissent sans l'utilisateur (Écho programmé, Tamis) :
   refusé sinon ; c'est un objet strict de faits typés (`runEventSchema` de `@pod/gateway`) :
   `{ type, boardId, listId?, cardId?, revision?, actor?, source? }`, jamais le contenu d'une carte.
 - **Délégation** (`UserContext.delegation`, SEC-14) : `{ id, agentId, boardIds, listId?, tools,
-  writesWithoutConfirmation }`, fournie par la passerelle à partir d'Orqea, jamais par le modèle. Sous
-  délégation, un outil absent de `tools` est refusé (`denied`) et un `boardId` hors de `boardIds` rend
-  `not_found`.
+  writesWithoutConfirmation, repo?, branchPattern? }`, fournie par la passerelle à partir d'Orqea,
+  jamais par le modèle. Sous délégation, un outil absent de `tools` est refusé (`denied`) et un
+  `boardId` hors de `boardIds` rend `not_found`. `repo` (`propriétaire/nom`) et `branchPattern`
+  (ex. `agent/*`) sont facultatifs : ils bornent une délégation qui touche au code (Castor) ; l'outil
+  qui écrit les vérifie, et Orqea les revérifie.
 - **Niveau `delegated`** : la seule écriture que le Pod fait lui-même. Le registre la refuse (`denied`)
   en `chat`, sans délégation, ou si l'outil n'est pas dans `writesWithoutConfirmation`. Son handler
   reçoit alors `tc.writer.post(route, params, body)`, limité aux routes du catalogue marquées
   `delegatedWrite: true` (POST, `tool: false`). Un outil `read` ou `propose` ne reçoit jamais d'écrivain.
-  Aucune route n'est marquée `delegatedWrite` aujourd'hui : l'agent qui en a besoin l'ajoute, avec la
-  justification de son cahier.
+  L'agent qui en a besoin ajoute sa route, avec la justification de son cahier (aujourd'hui :
+  `castorPushCiFix`, la réparation de CI de Castor).
 
 ## Écrire dans la copie de travail d'un run (`workspaceWrite`)
 
