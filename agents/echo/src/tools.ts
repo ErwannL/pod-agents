@@ -6,12 +6,10 @@
  * - V2 `propose_*` (`packages/tools/src/propose_publication.ts`) : dans `createDefaultRegistry`,
  *   déclarés par l'agent ; la proposition porte l'agent du contexte (`ToolContext.agentId`).
  * - V3 `deposit_report_card`, `notify_author` (`packages/tools/src/deposit_report.ts`, niveau
- *   `delegated`) : PAS dans `createDefaultRegistry` (le banc de cloisonnement commun ne sait jouer
- *   un outil qu'en `chat`) et jamais déclarés par l'agent : le modèle ne les voit pas. Le rapport
- *   programmé les appelle après vérification, par `echoDepositRegistry()`.
+ *   `delegated`) : dans `createDefaultRegistry` (le banc de cloisonnement commun les joue sous
+ *   délégation), déclarés pour le seul déclencheur `schedule` (`toolsByTrigger`). Le modèle ne les
+ *   voit jamais : le rapport programmé les appelle après vérification (`src/scheduled.ts`).
  */
-
-import { createDefaultRegistry, depositReportCardTool, notifyAuthorTool, type ToolRegistry } from "@pod/tools";
 
 /** V1 — Rédaction : lecture seule. */
 export const ECHO_V1_TOOLS = ["collect_activity", "get_task", "list_boards", "list_lists", "list_labels"] as const;
@@ -34,11 +32,3 @@ export type EchoDepositToolName = (typeof ECHO_DEPOSIT_TOOLS)[number];
 
 /** Outils partagés de lecture du socle qu'Écho utilise. */
 export const SHARED_TOOLS_FROM_SOCLE = ["get_task", "list_boards", "list_lists", "list_labels"] as const;
-
-/**
- * Registre du socle, plus les deux outils de dépôt d'Écho V3. À remplacer par `createDefaultRegistry()`
- * le jour où celui-ci les porte (voir `packages/tools/src/deposit_report.ts`).
- */
-export function echoDepositRegistry(): ToolRegistry {
-  return createDefaultRegistry().register(depositReportCardTool).register(notifyAuthorTool);
-}

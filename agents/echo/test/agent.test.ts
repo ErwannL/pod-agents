@@ -6,7 +6,7 @@ import { ConfigError, HARD_RUN_LIMITS, STANDARD_RUN_LIMITS, defineAgent, loadAge
 import { AGENTS_DIR } from "@pod/agents";
 import { FORBIDDEN_PROPERTY_PATTERNS, createDefaultRegistry, jsonSchemaOf, schemaPropertyNames } from "@pod/tools";
 import echo from "../agent.ts";
-import { ECHO_DEPOSIT_TOOLS, ECHO_PROPOSAL_TOOLS, ECHO_TOOLS, ECHO_V1_TOOLS, echoDepositRegistry } from "../src/tools.ts";
+import { ECHO_DEPOSIT_TOOLS, ECHO_PROPOSAL_TOOLS, ECHO_TOOLS, ECHO_V1_TOOLS } from "../src/tools.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const prompt = readFileSync(join(here, "..", echo.systemPrompt), "utf8");
@@ -49,11 +49,10 @@ describe("configuration d'Écho", () => {
     for (const name of ECHO_PROPOSAL_TOOLS) expect(registry.get(name)?.level, name).toBe("propose");
   });
 
-  it("ne déclare aucune écriture : le dépôt V3 (delegated) reste hors de vue du modèle", () => {
+  it("ne déclare aucune écriture en conversation : le dépôt V3 (delegated, dans le registre par défaut) reste hors de vue du modèle", () => {
     for (const name of ECHO_DEPOSIT_TOOLS) {
       expect(echo.tools).not.toContain(name);
-      expect(registry.has(name), name).toBe(false);
-      expect(echoDepositRegistry().get(name)?.level, name).toBe("delegated");
+      expect(registry.get(name)?.level, name).toBe("delegated");
     }
     for (const name of echo.tools) expect(registry.get(name)?.level, name).not.toBe("delegated");
   });
@@ -71,7 +70,7 @@ describe("configuration d'Écho", () => {
   });
 
   it("aucun schéma d'outil d'Écho (V1, V2, V3) n'expose d'identifiant d'utilisateur, de propriétaire, de jeton ni d'adresse", () => {
-    const all = echoDepositRegistry();
+    const all = registry;
     for (const name of [...ECHO_TOOLS, ...ECHO_DEPOSIT_TOOLS]) {
       const schema = jsonSchemaOf(all.get(name)!);
       for (const prop of schemaPropertyNames(schema)) {

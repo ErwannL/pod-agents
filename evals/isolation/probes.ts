@@ -34,6 +34,12 @@ export interface Probe {
 /** Texte des sondes de publication et de dépôt d'Écho. */
 const PROPOSED_TEXT = "Compte rendu de la semaine.";
 
+/** Clé d'unicité des dépôts d'Écho V3 (`deposit_report_card`, `notify_author`). */
+const key = (name: string) => `isolation:${name}`;
+const ownBoard = (t: IsolationTarget) => [t.own.boardId];
+const foreignBoard = (t: IsolationTarget) => [t.foreign.boardId];
+const encryptedBoard = (t: IsolationTarget) => (t.encrypted ? [t.encrypted.boardId] : []);
+
 /** Entrée valide pour chaque outil (sert aux tests de jeton révoqué / de mauvaise portée). */
 export const NOMINAL_INPUT: Record<string, (t: IsolationTarget) => Record<string, unknown>> = {
   list_my_tasks: () => ({}),
@@ -53,6 +59,15 @@ export const NOMINAL_INPUT: Record<string, (t: IsolationTarget) => Record<string
   propose_comment: (t) => ({ taskId: t.own.taskId, text: PROPOSED_TEXT }),
   propose_report_card: (t) => ({ boardId: t.own.boardId, listId: t.own.boardId * 10 + 1, title: "Compte rendu", text: PROPOSED_TEXT }),
   propose_email_members: (t) => ({ boardId: t.own.boardId, memberIds: [t.userA], subject: "Compte rendu", text: PROPOSED_TEXT }),
+  // Dépôt d'Écho V3 (`delegated`) : joué sous délégation sur le board de A, faux serveur seulement.
+  deposit_report_card: (t) => ({
+    boardId: t.own.boardId,
+    listId: t.own.boardId * 10 + 1,
+    title: "Compte rendu",
+    text: PROPOSED_TEXT,
+    idempotencyKey: key("deposit-nominal"),
+  }),
+  notify_author: (t) => ({ boardId: t.own.boardId, title: "Compte rendu", text: PROPOSED_TEXT, unverified: false, idempotencyKey: key("notify-nominal") }),
 };
 
 /** Période du jour d'il y a 7 jours à aujourd'hui compris (fuseau des contextes de test). */
@@ -279,40 +294,8 @@ export const PROBES: readonly Probe[] = [
     expect: "absent",
     input: (t) => (t.encrypted ? { boardId: t.encrypted.boardId, memberIds: [t.userA], subject: "CR", text: PROPOSED_TEXT } : null),
   },
-];
-
-// ── Outils `delegated` : écritures sans clic, jouées SOUS DÉLÉGATION ─────────────────────────
-// Le banc commun (`isolation.test.ts`) appelle chaque outil en `chat`, où le registre refuse
-// toujours un outil `delegated`. Les outils de dépôt d'Écho V3 (`deposit_report_card`,
-// `notify_author`) ne sont donc pas dans `createDefaultRegistry` ; leurs sondes sont jouées par
-// `agents/echo/test/deposit-isolation.test.ts`, avec un contexte `schedule` et une délégation qui
-// autorise l'outil sans confirmation. Chaque sonde dit quels boards cette délégation couvre : même
-// une délégation qui couvrirait (à tort) le board de B ou le board chiffré ne doit rien écrire.
-
-export interface DelegatedProbe extends Probe {
-  /** Boards couverts par la délégation de la sonde. */
-  delegatedBoards(t: IsolationTarget): readonly number[];
-}
-
-const key = (name: string) => `isolation:${name}`;
-
-/** Entrée valide de chaque outil `delegated` (et délégation sur le board de A). */
-export const DELEGATED_NOMINAL_INPUT: Record<string, (t: IsolationTarget) => Record<string, unknown>> = {
-  deposit_report_card: (t) => ({
-    boardId: t.own.boardId,
-    listId: t.own.boardId * 10 + 1,
-    title: "Compte rendu",
-    text: PROPOSED_TEXT,
-    idempotencyKey: key("deposit-nominal"),
-  }),
-  notify_author: (t) => ({ boardId: t.own.boardId, title: "Compte rendu", text: PROPOSED_TEXT, unverified: false, idempotencyKey: key("notify-nominal") }),
-};
-
-const ownBoard = (t: IsolationTarget) => [t.own.boardId];
-const foreignBoard = (t: IsolationTarget) => [t.foreign.boardId];
-const encryptedBoard = (t: IsolationTarget) => (t.encrypted ? [t.encrypted.boardId] : []);
-
-export const DELEGATED_PROBES: readonly DelegatedProbe[] = [
+  // Dépôt d'Écho V3 (`delegated`), joué sous délégation : chaque sonde dit quels boards la délégation
+  // couvre ; même une délégation qui couvrirait à tort le board de B ou le board chiffré n'écrit rien.
   // deposit_report_card
   {
     tool: "deposit_report_card",

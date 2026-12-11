@@ -1,6 +1,6 @@
 /**
- * Écho V3 — les pièces que l'exécuteur différé de la passerelle (`DeferredRunner`, socle, pas encore
- * écrit) branchera dans `runScheduledReport` (`schedule.ts`) :
+ * Écho V3 — les pièces que le traitement programmé (`scheduled.ts`, `runDeferred` de l'agent, appelé
+ * par l'exécuteur différé de la passerelle) branche dans `runScheduledReport` (`schedule.ts`) :
  *
  * - `generateScheduledReport` : la rédaction (`deps.generate`), par `runEcho` sous le contexte
  *   délégué (déclencheur `schedule`), avec un jeu d'outils réduit à la collecte
@@ -28,7 +28,7 @@ import type { Period } from "./dates.ts";
 import { runEcho } from "./run.ts";
 import { DEPOSIT_WRITES, type DepositAction, type ScheduledReport } from "./schedule.ts";
 import { buildTemplateMessage } from "./templates.ts";
-import { ECHO_DEPOSIT_TOOLS, ECHO_SCHEDULED_TOOLS, echoDepositRegistry, type EchoDepositToolName } from "./tools.ts";
+import { ECHO_DEPOSIT_TOOLS, ECHO_SCHEDULED_TOOLS, type EchoDepositToolName } from "./tools.ts";
 import type { VerificationResult } from "./verifier/index.ts";
 
 /** Délai d'un appel de dépôt (le registre l'applique à la lecture de contrôle et à l'écriture). */
@@ -44,7 +44,7 @@ export function echoScheduledToolset(
 }
 
 /** Outils du dépôt : les deux outils `delegated` d'Écho, et eux seuls. */
-export function echoDepositToolset(deps: ToolsetDeps, registry: ToolRegistry = echoDepositRegistry()): AgentToolset {
+export function echoDepositToolset(deps: ToolsetDeps, registry: ToolRegistry = createDefaultRegistry()): AgentToolset {
   return registry.toolsetFor({ id: "echo", tools: [...ECHO_DEPOSIT_TOOLS] }, deps);
 }
 

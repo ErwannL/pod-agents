@@ -9,7 +9,7 @@ import { FORBIDDEN_PROPERTY_PATTERNS, createDefaultRegistry, jsonSchemaOf, schem
 import { describe, expect, it } from "vitest";
 import { DepositError, depositCall, depositThroughTools } from "../src/deferred.ts";
 import type { DepositAction } from "../src/schedule.ts";
-import { ECHO_DEPOSIT_TOOLS, echoDepositRegistry } from "../src/tools.ts";
+import { ECHO_DEPOSIT_TOOLS } from "../src/tools.ts";
 import { ALICE, CHLOE, REVOKED_TOKEN, callTool, contextFor, depositToolset, fakeFor, url, type ContextOptions } from "./helpers.ts";
 
 const KEY = "echo:scheduled-report:sr-1:2026-11-30:2026-12-06";
@@ -29,12 +29,11 @@ const CARD = { boardId: "42", listId: "4", title: "Compte rendu « Semaine »", 
 const NOTICE = { boardId: "42", title: "Compte rendu « Semaine »", text: REPORT, unverified: false, idempotencyKey: KEY };
 
 describe("déclaration", () => {
-  it("deux outils de niveau delegated, hors du registre par défaut, à schéma fermé sans destinataire", () => {
-    const registry = echoDepositRegistry();
+  it("deux outils de niveau delegated, dans le registre par défaut, à schéma fermé sans destinataire", () => {
+    const registry = createDefaultRegistry();
     for (const name of ECHO_DEPOSIT_TOOLS) {
       const tool = registry.get(name);
       expect(tool?.level, name).toBe("delegated");
-      expect(createDefaultRegistry().has(name), name).toBe(false);
       const schema = jsonSchemaOf(tool!);
       expect(schema.additionalProperties).toBe(false);
       for (const prop of schemaPropertyNames(schema)) {

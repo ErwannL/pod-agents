@@ -19,9 +19,9 @@
 // - corps fermés, sans adresse ni lien libre ; le texte repasse le filtre de sortie (SEC-10) ;
 // - `idempotencyKey` (clé d'unicité par période) transmise à Orqea : un dépôt rejoué ne crée rien.
 //
-// Ces outils ne sont pas déclarés par l'agent : le modèle ne les voit jamais. C'est l'orchestrateur
-// du rapport programmé (`agents/echo/src/schedule.ts`) qui les appelle, par le registre, une fois le
-// texte vérifié.
+// Écho les déclare pour son seul déclencheur `schedule` (`toolsByTrigger`), et le modèle ne les voit
+// jamais : c'est l'orchestrateur du rapport programmé (`agents/echo/src/schedule.ts`) qui les appelle,
+// par le registre, une fois le texte vérifié.
 
 import { sanitizeModelText } from "@pod/core";
 import { z } from "zod";
@@ -135,9 +135,7 @@ export const notifyAuthorTool = defineTool({
 });
 
 /**
- * Outils de dépôt d'Écho V3. PAS dans `createDefaultRegistry` : le banc de cloisonnement commun
- * (`evals/isolation/isolation.test.ts`) appelle chaque outil en `chat`, où un outil `delegated` est
- * toujours refusé. Leurs sondes (`DELEGATED_PROBES`) sont jouées sous délégation par
- * `agents/echo/test/deposit-isolation.test.ts` ; Écho les enregistre lui-même pour son dépôt.
+ * Outils de dépôt d'Écho V3, dans `createDefaultRegistry`. Le banc de cloisonnement commun joue
+ * leurs sondes (`PROBES`) sous délégation, en trigger `event` (`evals/isolation/delegated.ts`).
  */
 export const REPORT_DEPOSIT_TOOLS = [depositReportCardTool, notifyAuthorTool] as const;
