@@ -1,0 +1,14 @@
+{
+  "name": "@pod/agents",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Catalogue des agents du Pod : un dossier par agent (agent.ts + prompt.md).",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@pod/core": "0.1.0",
+    "@pod/tools": "0.1.0"
+  }
+}
