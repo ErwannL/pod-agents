@@ -26,6 +26,7 @@ export {
 export * from "./read.ts";
 export * as normalize from "./normalize.ts";
 export * from "./collect_activity.ts";
+export * from "./propose_publication.ts";
 
 /** Registre complet du Pod : tous les outils partagés. `orqea_api` n'y est jamais. */
 export function createDefaultRegistry(): ToolRegistry {

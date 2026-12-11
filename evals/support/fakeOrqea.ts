@@ -320,7 +320,7 @@ function route(world: FakeWorld, user: FakeUser, req: IncomingMessage, url: URL,
     return send(200, { task: taskDetailJson(world, task) });
   }
 
-  m = /^\/api\/mcp\/boards\/(\d+)\/(lists|labels|priorities|activity)$/.exec(path);
+  m = /^\/api\/mcp\/boards\/(\d+)\/(lists|labels|priorities|activity|members)$/.exec(path);
   if (m) {
     const board = boardOf(Number(m[1]));
     if (!board) return notFound();
@@ -332,6 +332,12 @@ function route(world: FakeWorld, user: FakeUser, req: IncomingMessage, url: URL,
         return send(200, { ...head, labels: board.labels });
       case "priorities":
         return send(200, { ...head, priorities: board.priorities });
+      case "members":
+        // Jamais d'adresse : un id et un nom affiché (route d'Écho V2, propose_email_members).
+        return send(200, {
+          ...head,
+          members: board.members.map((id) => ({ id, username: world.users.find((u) => u.id === id)?.username ?? null })),
+        });
       default: {
         const since = q.get("since");
         const until = q.get("until");

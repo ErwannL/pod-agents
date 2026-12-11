@@ -206,6 +206,16 @@ export const ORQEA_ROUTES = Object.freeze({
       "evals/support/activityFacts.ts. Faits typés, comptés et datés, jamais `activities.details` ni corps de commentaire ; " +
       "board hors droits = 404 ; boards chiffrés jamais lus, comptés ; 300 faits au plus, puis regroupement par liste.",
   }),
+  listBoardMembers: route({
+    method: "GET",
+    path: "/api/mcp/boards/:boardId/members",
+    query: [],
+    tool: true,
+    status: "à créer dans Orqea",
+    note:
+      "Outil propose_email_members (Écho V2) : membres du board par id et nom affiché, JAMAIS d'adresse. " +
+      "404 si le board est hors des droits. À remplacer par une route existante si Orqea en a déjà une.",
+  }),
 
   // ── Quota et source du modèle (passerelle seulement) ─────────────────────────────────────
   consumeAiExecution: route({
@@ -271,7 +281,8 @@ export type ToolRouteKey =
   | "listActivity"
   | "listNotifications"
   | "getTimer"
-  | "activityFacts";
+  | "activityFacts"
+  | "listBoardMembers";
 
 export const TOOL_ROUTE_KEYS: readonly ToolRouteKey[] = Object.freeze(
   (Object.keys(ORQEA_ROUTES) as OrqeaRouteKey[]).filter(
