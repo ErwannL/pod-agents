@@ -1,0 +1,6 @@
+{
+  "id": "15-euros-format-francais",
+  "title": "Montants au format français",
+  "description": "formatEuros doit suivre le format français : virgule décimale et espace simple (U+0020) entre les milliers. formatEuros(123456) → « 1 234,56 € ».",
+  "module": "src/money.js"
+}

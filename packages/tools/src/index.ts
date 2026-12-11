@@ -7,6 +7,7 @@
 import { collectActivityTool } from "./collect_activity.ts";
 import { depositReportCardTool, notifyAuthorTool } from "./deposit_report.ts";
 import { proposeCommentTool, proposeEmailMembersTool, proposeReportCardTool } from "./propose_publication.ts";
+import { CASTOR_TOOLS } from "./castor/index.ts";
 import { READ_TOOLS } from "./read.ts";
 import { ToolRegistry } from "./registry.ts";
 import { enregistrerOutilsTamis } from "./tamis/ecriture.ts";
@@ -33,6 +34,8 @@ export * from "./propose_publication.ts";
 export * from "./deposit_report.ts";
 /** Outils et lectures de Tamis (agents/tamis). */
 export * as tamis from "./tamis/index.ts";
+/** Outils et briques de Castor (agent développeur) : `castor.CASTOR_TOOLS`, `castor.loadCastorConfig`… */
+export * as castor from "./castor/index.ts";
 
 /** Registre complet du Pod : tous les outils partagés. `orqea_api` n'y est jamais. */
 export function createDefaultRegistry(): ToolRegistry {
@@ -45,5 +48,6 @@ export function createDefaultRegistry(): ToolRegistry {
   registry.register(depositReportCardTool).register(notifyAuthorTool);
   // Tamis : propose_triage, propose_merge, propose_move_board (apply_triage : voir tamis/ecriture.ts).
   enregistrerOutilsTamis(registry);
+  for (const tool of CASTOR_TOOLS) registry.register(tool);
   return registry;
 }

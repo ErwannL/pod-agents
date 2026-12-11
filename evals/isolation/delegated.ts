@@ -29,8 +29,16 @@ export const OUTSIDE_BOARD_ID = "999999999";
 export const ISOLATION_AGENT = "isolation";
 
 /** Délégation de test : l'outil seul, autorisé sans confirmation, sur ces boards. */
-export function delegationFor(tool: string, boards: readonly (string | number)[]): Delegation {
-  return { id: "iso-delegation", agentId: ISOLATION_AGENT, boardIds: boards.map(String), tools: [tool], writesWithoutConfirmation: [tool] };
+export function delegationFor(tool: string, boards: readonly (string | number)[], scope: DelegationScope = {}): Delegation {
+  return { id: "iso-delegation", agentId: ISOLATION_AGENT, boardIds: boards.map(String), tools: [tool], writesWithoutConfirmation: [tool], ...scope };
+}
+
+/** Périmètre de code d'une délégation (dépôt, motif de branches), quand la cible en a un (Castor). */
+export type DelegationScope = Partial<Pick<Delegation, "repo" | "branchPattern">>;
+
+/** Périmètre de code que la cible prévoit pour ses délégations (faux serveur de Castor), sinon aucun. */
+export function delegationScopeOf(target: IsolationTarget): DelegationScope {
+  return target.castor ? { repo: target.castor.delegation.repo, branchPattern: target.castor.delegation.branchPattern } : {};
 }
 
 export interface CountingClient {
@@ -64,6 +72,8 @@ export interface BenchCall {
   trigger: Trigger;
   /** Boards de la délégation (absente en `chat`). */
   boards?: readonly (string | number)[];
+  /** Périmètre de code de la délégation (dépôt, branches), s'il y en a un. */
+  scope?: DelegationScope;
 }
 
 /** Contexte d'un appel du banc : en `chat` sans délégation, sinon sous `delegationFor(tool, boards)`. */
@@ -73,7 +83,7 @@ export function benchContext(tool: string, call: BenchCall): UserContext {
     user: { id: call.userId, locale: "fr", timeZone: "Europe/Paris" },
     agentId: ISOLATION_AGENT,
     trigger: call.trigger,
-    ...(call.trigger === "chat" ? {} : { delegation: delegationFor(tool, call.boards ?? []) }),
+    ...(call.trigger === "chat" ? {} : { delegation: delegationFor(tool, call.boards ?? [], call.scope) }),
   });
 }
 
@@ -85,7 +95,12 @@ export function caseEnv(target: IsolationTarget, client: CountingClient, toolset
     call: (call) =>
       toolset.execute(
         { callId: `iso_${tool}`, name: tool, input: call.input },
-        { ctx: benchContext(tool, call), signal: new AbortController().signal, logger: nullLogger, timeoutMs: 15_000 },
+        {
+          ctx: benchContext(tool, { ...call, scope: call.scope ?? delegationScopeOf(target) }),
+          signal: new AbortController().signal,
+          logger: nullLogger,
+          timeoutMs: 15_000,
+        },
       ),
     requests: client.requests,
     writes: client.writes,

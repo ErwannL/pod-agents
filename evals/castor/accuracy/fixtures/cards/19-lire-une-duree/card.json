@@ -1,0 +1,6 @@
+{
+  "id": "19-lire-une-duree",
+  "title": "Saisir une durée",
+  "description": "Ajouter parseDuration(text) dans src/duration.js : « 1h30 », « 2h », « 45min », « 1h05min » → millisecondes. Lever « Durée invalide » pour un texte vide ou illisible.",
+  "module": "src/duration.js"
+}

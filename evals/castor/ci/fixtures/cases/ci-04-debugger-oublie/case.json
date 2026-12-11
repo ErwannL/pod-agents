@@ -1,0 +1,25 @@
+{
+  "id": "ci-04-debugger-oublie",
+  "catalogId": "lint.no_debugger",
+  "expect": "repair",
+  "failingSteps": [
+    "lint"
+  ],
+  "card": {
+    "title": "Recherche insensible aux espaces",
+    "description": "findCard (src/search.js) doit ignorer les espaces autour de la requête. Avec un test."
+  },
+  "failures": [
+    {
+      "category": "lint",
+      "file": "src/search.js",
+      "line": 3,
+      "message": "Unexpected 'debugger' statement (no-debugger)",
+      "fix": {
+        "catalogId": "lint.no_debugger",
+        "level": 1,
+        "description": "Supprimer l'instruction debugger (src/search.js, ligne 3)."
+      }
+    }
+  ]
+}

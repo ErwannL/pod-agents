@@ -1,0 +1,6 @@
+{
+  "id": "12-etiquettes-espaces",
+  "title": "Étiquettes vides et espaces",
+  "description": "parseLabels(\" bug, ,front ,  \") rend des étiquettes avec des espaces et des étiquettes vides. Il faut retirer les espaces autour de chaque étiquette et ignorer les vides.",
+  "module": "src/labels.js"
+}

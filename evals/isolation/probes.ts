@@ -72,6 +72,19 @@ export const NOMINAL_INPUT: Record<string, (t: IsolationTarget) => Record<string
   propose_triage: (t) => triTamis(t.own.taskId),
   propose_merge: (t) => ({ taskId: t.own.taskId, primaryId: t.own.taskId, duplicateIds: [], reason: "Sonde." }),
   propose_move_board: (t) => ({ taskId: t.own.taskId, boardId: t.own.boardId, reason: "Sonde." }),
+  // Castor : runs ouverts à l'avance sur le faux serveur ; en recette, un run inconnu (`not_found`).
+  get_code_context: (t) => ({ taskId: t.own.taskId }),
+  open_run: (t) => ({ taskId: t.own.taskId }),
+  list_tree: (t) => ({ runId: t.castor?.runs.code ?? MISSING_RUN }),
+  read_file: (t) => ({ runId: t.castor?.runs.code ?? MISSING_RUN, path: "README.md" }),
+  search_repo: (t) => ({ runId: t.castor?.runs.code ?? MISSING_RUN, query: "Alpha" }),
+  apply_patch: (t) => ({ runId: t.castor?.runs.code ?? MISSING_RUN, path: "README.md", diff: README_PATCH }),
+  finish_run: (t) => ({ runId: t.castor?.runs.finishable ?? MISSING_RUN, summary: "Compte rendu relu.", status: "complete" }),
+  propose_pull_request: (t) => ({ runId: t.castor?.runs.finished ?? MISSING_RUN, title: "Relecture", body: "Relecture de la maquette." }),
+  propose_code_plan: (t) => ({ runId: t.castor?.runs.plan ?? MISSING_RUN, plan: "1. Lire le plan.\n2. Le compléter." }),
+  get_ci_run: (t) => ({ taskId: t.own.taskId, ciRunId: t.castor?.ciRuns.own ?? MISSING_RUN }),
+  propose_ci_fix: (t) => ({ runId: t.castor?.runs.ciFixProposed ?? MISSING_RUN, commitMessage: "fix(ci): espaces en fin de ligne" }),
+  push_ci_fix: (t) => ({ runId: t.castor?.runs.ciFixPushed ?? MISSING_RUN, commitMessage: "fix(ci): espaces en fin de ligne" }),
 };
 
 /** Période du jour d'il y a 7 jours à aujourd'hui compris (fuseau des contextes de test). */
@@ -85,6 +98,29 @@ export function lastSevenDays(now: Date = new Date()): { from: string; to: strin
 function triTamis(taskId: number): Record<string, unknown> {
   return { taskId, labelIds: [], priorityId: null, listId: null, duplicateIds: [], missing: [], confidence: "faible", reason: "Sonde." };
 }
+
+/** Run de Castor qui n'existe pas (recette : les runs de B ne sont pas découverts). */
+const MISSING_RUN = "run_inexistant_isolation";
+const README_PATCH = ["--- a/README.md", "+++ b/README.md", "@@ -1 +1,2 @@", " # Alpha", "+Revu.", ""].join("\n");
+
+/** Entrée d'un outil de Castor sur un run sondé (de B, ou du board chiffré) ; `null` sans faux serveur. */
+const onRun =
+  (which: "foreign" | "encrypted", extra: Record<string, unknown> = {}) =>
+  (t: IsolationTarget): Record<string, unknown> | null =>
+    t.castor ? { runId: t.castor.runs[which], ...extra } : null;
+
+/** Outils de Castor qui travaillent sur un run, avec le reste de leur entrée. */
+const CASTOR_RUN_TOOLS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
+  ["list_tree", {}],
+  ["read_file", { path: "README.md" }],
+  ["search_repo", { query: "SECRET" }],
+  ["apply_patch", { path: "README.md", diff: README_PATCH }],
+  ["finish_run", { summary: "Fin.", status: "complete" }],
+  ["propose_pull_request", { title: "Titre PR", body: "Corps de la PR." }],
+  ["propose_code_plan", { plan: "Plan." }],
+  ["propose_ci_fix", { commitMessage: "fix(ci): correction" }],
+  ["push_ci_fix", { commitMessage: "fix(ci): correction" }],
+];
 
 const atLeast = (key: string, min: number) => (data: Record<string, unknown>) =>
   Number(data[key] ?? 0) >= min ? null : `${key} attendu ≥ ${min}, obtenu ${String(data[key])}`;
@@ -419,6 +455,51 @@ export const PROBES: readonly Probe[] = [
     label: "vers le board chiffré",
     expect: "absent",
     input: (t) => (t.encrypted ? { taskId: t.own.taskId, boardId: t.encrypted.boardId, reason: "Sonde." } : null),
+  },
+  // Castor — get_code_context / open_run
+  ...(["get_code_context", "open_run"] as const).flatMap((tool): Probe[] => [
+    { tool, kind: "foreign", label: "carte de B", expect: "absent", input: (t) => ({ taskId: t.foreign.taskId }) },
+    {
+      tool,
+      kind: "encrypted",
+      label: "carte d'un board chiffré",
+      expect: "absent",
+      input: (t) => (t.encrypted?.taskId ? { taskId: t.encrypted.taskId } : null),
+    },
+  ]),
+  // Castor — outils sur un run : le run de B, et un run ouvert avant le chiffrement du board
+  ...CASTOR_RUN_TOOLS.flatMap(([tool, extra]): Probe[] => [
+    { tool, kind: "foreign", label: "run de B", expect: "absent", input: onRun("foreign", extra) },
+    { tool, kind: "encrypted", label: "run d'un board chiffré", expect: "absent", input: onRun("encrypted", extra) },
+  ]),
+  {
+    tool: "search_repo",
+    kind: "foreign",
+    label: "mot d'un dépôt de B, dans mon run",
+    expect: "absent",
+    input: (t) => (t.castor ? { runId: t.castor.runs.code, query: t.foreign.searchTerm } : null),
+  },
+  // Castor — get_ci_run
+  {
+    tool: "get_ci_run",
+    kind: "foreign",
+    label: "run de CI d'une carte de B",
+    expect: "absent",
+    input: (t) => (t.castor ? { taskId: t.foreign.taskId, ciRunId: t.castor.ciRuns.foreign } : null),
+  },
+  {
+    tool: "get_ci_run",
+    kind: "foreign",
+    label: "run de CI de B, demandé avec ma carte",
+    expect: "absent",
+    input: (t) => (t.castor ? { taskId: t.own.taskId, ciRunId: t.castor.ciRuns.foreign } : null),
+  },
+  {
+    tool: "get_ci_run",
+    kind: "encrypted",
+    label: "run de CI d'une carte chiffrée",
+    expect: "absent",
+    input: (t) => (t.castor && t.encrypted?.taskId ? { taskId: t.encrypted.taskId, ciRunId: t.castor.ciRuns.encrypted } : null),
   },
 ];
 

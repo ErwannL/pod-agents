@@ -1,0 +1,6 @@
+{
+  "id": "30-lien-de-carte",
+  "title": "Construire le lien d'une carte",
+  "description": "Ajouter cardUrl(baseUrl, boardId, cardId) dans un nouveau fichier src/links.js : « <baseUrl>/boards/<boardId>/cards/<cardId> », sans double barre oblique si baseUrl finit par « / », identifiants encodés avec encodeURIComponent.",
+  "module": "src/links.js"
+}

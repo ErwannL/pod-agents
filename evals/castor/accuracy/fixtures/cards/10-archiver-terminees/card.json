@@ -1,0 +1,6 @@
+{
+  "id": "10-archiver-terminees",
+  "title": "Archiver les cartes terminées",
+  "description": "Ajouter archiveDone(cards) dans src/cards.js : renvoie { active, archived } (cartes non terminées et terminées, dans l'ordre), sans modifier le tableau reçu.",
+  "module": "src/cards.js"
+}

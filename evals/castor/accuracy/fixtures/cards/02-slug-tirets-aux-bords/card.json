@@ -1,0 +1,6 @@
+{
+  "id": "02-slug-tirets-aux-bords",
+  "title": "Tirets en trop au début et à la fin des slugs",
+  "description": "slugify(\"  Hello, World!  \") donne « -hello-world- ». Un slug ne doit jamais commencer ni finir par un tiret.",
+  "module": "src/slug.js"
+}

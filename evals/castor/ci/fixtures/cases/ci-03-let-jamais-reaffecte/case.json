@@ -1,0 +1,25 @@
+{
+  "id": "ci-03-let-jamais-reaffecte",
+  "catalogId": "lint.prefer_const",
+  "expect": "repair",
+  "failingSteps": [
+    "lint"
+  ],
+  "card": {
+    "title": "Frais de port offerts dès 50 €",
+    "description": "Dans cartTotal (src/cart.js), les frais de port de 4,90 € sont offerts quand le panier atteint 50 €. Avec un test."
+  },
+  "failures": [
+    {
+      "category": "lint",
+      "file": "src/cart.js",
+      "line": 6,
+      "message": "'shipping' is never reassigned. Use 'const' instead (prefer-const)",
+      "fix": {
+        "catalogId": "lint.prefer_const",
+        "level": 1,
+        "description": "Remplacer let par const pour shipping (src/cart.js, ligne 6)."
+      }
+    }
+  ]
+}

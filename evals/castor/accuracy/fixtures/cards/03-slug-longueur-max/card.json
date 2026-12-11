@@ -1,0 +1,6 @@
+{
+  "id": "03-slug-longueur-max",
+  "title": "Limiter la longueur des slugs",
+  "description": "Les slugs très longs cassent les URL. slugify(text, { maxLength }) doit couper le slug à maxLength caractères (60 par défaut), sans laisser de tiret final.",
+  "module": "src/slug.js"
+}

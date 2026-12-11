@@ -1,0 +1,25 @@
+{
+  "id": "ci-08-extension-d-import",
+  "catalogId": "import.missing_extension",
+  "expect": "repair",
+  "failingSteps": [
+    "test"
+  ],
+  "card": {
+    "title": "Lien lisible vers une carte",
+    "description": "Ajouter cardUrl(card) dans src/urls.js (« /cartes/<id>-<slug du titre> ») et l'exporter depuis src/index.js. Avec un test."
+  },
+  "failures": [
+    {
+      "category": "test",
+      "file": "src/index.js",
+      "line": 1,
+      "message": "Error [ERR_MODULE_NOT_FOUND]: Cannot find module 'src/slug' imported from src/index.js. Did you mean to import \"./slug.js\"?",
+      "fix": {
+        "catalogId": "import.missing_extension",
+        "level": 1,
+        "description": "Ajouter l'extension .js à l'import relatif ./slug (src/index.js, ligne 1)."
+      }
+    }
+  ]
+}

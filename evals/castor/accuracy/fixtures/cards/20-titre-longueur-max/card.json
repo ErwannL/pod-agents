@@ -1,0 +1,6 @@
+{
+  "id": "20-titre-longueur-max",
+  "title": "Titres trop longs",
+  "description": "validateTitle doit signaler les titres de plus de 120 caractères avec l'erreur « Le titre dépasse 120 caractères. ».",
+  "module": "src/validate.js"
+}

@@ -44,6 +44,17 @@ export interface Delegation {
    * l'id de l'agent (`echo.template`). Lus par la passerelle dans la réponse d'Orqea, jamais par le modèle.
    */
   readonly options?: Readonly<Record<string, string | number | boolean>>;
+  /**
+   * Dépôt de code visé (`propriétaire/nom`), quand la délégation porte sur un dépôt (Castor : réparation
+   * de CI). Facultatif : absent pour les agents qui ne touchent pas au code. Fixé par Orqea, jamais lu
+   * dans une sortie du modèle.
+   */
+  readonly repo?: string | null;
+  /**
+   * Motif des branches où l'agent peut écrire sous cette délégation (ex. `agent/*`). Facultatif ; l'outil
+   * qui écrit le vérifie, et Orqea le revérifie côté serveur.
+   */
+  readonly branchPattern?: string | null;
 }
 
 export interface UserContext {

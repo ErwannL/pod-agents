@@ -32,6 +32,7 @@ Node 22.18 ou plus exécute le TypeScript directement : il n'y a pas d'étape de
 | `npm run test:isolation` | Cloisonnement seul (ce que la CI rend bloquant) |
 | `npm run check` | Les trois à la suite |
 | `npm run eval:kea` | Evals de Kéa avec un vrai modèle (`evals/kea/*.eval.ts`), sautées sans clé |
+| `npm run eval:castor` | Evals de Castor avec un vrai modèle (`evals/castor/castor.eval.ts`), sautées sans clé |
 | `npm start` | Démarre la passerelle (`gateway/src/main.ts`) |
 
 Après un échec, relancer seulement ce qui a échoué : `npx vitest run chemin/du/test.ts -t "nom du test"`.
@@ -179,6 +180,7 @@ checklist `{ total, done }`).
 | `getAiSource` | `GET /api/pod/ai-source` | à créer | — |
 | `redeemDelegation` | `POST /api/pod/delegations/:delegationId/token` (service) | à créer | — |
 | `stopDelegation` | `POST /api/pod/delegations/:delegationId/stop` (service) | à créer | — |
+| `castor*` | `/api/mcp/castor/…`, `POST /api/agent-runs/:runId/push-ci-fix` | à créer | — (contrat : [`agents/castor-contrat-orqea.md`](agents/castor-contrat-orqea.md)) |
 
 Les deux dernières sont des **routes de service** (`service: true`) : la passerelle seule les appelle, avec
 le secret `ORQEA_POD_SERVICE_SECRET` (`OrqeaClient.serviceRequest`), jamais avec un jeton d'utilisateur ;
@@ -200,19 +202,23 @@ Pour les agents qui agissent sans l'utilisateur (Écho programmé, Tamis) :
   `POST /agents/:agentId/runs` avec le secret de service `POD_RUNS_SECRET` et le corps
   `{ trigger, delegationId, idempotencyKey, event? }`. `event` est exigé pour `trigger: "event"` et
   refusé sinon ; c'est un objet strict de faits typés (`runEventSchema` de `@pod/gateway`) :
-  `{ type, boardId, listId?, cardId?, revision?, actor?, source? }`, jamais le contenu d'une carte.
+  `{ type, boardId, listId?, cardId?, ciRunId?, revision?, actor?, source? }`, jamais le contenu
+  d'une carte (`ciRunId` : l'exécution de CI d'un `ci_run.failed`, pour Castor).
 - **Délégation** (`UserContext.delegation`, SEC-14) : `{ id, agentId, boardIds, listId?, tools,
-  writesWithoutConfirmation }`, fournie par la passerelle à partir d'Orqea, jamais par le modèle. Sous
-  délégation, un outil absent de `tools` est refusé (`denied`) et un `boardId` hors de `boardIds` rend
-  `not_found`.
+  writesWithoutConfirmation, repo?, branchPattern? }`, fournie par la passerelle à partir d'Orqea,
+  jamais par le modèle. Sous délégation, un outil absent de `tools` est refusé (`denied`) et un
+  `boardId` hors de `boardIds` rend `not_found`. `repo` (`propriétaire/nom`) et `branchPattern`
+  (ex. `agent/*`) sont facultatifs : ils bornent une délégation qui touche au code (Castor) ; l'outil
+  qui écrit les vérifie, et Orqea les revérifie.
 - **Niveau `delegated`** : la seule écriture que le Pod fait lui-même. Le registre la refuse (`denied`)
   en `chat`, sans délégation, ou si l'outil n'est pas dans `writesWithoutConfirmation`. Son handler
   reçoit alors `tc.writer.post(route, params, body)`, limité aux routes du catalogue marquées
   `delegatedWrite: true` (POST, `tool: false`). Un outil `read` ou `propose` ne reçoit jamais d'écrivain.
-  Routes marquées `delegatedWrite` : `depositReportCard` et `notifyAuthor`, le dépôt du rapport programmé
-  d'Écho V3 (outils `deposit_report_card` et `notify_author`, à créer dans Orqea, contrat dans
-  [`agents/echo-orqea-contract.md`](agents/echo-orqea-contract.md)). Un autre agent qui en a besoin ajoute
-  la sienne, avec la justification de son cahier.
+  Routes marquées `delegatedWrite` aujourd'hui : `depositReportCard` et `notifyAuthor` (dépôt du rapport
+  programmé d'Écho V3, contrat dans [`agents/echo-orqea-contract.md`](agents/echo-orqea-contract.md)),
+  `addTaskLabel`, `setTaskPriority` et `moveTask` (`apply_triage` de Tamis V2) et `castorPushCiFix` (réparation
+  de CI de Castor V3). Toutes sont à créer dans Orqea. Un autre agent qui en a besoin ajoute la sienne, avec la
+  justification de son cahier.
 
 ### Exécuteur différé (`GatewayDeferredRunner`, `gateway/src/deferred.ts`)
 
@@ -278,6 +284,20 @@ relancer `runAgent`), `ctx` délégué, `trigger`, `event`,
 `retryable` en option). Codes : `[a-z][a-z0-9_]{0,63}`. Une exception devient `failed handler_error`.
 Les réglages de l'agent arrivent dans `ctx.delegation.options`.
 
+## Écrire dans la copie de travail d'un run (`workspaceWrite`)
+
+Castor modifie un dépôt dans une **copie de travail jetable** tenue par Orqea (le run) : ouvrir le
+run, appliquer un patch, le clore, enregistrer un brouillon de plan. Rien n'en sort sans une
+proposition confirmée (`propose_*`) ou une écriture déléguée (`delegated`) : ce n'est donc ni une
+écriture visible ni un clic, mais ce n'est pas une lecture non plus.
+
+- **Route** : `workspaceWrite: true` dans `ORQEA_ROUTES` (POST, `tool: false`, jamais avec
+  `delegatedWrite`) ; `WORKSPACE_ROUTE_KEYS` les liste.
+- **Outil** : `defineTool({ ..., workspace: true })`, quel que soit son niveau. Son handler reçoit
+  `tc.workspace.post(route, params, body)`, limité à ces routes ; un outil qui ne le déclare pas ne le
+  reçoit jamais, et `tc.writer` (délégué) refuse ces routes.
+- En conversation comme en différé : sous délégation, l'outil doit en plus figurer dans `tools`.
+
 ## Relire la réponse finale
 
 `defineAgent({ ..., reviewAnswer })` branche une relecture après le dernier tour du modèle, quand
@@ -327,6 +347,10 @@ l'entrée ; une sonde peut les fixer par `delegatedBoards: (t) => [...]` (réser
 Les lectures (`read`) gagnent un cas « cible hors des boards délégués » quand leur entrée nominale vise un
 `boardId` ou un `taskId`. Un autotest (`delegated.test.ts`) vérifie que ces cas échouent pour des outils
 fautifs. Un outil `delegated` s'ajoute donc à `createDefaultRegistry` comme les autres, avec ses sondes.
+
+**Faux serveur propre à un agent.** Un agent dont les routes ont leur propre faux Orqea le branche sur le
+faux serveur commun par `startFakeOrqea(world, { extension })`, appelée après l'authentification (Castor :
+`evals/castor/mock-orqea/isolation.ts`, ses runs sondés dans `IsolationTarget.castor`).
 
 ## Tester un agent sans modèle
 

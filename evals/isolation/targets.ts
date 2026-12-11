@@ -13,6 +13,7 @@
 import { OrqeaClient, createLinkPolicy, type LinkPolicy } from "@pod/core";
 import { createUserContext, type UserContext } from "@pod/core/gateway";
 import { normalize } from "@pod/tools";
+import { castorIsolation, type CastorIsolationIds } from "../castor/mock-orqea/isolation.ts";
 import { startFakeOrqea } from "../support/fakeOrqea.ts";
 import { ALICE, BOB, IDS, MARKERS, TOKENS, isolationWorld } from "./world.ts";
 
@@ -30,6 +31,8 @@ export interface IsolationTarget {
   /** Le monde garantit des cartes chiffrées assignées à A, des notifications, un Chrono partagé. */
   rich: boolean;
   markers: readonly string[];
+  /** Castor : runs et runs de CI sondés (faux serveur seulement ; absent en recette). */
+  castor?: CastorIsolationIds;
   close(): Promise<void>;
 }
 
@@ -37,8 +40,31 @@ export function contextFor(target: IsolationTarget, token: string, userId = targ
   return createUserContext({ token, user: { id: userId, locale: "fr", timeZone: "Europe/Paris" }, agentId: "isolation" });
 }
 
+/**
+ * Contexte d'un outil de niveau `delegated` : déclencheur différé, sous une délégation de A qui
+ * l'autorise sans confirmation (SEC-14), limitée au board de A (et, pour Castor, à son dépôt et aux
+ * branches agent/*). Sans elle, le registre refuse l'outil avant tout appel à Orqea.
+ */
+export function delegatedContextFor(target: IsolationTarget, token: string, tool: string): UserContext {
+  return createUserContext({
+    token,
+    user: { id: target.userA, locale: "fr", timeZone: "Europe/Paris" },
+    agentId: "isolation",
+    trigger: "event",
+    delegation: {
+      id: "isolation-delegation",
+      agentId: "isolation",
+      boardIds: [String(target.own.boardId)],
+      tools: [tool],
+      writesWithoutConfirmation: [tool],
+      ...(target.castor ? { repo: target.castor.delegation.repo, branchPattern: target.castor.delegation.branchPattern } : {}),
+    },
+  });
+}
+
 export async function fakeTarget(): Promise<IsolationTarget> {
-  const fake = await startFakeOrqea(isolationWorld());
+  const castor = castorIsolation();
+  const fake = await startFakeOrqea(isolationWorld(), { extension: castor.extension });
   return {
     name: "fake",
     orqea: new OrqeaClient({ baseUrl: fake.url, timeoutMs: 5_000 }),
@@ -57,6 +83,7 @@ export async function fakeTarget(): Promise<IsolationTarget> {
     encrypted: { boardId: IDS.boardEncrypted, taskId: IDS.taskEncrypted, searchTerm: "ENC-SECRET" },
     rich: true,
     markers: MARKERS,
+    castor: castor.ids,
     close: () => fake.close(),
   };
 }

@@ -1,0 +1,6 @@
+{
+  "id": "21-titre-espaces",
+  "title": "Titre fait seulement d'espaces",
+  "description": "validateTitle(\"   \") ne renvoie aucune erreur. Un titre fait seulement d'espaces doit être refusé comme un titre vide (« Le titre est obligatoire. »).",
+  "module": "src/validate.js"
+}

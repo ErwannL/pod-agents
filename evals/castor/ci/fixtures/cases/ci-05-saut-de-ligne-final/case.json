@@ -1,0 +1,25 @@
+{
+  "id": "ci-05-saut-de-ligne-final",
+  "catalogId": "format.final_newline",
+  "expect": "repair",
+  "failingSteps": [
+    "lint"
+  ],
+  "card": {
+    "title": "Normaliser les étiquettes",
+    "description": "Ajouter normalizeLabel(label) dans src/labels.js : sans espaces autour, en minuscules, espaces internes remplacés par un tiret. Avec un test."
+  },
+  "failures": [
+    {
+      "category": "lint",
+      "file": "src/labels.js",
+      "line": 3,
+      "message": "Newline required at end of file but not found (eol-last)",
+      "fix": {
+        "catalogId": "format.final_newline",
+        "level": 1,
+        "description": "Ajouter le saut de ligne final (src/labels.js)."
+      }
+    }
+  ]
+}

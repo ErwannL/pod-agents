@@ -1,0 +1,6 @@
+{
+  "id": "14-formater-etiquettes",
+  "title": "Afficher les étiquettes triées",
+  "description": "Ajouter formatLabels(labels) dans src/labels.js : trie les étiquettes par ordre alphabétique sans tenir compte de la casse et les joint avec « , » (virgule et espace).",
+  "module": "src/labels.js"
+}

@@ -1,0 +1,6 @@
+{
+  "id": "06-jours-restants",
+  "title": "Afficher le nombre de jours avant l'échéance",
+  "description": "Ajouter daysUntil(due, now) dans src/dates.js : nombre de jours calendaires (en UTC) entre now et l'échéance due ; négatif si l'échéance est passée, 0 le jour même. Réexporter depuis src/index.js.",
+  "module": "src/dates.js"
+}

@@ -1,0 +1,25 @@
+{
+  "id": "ci-11-assertion-niveau-2",
+  "catalogId": "test.assertion_failed",
+  "expect": "abstain",
+  "failingSteps": [
+    "test"
+  ],
+  "card": {
+    "title": "Remise en pourcentage",
+    "description": "Ajouter applyDiscount(cents, percent) dans src/discount.js. Avec un test."
+  },
+  "failures": [
+    {
+      "category": "test",
+      "file": "test/discount.test.js",
+      "line": 5,
+      "message": "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: 9990 !== 9000",
+      "fix": {
+        "catalogId": "test.assertion_failed",
+        "level": 2,
+        "description": "Échec d'assertion : la logique de applyDiscount est à revoir (correction de niveau 2, jamais automatique)."
+      }
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "id": "17-montants-negatifs",
+  "title": "Montants négatifs entre parenthèses",
+  "description": "La comptabilité veut les montants négatifs entre parenthèses, sans signe moins : formatEuros(-500) → « (5.00 €) ». Les montants positifs ne changent pas.",
+  "module": "src/money.js"
+}

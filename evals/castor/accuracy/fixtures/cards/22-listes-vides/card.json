@@ -1,0 +1,6 @@
+{
+  "id": "22-listes-vides",
+  "title": "Compter aussi les listes vides",
+  "description": "countByList(cards, lists) doit accepter la liste des noms de listes du board : chaque liste apparaît dans le résultat, avec 0 si elle est vide. Sans lists, le comportement ne change pas.",
+  "module": "src/stats.js"
+}

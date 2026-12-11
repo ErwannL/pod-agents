@@ -1,0 +1,25 @@
+{
+  "id": "ci-09-instantane-obsolete",
+  "catalogId": "test.snapshot_outdated",
+  "expect": "repair",
+  "failingSteps": [
+    "test"
+  ],
+  "card": {
+    "title": "Compter les cartes en retard dans le résumé",
+    "description": "summary(cards, today) (src/summary.js) doit aussi rendre overdue : le nombre de cartes non terminées dont l'échéance est passée."
+  },
+  "failures": [
+    {
+      "category": "test",
+      "file": "test/__snapshots__/summary.json",
+      "line": 1,
+      "message": "Snapshot mismatch in test/summary.test.js: expected {\"total\":3,\"done\":1}, received {\"total\":3,\"done\":1,\"overdue\":1}",
+      "fix": {
+        "catalogId": "test.snapshot_outdated",
+        "level": 1,
+        "description": "Instantané obsolète après un changement voulu par la carte (ajout de overdue) : le mettre à jour avec la sortie actuelle {\"total\":3,\"done\":1,\"overdue\":1}."
+      }
+    }
+  ]
+}
