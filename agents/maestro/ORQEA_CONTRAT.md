@@ -10,11 +10,13 @@ d'écriture demandées pour le front, traçabilité SEC-15, droits et formats ex
 
 ## 0. Principes
 
-- **Le Pod ne fait que lire.** Les outils de Maestro n'ont qu'un lecteur `GET` (vérifié par
-  `agents/maestro/test/no-write.test.ts` contre un faux Orqea qui enregistre chaque requête). Aucune route
-  d'écriture n'est appelée par la passerelle, propositions comprises.
-- **Le front exécute.** Un plan ou une règle est une donnée affichée ; après « Appliquer », le front d'Orqea
-  envoie lui-même les requêtes, avec la session de l'utilisateur, et Orqea revérifie chaque opération.
+- **Le Pod ne fait que lire.** Les outils de Maestro n'ont que le lecteur `GET` du socle, limité aux clés
+  `tool: true` du catalogue `ORQEA_ROUTES` (vérifié par `agents/maestro/test/no-write.test.ts` contre un faux
+  Orqea qui enregistre chaque requête). Aucune route d'écriture n'est appelée par la passerelle, propositions
+  comprises.
+- **Le front exécute.** Un plan ou une règle est une proposition `@pod/proposals` (un appel HTTP décrit) ;
+  après « Appliquer », le front d'Orqea envoie lui-même l'appel, avec la session de l'utilisateur, et Orqea
+  revérifie chaque opération.
 - **Portée `pod`.** Conformément au cahier commun (« Routes lues »), le jeton `pod` n'est admis que sur les
   routes de travail montées sous `/api/mcp`. Les chemins publics cités ci-dessous fixent la **forme** des
   réponses que les outils de Maestro savent lire ; les chemins `/api/mcp/...` sont ceux qu'on demande.
@@ -25,17 +27,23 @@ d'écriture demandées pour le front, traçabilité SEC-15, droits et formats ex
 
 ## 1. Lectures du Pod à exposer sous `/api/mcp` (portée `pod`)
 
-| Lecture | Route demandée pour le Pod | Équivalent public (forme lue) | État | Droits | Outil |
-| --- | --- | --- | --- | --- | --- |
-| Détail d'un board | `GET /api/mcp/boards/:boardId` | `GET /api/boards/:id` → `{ board: { id, title, owner_id, encrypted }, access: "owner" \| "member" }` | à exposer ; **ajouter `encrypted`** | owner ou membre, 404 sinon | tous |
-| Listes | `GET /api/mcp/boards/:boardId/lists` (clé `listLists` du socle) | `GET /api/lists?board_id=` → `{ lists: [{ id, board_id, title, position }] }` | à confirmer contre `workRoutes.js` | owner ou membre | tous |
-| Étiquettes | `GET /api/mcp/boards/:boardId/labels` (clé `listLabels`) | `GET /api/boards/:boardId/labels` → `{ labels: [{ id, title, color }] }` | à confirmer | owner ou membre | tous |
-| Priorités | `GET /api/mcp/boards/:boardId/priorities` (clé `listPriorities`) | aucune route publique ; forme attendue `{ priorities: [{ id, title }] }` | à confirmer | owner ou membre | tous |
-| Membres | `GET /api/mcp/boards/:boardId/members` | `GET /api/boards/:id/members` → `{ members: [{ id, username, role }] }` | à exposer, **sans `email`** | owner ou membre | `list_members`, validation |
-| Cartes d'une liste (repli) | `GET /api/mcp/cards?list_id=` | `GET /api/cards?list_id=` → `{ cards: [...] }` | à exposer (inutile si §2 existe) | owner ou membre de son board | `list_board_cards` (repli) |
-| Détail d'une carte | `GET /api/mcp/tasks/:taskId` (clé `getTask`) | `GET /api/cards/:id` → `{ card: { id, list_id, title, end_datetime, members, ... } }` | à confirmer | carte visible, 404 sinon | validation au-delà de 1000 cartes |
-| Règles du board | `GET /api/mcp/boards/:boardId/rules` | `GET /api/boards/:boardId/rules` → `{ rules, canEdit }` | à exposer | owner ou membre ; `canEdit` vrai pour l'owner seul | `propose_rule` |
-| Catalogue des règles | `GET /api/mcp/rules/catalog` | `GET /api/rules/catalog` | à exposer | tout utilisateur | `propose_rule`, `propose_plan` (complexités) |
+Chaque lecture a une **clé** dans le catalogue du socle (`packages/core/src/orqea/routes.ts`) : un outil ne lit
+que par clé. Les clés de Maestro y sont marquées « à créer dans Orqea » (une route sous `/api/mcp`, même quand
+l'équivalent public existe) ; les clés partagées gardent l'état du socle.
+
+| Lecture | Clé du catalogue | Route demandée pour le Pod | Équivalent public (forme lue) | État | Droits | Outil |
+| --- | --- | --- | --- | --- | --- | --- |
+| Détail d'un board | `getBoard` | `GET /api/mcp/boards/:boardId` | `GET /api/boards/:id` → `{ board: { id, title, owner_id, encrypted }, access: "owner" \| "member" }` | à exposer ; **ajouter `encrypted`** | owner ou membre, 404 sinon | tous |
+| Listes | `listLists` (socle) | `GET /api/mcp/boards/:boardId/lists` | `GET /api/lists?board_id=` → `{ lists: [{ id, board_id, title, position }] }` | à confirmer contre `workRoutes.js` | owner ou membre | tous |
+| Étiquettes | `listLabels` (socle) | `GET /api/mcp/boards/:boardId/labels` | `GET /api/boards/:boardId/labels` → `{ labels: [{ id, title, color }] }` | à confirmer | owner ou membre | tous |
+| Priorités | `listPriorities` (socle) | `GET /api/mcp/boards/:boardId/priorities` | aucune route publique ; forme attendue `{ priorities: [{ id, title }] }` | à confirmer | owner ou membre | tous |
+| Membres | `listBoardMembers` | `GET /api/mcp/boards/:boardId/members` | `GET /api/boards/:id/members` → `{ members: [{ id, username, role }] }` | à exposer, **sans `email`** | owner ou membre | `list_members`, validation |
+| Cartes d'une liste (repli) | `listListCards` | `GET /api/mcp/cards?list_id=` | `GET /api/cards?list_id=` → `{ cards: [...] }` | à exposer (inutile si §2 existe) | owner ou membre de son board | `list_board_cards` (repli) |
+| Cartes d'un board, avec ids | `listBoardCards` | `GET /api/mcp/boards/:boardId/tasks?cursor=&limit=` | aucune (§2) | à créer | owner ou membre | `list_board_cards`, validation, chiffres |
+| Charge par membre | `getBoardWorkload` | `GET /api/mcp/boards/:boardId/workload?horizon_days=` | aucune (§3) | à créer | owner ou membre | `get_workload` |
+| Détail d'une carte | `getTask` (socle) | `GET /api/mcp/tasks/:taskId` | `GET /api/cards/:id` → `{ card: { id, list_id, title, end_datetime, members, ... } }` | à confirmer | carte visible, 404 sinon | validation au-delà de 1000 cartes |
+| Règles du board | `listBoardRules` | `GET /api/mcp/boards/:boardId/rules` | `GET /api/boards/:boardId/rules` → `{ rules, canEdit }` | à exposer | owner ou membre ; `canEdit` vrai pour l'owner seul | `propose_rule` |
+| Catalogue des règles | `getRulesCatalog` | `GET /api/mcp/rules/catalog` | `GET /api/rules/catalog` | à exposer | tout utilisateur | `propose_rule`, `propose_plan` (complexités) |
 
 Formes tolérées par les lecteurs de Maestro (`packages/tools/src/maestro/board-data.ts`) : objet enveloppe
 (`{ lists }`, `{ cards }`…) ou tableau nu ; ids numériques ou chaînes de chiffres. Un membre dont le
@@ -107,35 +115,58 @@ Format attendu (B, ou A avec la même forme par carte) :
 
 ## 4. Ce que le front exécute : la proposition de plan
 
-Un plan arrive dans le flux de la passerelle (événement `proposal`) avec `type: "maestro.plan"`, `version: 1`
-(`packages/tools/src/maestro/plan/proposal.ts`). Champs utiles au front :
+Un plan est **une** proposition du socle (`@pod/proposals`, événement `proposal` du flux de la passerelle),
+validée par `parseProposal` :
 
-- `rows[]` : une ligne par carte (case à cocher) — `action` (`create` | `update` | `archive`), `cardId` ou `ref`,
-  `cardTitle`, `changes[]` (catalogue bulk, personnes en `member_ids`), `reason`, `reversible`, `metricsDelta`.
-- `metrics.before` / `metrics.after` (board et par membre : ouvertes, en retard, échéance proche, sans
-  responsable, sans échéance) ; `names` (libellés des ids cités) pour afficher sans relire le board.
-- `steps[]` : les requêtes de l'aller, dans l'ordre ; `undo` : celles du retour.
-- `headers` : à joindre à **chaque** requête de l'aller et du retour (§6).
-- `expiresAt` : 15 minutes après la proposition ; au-delà, le front n'applique plus.
-- `execution.mode: "sequential_stop_on_error"`.
+```json
+{
+  "version": 1, "id": "6f1c…-uuid", "agentId": "maestro", "tool": "propose_plan",
+  "operation": "board.plan",
+  "summary": "Plan « Sprint 12 » (board « Site v2 ») : 6 opération(s) — 2 création(s), 3 modification(s), 1 archivage(s). en retard 3 → 1. Charge (cartes ouvertes) : Léa 2 → 4. Annulable 10 min après application.",
+  "call": { "method": "POST", "path": "/api/cards/plan", "body": { "format": "maestro.plan", "version": 1, "…": "…" } },
+  "createdAt": "…", "expiresAt": "… (+15 min)"
+}
+```
 
-Étapes possibles (formats exacts de `GET /api`) :
+Le corps (`PlanBody`, `packages/tools/src/maestro/plan/proposal.ts`, schéma strict `planBodySchema`) est à la
+fois ce que montre la vue de plan et ce qui part :
+
+- `board { id, title }`, `title`, `summary` (écrits par le modèle).
+- `rows[]` : une ligne par carte (case à cocher) — `index`, `action` (`create` | `update` | `archive`), `cardId`
+  ou `ref`, `cardTitle`, `listId`, `description?`, `changes[]` (catalogue bulk, personnes en `member_ids`),
+  `reason`, `reversible`, `metricsDelta` (écart creux de la ligne : board et membres).
+- `selectedRows` : lignes cochées (toutes au départ). Le front ne peut qu'en retirer.
+- `steps[]` : l'aller compilé, dans l'ordre, pour toutes les lignes ; `undo` : `{ windowSeconds: 600, steps,
+  irreversible, caveats }`.
+- `metrics { horizonDays, before, after, partial }` (board : ouvertes, en retard, échéance proche, sans
+  responsable, sans échéance ; par membre : ouvertes, en retard, échéance proche) ; `names` (libellés des
+  listes, étiquettes, priorités citées et des membres du board) pour afficher sans relire le board.
+- `execution { route: "POST /api/cards/plan", fallback: "sequential_stop_on_error" }`.
+
+Taille : le corps tient dans `MAX_PROPOSAL_BODY_BYTES` (20 000 octets, `@pod/proposals`). Un plan plus gros
+n'est pas montré : l'outil rend `plan_too_large` et le modèle le propose en deux temps.
+
+Étapes (`steps[]`, `undo.steps[]`, formats exacts de `GET /api`), chacune avec `rows` (lignes servies) et
+`request { method, path, body }` :
 
 | `kind` | Requête | Corps |
 | --- | --- | --- |
 | `create_list` | `POST /api/lists` | `{ title, board_id }` (liste d'archives absente) |
 | `create_card` | `POST /api/cards` | `{ title, list_id, description?, start_datetime?, end_datetime?, reminder_minutes? }` |
-| `bulk` | `POST /api/cards/bulk` | `{ card_ids, operations }` : 1 à 200 cartes, 1 à 20 opérations, jamais `delete` |
+| `bulk` | `POST /api/cards/bulk` | `{ card_ids, operations }` : 1 à 200 cartes, 1 à 20 opérations, jamais `delete` ; `cardRows[i]` = ligne de `card_ids[i]` |
 | `update_card` (retour seulement) | `PUT /api/cards/:id` | `{ position }` ou `{ title }` |
 
 Références : une carte ou liste créée par le plan est citée `{ "ref": "new-1" }` (ou `"archive-list"`) dans les
-étapes suivantes ; le front la remplace par l'`id` rendu par la création (`{ card: { id } }`, `{ list: { id } }`
-ou `{ id }`). Ordre : liste d'archives, créations, attributs groupés (même suite d'opérations = même appel),
-puis déplacements groupés par liste cible (en dernier, pour qu'une règle de board déclenchée par un déplacement
-voie la carte à jour).
+étapes suivantes ; on la remplace par l'`id` rendu par la création (`{ card: { id } }`, `{ list: { id } }` ou
+`{ id }`). Une étape `create_list` dont la référence est déjà résolue est sautée (le retour réutilise
+`archive-list` : la liste d'archives créée par l'aller n'est pas recréée). Ordre : liste d'archives, créations,
+attributs groupés (même suite d'opérations = même appel), puis déplacements groupés par liste cible (en
+dernier, pour qu'une règle de board déclenchée par un déplacement voie la carte à jour).
 
-Cases décochées : `compileSelection(proposal, selectedRows)` recalcule étapes, annulation et chiffres sans
-relire le board (fonction pure, sans entrée-sortie ; voir README, « Questions ouvertes »).
+Cases décochées : aucune recompilation. `selectRows(body, selectedRows)` (fonction pure du paquet
+`@pod/tools`) garde les étapes dont une ligne est cochée (`create_list` si une ligne cochée au moins ;
+`create_card`, `update_card` par ligne ; `bulk` réduit aux `card_ids` des lignes cochées, étape vide retirée),
+fait de même pour le retour, et donne l'après par `metrics.before` + Σ `metricsDelta` des lignes cochées.
 
 Annulation (10 minutes après application) : `undo.steps` rejoue l'inverse des opérations réversibles —
 déplacement et position, assignations, échéances, priorité, étiquettes, complexité, titres ; une carte créée est
@@ -145,30 +176,36 @@ board déclenchées par l'aller ne sont pas défaites ; une modification faite e
 est écrasée). Le retour peut contenir des `PUT /api/cards/:id` (`{ position }`, `{ title }`) pour rendre les
 positions et titres exacts.
 
+Une règle proposée est aussi une proposition (`operation: "rule.create"`) : `call` =
+`POST /api/boards/:boardId/rules` avec le corps exact de la règle ; le résumé porte l'explication et les
+avertissements (§7).
+
 ## 5. Extensions demandées aux écritures
 
-### 5.1 Un plan en une transaction (cahier : « Atomicité »)
+### 5.1 Un plan en une transaction : `POST /api/cards/plan` (**V1 bloquant**)
 
 `POST /api/cards/bulk` applique **les mêmes** opérations à toutes ses cartes, dans une transaction. Un plan
-Maestro en fait plusieurs, plus des créations : aujourd'hui l'atomicité ne vaut que par étape, et le front
-s'arrête à la première étape en échec puis propose aussitôt l'annulation de ce qui est passé. Demandé :
+Maestro en fait plusieurs, plus des créations. La proposition de plan est donc **un** appel, à créer :
 
 ```http
 POST /api/cards/plan
 X-Orqea-Agent: maestro
-X-Orqea-Agent-Proposal: <uuid>
+X-Orqea-Agent-Proposal: <proposal.id>
 
-{
-  "board_id": 12,
-  "lists":    [{ "ref": "archive-list", "title": "Archives" }],
-  "cards":    [{ "ref": "new-1", "list_id": 31, "title": "…", "end_datetime": "…" }],
-  "groups":   [{ "card_ids": [412, { "ref": "new-1" }], "operations": [{ "type": "assign", "user_ids": [7] }] }]
-}
-→ 200 { "created": { "archive-list": 77, "new-1": 905 } }
+<PlanBody, §4 : format "maestro.plan", version 1, board, rows, selectedRows, steps, undo, metrics, names, execution>
+→ 200 { "created": { "archive-list": 77, "new-1": 905 }, "undo": { "expires_at": "…" } }
 ```
 
-Une seule transaction ; tout ou rien ; mêmes vérifications que `bulk` (même board, cartes accessibles, `delete`
-refusé), au plus 20 listes, 50 cartes, 60 groupes. Erreur : `404 { code, missing_ids }` ou `400 { code, field }`.
+- Orqea revalide le corps (même schéma : `format`, `version`, chemins et méthodes des étapes, jamais `delete`),
+  applique `selectRows(body, selectedRows)` (§4) puis **toutes** les étapes retenues dans **une** transaction,
+  références résolues au fil de l'eau ; tout ou rien. Mêmes vérifications que `bulk` (même board que
+  `board.id`, cartes accessibles), au plus 20 listes, 50 cartes, 60 étapes.
+- Le retour (`undo.steps`, avec les références créées) est gardé 10 minutes par Orqea ou renvoyé par le front ;
+  annuler = une transaction de même forme.
+- Erreurs : `404 { code, missing_ids }` ou `400 { code, field }` ; rien n'est appliqué.
+- **En attendant la route** (valeur par défaut du front) : le front rejoue `steps` retenues une à une (route
+  `bulk` et créations existantes), s'arrête à la première en échec et propose aussitôt l'annulation de ce qui
+  est passé (`execution.fallback`).
 
 ### 5.2 Ordre des cartes dans un appel bulk
 
@@ -190,11 +227,12 @@ raison. Une relation `depends_on` n'est pas demandée pour la V1.
 
 ## 6. SEC-15 : auteur délégué
 
-Chaque requête de l'aller et du retour d'un plan, et la création d'une règle proposée, porte :
+L'appel d'un plan (`POST /api/cards/plan`) ou de chaque étape en mode séquentiel, chaque requête du retour, et
+la création d'une règle proposée portent, tirés de l'enveloppe de la proposition :
 
 ```http
-X-Orqea-Agent: maestro
-X-Orqea-Agent-Proposal: 6f1c…-uuid
+X-Orqea-Agent: <proposal.agentId>          (maestro)
+X-Orqea-Agent-Proposal: <proposal.id>      (uuid)
 ```
 
 Demandé à Orqea :
@@ -207,9 +245,9 @@ Demandé à Orqea :
 
 ## 7. Règles de board (#407)
 
-- Lecture : `{ rules, canEdit }` (§1). Création : `POST /api/boards/:boardId/rules`, **owner seulement**, par le
-  front qui ouvre la fenêtre des règles pré-remplie avec `request.body` ; l'utilisateur l'active en
-  l'enregistrant. Erreurs `{ code, field }`.
+- Lecture : `{ rules, canEdit }` (§1). Création : proposition `rule.create`, `POST /api/boards/:boardId/rules`,
+  **owner seulement**, par le front qui ouvre la fenêtre des règles pré-remplie avec `proposal.call.body` ;
+  l'utilisateur l'active en l'enregistrant. Erreurs `{ code, field }`.
 - Maestro valide avant d'afficher : types et champs du catalogue (`GET /api/rules/catalog`, sinon instantané du
   2026-12-10, signalé), références du board, 40 règles par board, 10 actions, 8 conditions, 6 groupes, jamais
   `delete`, pas de cascade (une règle ne déclenche pas une règle).
@@ -221,11 +259,11 @@ Demandé à Orqea :
 
 | Réponse d'Orqea | Ce que Maestro en fait |
 | --- | --- |
-| `401` | `unauthorized` : la boucle s'arrête et le dit |
-| `403 TOKEN_SCOPE` | portée insuffisante (configuration), jamais « interdit » à l'utilisateur |
-| autre `403`, `404` | `not_found` (« je ne trouve pas… ») |
-| `{ encrypted: true }` | `encrypted_board`, aucune lecture, jamais de phrase de passe demandée |
-| `5xx`, délai | `orqea_unavailable` |
+| `401` | `unauthorized` (registre du socle) : « Session expirée. » |
+| `403 TOKEN_SCOPE` | `unauthorized` : portée insuffisante (configuration), jamais « interdit » à l'utilisateur |
+| autre `403`, `404` | `not_found` (« Introuvable (ou inaccessible pour vous). ») ; `404`, `405` ou `501` sur une route à créer : repli (§2, §3) |
+| `{ encrypted: true }` (ou `encryption_enabled`) | `encrypted_board` (issue `denied`), aucune autre lecture, jamais de phrase de passe demandée |
+| `5xx`, délai | `unavailable` / `timeout` (registre du socle) |
 
 ## 9. Récapitulatif côté Orqea
 
@@ -234,7 +272,8 @@ Demandé à Orqea :
 | 1 | Exposer sous `/api/mcp`, portée `pod`, les lectures du §1 (dont `encrypted` sur le détail de board, membres sans e-mail) | V1 bloquant |
 | 2 | Cartes d'un board avec ids (§2, option A ou B) | V1 (repli en place, lent au-delà de quelques listes) |
 | 3 | Charge par membre, Chrono agrégé (§3) | V1 (repli sans Chrono en place) |
-| 4 | Vue de plan dans le front, exécution séquentielle, annulation 10 min (§4) | V1 bloquant |
-| 5 | En-têtes d'auteur délégué inscrits dans l'activité (§6) | V1 |
-| 6 | `POST /api/cards/plan` en une transaction (§5.1), ordre garanti (§5.2) | V1.1 (atomicité du cahier) |
-| 7 | Archivage réel (§5.3), drapeau « liste de fin » (§2) | V1.1 |
+| 4 | Vue de plan dans le front (proposition `board.plan`, cases, `selectRows`), annulation 10 min (§4) | V1 bloquant |
+| 5 | `POST /api/cards/plan` en une transaction (§5.1) | V1 bloquant (repli séquentiel du front en attendant) |
+| 6 | En-têtes d'auteur délégué inscrits dans l'activité (§6) | V1 |
+| 7 | Ordre garanti des `card_ids` d'un bulk (§5.2) | V1.1 |
+| 8 | Archivage réel (§5.3), drapeau « liste de fin » (§2) | V1.1 |
