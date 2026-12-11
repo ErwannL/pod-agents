@@ -1,0 +1,6 @@
+{
+  "id": "08-priorite-inconnue-en-dernier",
+  "title": "Les priorités inconnues passent en premier",
+  "description": "sortByPriority place en tête les cartes dont la priorité est inconnue. Elles doivent aller à la fin ; à priorité égale, l'ordre d'origine est conservé.",
+  "module": "src/cards.js"
+}

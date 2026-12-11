@@ -1,0 +1,6 @@
+{
+  "id": "27-recherche-sans-accents",
+  "title": "La recherche est sensible aux accents et à la casse",
+  "description": "searchCards(cards, \"ete\") ne trouve pas « Été indien ». La recherche doit ignorer la casse et les accents.",
+  "module": "src/search.js"
+}

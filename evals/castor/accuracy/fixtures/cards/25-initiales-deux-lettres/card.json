@@ -1,0 +1,6 @@
+{
+  "id": "25-initiales-deux-lettres",
+  "title": "Initiales trop longues",
+  "description": "initials(\"Anne Marie Dupont\") donne « AMD ». Garder au plus deux lettres : la première du premier mot et la première du dernier (« AD »). Ignorer les espaces superflus.",
+  "module": "src/users.js"
+}

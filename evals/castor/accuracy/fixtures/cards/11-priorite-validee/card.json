@@ -1,0 +1,6 @@
+{
+  "id": "11-priorite-validee",
+  "title": "createCard accepte n'importe quelle priorité",
+  "description": "createCard doit refuser une priorité absente de PRIORITIES avec l'erreur « Priorité inconnue : <valeur> ».",
+  "module": "src/cards.js"
+}

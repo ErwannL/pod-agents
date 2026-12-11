@@ -1,0 +1,6 @@
+{
+  "id": "16-somme-centimes",
+  "title": "Additionner des montants",
+  "description": "Ajouter sumCents(items) dans src/money.js : somme des item.cents ; 0 pour une liste vide ; lève « Montant invalide » si un montant n'est pas un nombre entier.",
+  "module": "src/money.js"
+}

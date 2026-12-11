@@ -1,0 +1,6 @@
+{
+  "id": "05-date-format-francais",
+  "title": "Dates au format français",
+  "description": "formatDate doit rendre la date (UTC) au format JJ/MM/AAAA, par exemple « 07/03/2026 », au lieu du format ISO.",
+  "module": "src/dates.js"
+}
