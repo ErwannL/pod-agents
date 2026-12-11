@@ -1,6 +1,6 @@
 // API de la passerelle, pour les tests et une intégration éventuelle (le démarrage est dans main.ts).
 
-export { createApp, DEFAULT_MAX_STREAMS_PER_USER, MAX_MESSAGE_LENGTH, type DeferredRunRequest, type DeferredRunner, type GatewayDeps } from "./app.ts";
+export { createApp, DEFAULT_MAX_STREAMS_PER_USER, MAX_MESSAGE_LENGTH, runEventSchema, type DeferredRunRequest, type DeferredRunner, type GatewayDeps, type RunEvent } from "./app.ts";
 export { MAX_IDENTITY_CACHE_MS, PodAuthenticator, bearerToken, parseIdentity, secretMatches, type Identity } from "./auth.ts";
 export { describeConfig, loadConfig, type GatewayConfig } from "./config.ts";
 export { MysqlConversationStore, type SqlExecutor } from "./conversations/mysqlStore.ts";

@@ -225,7 +225,8 @@ describe("routes de service", () => {
     const body = { trigger: "schedule", delegationId: "d1", idempotencyKey: "run-2026-12-10" };
     expect((await request(h.app).post("/agents/test/runs").set(bearer(TOKENS.alice)).send(body)).status).toBe(401);
     expect((await request(h.app).post("/agents/test/runs").set(bearer(SECRETS.admin)).send(body)).status).toBe(401);
-    expect((await request(h.app).post("/agents/test/runs").set(bearer(SECRETS.runs)).send({ ...body, trigger: "event" })).status).toBe(422);
+    const event = { type: "card.created", boardId: "5", listId: "12", cardId: "900", revision: 1, actor: "101", source: "form" };
+    expect((await request(h.app).post("/agents/test/runs").set(bearer(SECRETS.runs)).send({ ...body, trigger: "event", event })).status).toBe(422);
     expect((await request(h.app).post("/agents/test/runs").set(bearer(SECRETS.runs)).send({ ...body, userId: 1 })).status).toBe(400);
     const res = await request(h.app).post("/agents/test/runs").set(bearer(SECRETS.runs)).send(body);
     expect(res.status).toBe(501);
@@ -239,6 +240,23 @@ describe("routes de service", () => {
     expect((await request(h.app).post("/agents/test/runs").set(bearer(SECRETS.runs)).send(body)).status).toBe(202);
     expect((await request(h.app).post("/agents/test/runs").set(bearer(SECRETS.runs)).send(body)).status).toBe(409);
     expect(enqueued).toEqual(["run-2026-12-10"]);
+  });
+
+  it("POST /agents/:id/runs : événement typé, exigé pour trigger=event seulement", async () => {
+    const received: unknown[] = [];
+    h = await harness({
+      agent: { triggers: ["chat", "event"] },
+      deps: { deferredRunner: { enqueue: async (r) => (received.push(r.event), { runId: "r1" }) } },
+    });
+    const post = (b: unknown) => request(h.app).post("/agents/test/runs").set(bearer(SECRETS.runs)).send(b as object);
+    const base = { trigger: "event", delegationId: "d1" };
+    const event = { type: "form.submitted", boardId: "5", listId: "12", cardId: "900", revision: 3, actor: "101", source: "form" };
+    expect((await post({ ...base, idempotencyKey: "evt-000001" })).status).toBe(400);
+    expect((await post({ ...base, idempotencyKey: "evt-000002", event: { ...event, title: "contenu de carte" } })).status).toBe(400);
+    expect((await post({ ...base, idempotencyKey: "evt-000003", event: { ...event, boardId: "../x" } })).status).toBe(400);
+    expect((await post({ trigger: "schedule", delegationId: "d1", idempotencyKey: "evt-000004", event })).status).toBe(400);
+    expect((await post({ ...base, idempotencyKey: "evt-000005", event })).status).toBe(202);
+    expect(received).toEqual([event]);
   });
 
   it("GET /healthz", async () => {
