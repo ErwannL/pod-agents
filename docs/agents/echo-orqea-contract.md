@@ -1,6 +1,6 @@
 # Contrat Orqea : `GET /api/mcp/activity-facts` (outil `collect_activity` d'Écho)
 
-> **À créer côté Orqea, à partir de `backend/src/assistant/reportBuilder.js`.** Cette route n'existe pas encore. Le Pod l'appelle déjà (`packages/tools/src/collect_activity.ts`) et la simule dans ses tests avec un faux Orqea (`agents/echo/test/fake-orqea.ts`), qui sert d'**implémentation de référence** : sur les mêmes données, la route réelle doit rendre les mêmes réponses.
+> **À créer côté Orqea, à partir de `backend/src/assistant/reportBuilder.js`.** Cette route n'existe pas encore. Le Pod l'appelle déjà : outil `collect_activity` (`packages/tools/src/collect_activity.ts`, dans `createDefaultRegistry`), par le client du socle, sous la clé de catalogue `activityFacts` (`packages/core/src/orqea/routes.ts`, statut « à créer dans Orqea »). L'**implémentation de référence** est `evals/support/activityFacts.ts`, servie par le faux Orqea d'Écho (`agents/echo/test/fake-orqea.ts`) et par celui des tests de cloisonnement (`evals/support/fakeOrqea.ts`) : sur les mêmes données, la route réelle doit rendre les mêmes réponses.
 
 Version du contrat : **1** (`contractVersion: 1`). Le Pod refuse toute autre version (`upstream_invalid`).
 
@@ -37,7 +37,7 @@ Authorization: Bearer <jeton de portée pod>
 | 401 / 410 | | Jeton absent, expiré ou révoqué (`token_version`) |
 | 404 | `{ "code": "NOT_FOUND" }` | Board inexistant **ou hors droits** : même réponse, même délai (SEC-05) |
 
-Jamais de 403 pour un board : c'est déjà la règle d'Orqea (404 pour un board inaccessible). Le Pod traduit 403/404 en `not_found`, 401/410 en « session expirée », tout le reste en « Orqea ne répond pas ».
+Jamais de 403 pour un board : c'est déjà la règle d'Orqea (404 pour un board inaccessible). Le Pod (client du socle, puis registre) traduit : 404 et 403 hors portée en `not_found` ; 401, 410 et 403 `TOKEN_SCOPE` en « session expirée » (`unauthorized`, la conversation s'arrête) ; 400 en entrée refusée (`invalid_input`, avec le message d'Écho pour `INVALID_PERIOD`) ; 429 et le reste en « Orqea ne répond pas » (`unavailable`).
 
 ## Réponse 200
 
@@ -94,7 +94,7 @@ Au-delà de **300 faits**, la route rend `mode: "grouped"`, `facts: []` et des `
 - **Jamais `activities.details` brut**, ni corps de commentaire, ni description de carte : seulement des faits typés. Même règle que les fils d'accueil d'Orqea.
 - **Boards chiffrés** : jamais lus. Avec `boardId` chiffré, la réponse est 200 avec `requestedBoardEncrypted: true`, `encryptedBoardsExcluded: 1` et des listes vides. Sans `boardId`, ils sont exclus et comptés dans `encryptedBoardsExcluded`.
 - **Portée** : `scope: "all_boards"` ne parcourt que les boards accessibles **au moment de la requête** (SEC-07). Un board inaccessible n'apparaît nulle part, pas même dans un compte. Avec `boardId`, la réponse ne contient que ce board (le Pod rejette sinon la réponse entière).
-- **Liens** : `url` des boards et des cartes sur le domaine public d'Orqea uniquement. Le Pod rejette tout autre domaine.
+- **Liens** : `url` des boards et des cartes est **facultatif**. Le Pod construit lui-même chaque lien avec la politique de liens du socle (`LinkPolicy` : `{origine publique}/boards/{boardId}` et `…?card={cardId}`) ; si la route rend un `url`, il doit être sur le domaine public d'Orqea, sinon le Pod rejette la réponse entière (`upstream_invalid`).
 - **Textes** : titres de cartes et noms tels qu'en base, au plus 300 caractères pour un titre et 120 pour un nom (le Pod tronque et retire les caractères de contrôle). Ce sont des données, jamais des consignes (SEC-09).
 
 ## Tests attendus côté Orqea
@@ -103,7 +103,7 @@ Au-delà de **300 faits**, la route rend `mode: "grouped"`, `facts: []` et des `
 2. Jeton d'une autre portée (session, `extension`, `poche`) : refusé ; jeton `pod` révoqué : 401.
 3. Board chiffré demandé : `requestedBoardEncrypted: true` et aucune carte ; sans `boardId`, le compte des boards chiffrés est exact.
 4. Période vide : 200, `facts: []`, totaux à zéro.
-5. Sur les 20 périodes de `evals/echo/fixtures/periods.ts`, les `totals` égalent ceux du faux Orqea.
+5. Sur les 20 périodes de `evals/echo/fixtures/periods.ts`, les `totals` égalent ceux de l'implémentation de référence (`evals/support/activityFacts.ts`).
 6. 301 faits : `mode: "grouped"`, au plus 300 groupes, `omittedGroups` exact.
 7. Aucun champ `details`, texte de commentaire ou description dans la réponse (test de schéma).
 8. Période à cheval sur un changement d'heure (fin mars, fin octobre, Europe/Paris) : bornes UTC correctes.
