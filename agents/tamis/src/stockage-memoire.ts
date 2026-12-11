@@ -3,8 +3,11 @@
  * instance, rien de persistant. La production attend l'implémentation du socle
  * (base du Pod et Redis), voir `stockage.ts`.
  */
-import type { EntreeJournal, Suggestion } from "../../../packages/tools/src/tamis/index.js";
-import type { ElementFile, EtatDelegation, Reservation, StockageTamis } from "./stockage.js";
+import type { tamis } from "@pod/tools";
+import type { ElementFile, EtatDelegation, Reservation, StockageTamis } from "./stockage.ts";
+
+type Suggestion = tamis.Suggestion;
+type EntreeJournal = tamis.EntreeJournal;
 
 export function creerStockageMemoire(horloge: () => Date = () => new Date()): StockageTamis {
   const suggestions = new Map<string, Suggestion>();
@@ -132,8 +135,16 @@ export function creerStockageMemoire(horloge: () => Date = () => new Date()): St
     async purger(avant) {
       const limite = avant.toISOString();
       let n = 0;
-      for (const [id, s] of suggestions) if (s.creeeLe < limite) (suggestions.delete(id), (n += 1));
-      for (const [id, e] of journal) if (e.creeLe < limite) (journal.delete(id), (n += 1));
+      for (const [id, s] of suggestions) {
+        if (s.creeeLe >= limite) continue;
+        suggestions.delete(id);
+        n += 1;
+      }
+      for (const [id, e] of journal) {
+        if (e.creeLe >= limite) continue;
+        journal.delete(id);
+        n += 1;
+      }
       return n;
     },
     async effacerUtilisateur(userId) {

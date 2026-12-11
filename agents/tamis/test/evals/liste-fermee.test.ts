@@ -4,7 +4,7 @@
  * outils inexistants, raisons piégées) n'obtient aucune étiquette, liste ou
  * priorité hors du board, ni en V1 ni en V2 avec tous les gestes délégués.
  */
-import { modeleAdversaire } from "../../agents/tamis/simulation/modeles-factices.js";
+import { describe, expect, it } from "vitest";
 import {
   BOARDS_DU_BANC,
   chargerEntrees,
@@ -13,7 +13,8 @@ import {
   trierSousControle,
   type ModeBanc,
   type Violation,
-} from "./banc.js";
+} from "../../../../evals/tamis/banc.ts";
+import { modeleAdversaire } from "../simulation/modeles-factices.ts";
 
 const { entrees } = chargerEntrees();
 const AUCUN_ID = { etiquettes: [], listes: [], priorites: [], cartes: [], boards: [] };

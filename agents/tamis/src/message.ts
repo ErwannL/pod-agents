@@ -2,23 +2,18 @@
  * Premier (et unique) message remis au modèle : tout ce que le code a chargé, le
  * contenu de la carte encadré comme donnée non fiable (SEC-09).
  */
-import type {
-  BoardRoutage,
-  Carte,
-  CarteTrouvee,
-  Liste,
-  Vocabulaire,
-} from "../../../packages/tools/src/tamis/index.js";
-import { BALISE_DONNEES, encadrerDonneesNonFiables, tronquer } from "../../../packages/tools/src/tamis/index.js";
+import { tamis } from "@pod/tools";
+
+const { BALISE_DONNEES, encadrerDonneesNonFiables, tronquer } = tamis;
 
 export interface DonneesMessage {
-  readonly carte: Carte;
+  readonly carte: tamis.Carte;
   readonly titreBoard: string;
-  readonly listeSurveillee: Liste;
-  readonly vocabulaire: Vocabulaire;
+  readonly listeSurveillee: tamis.Liste;
+  readonly vocabulaire: tamis.Vocabulaire;
   readonly listesCibles: readonly number[];
-  readonly candidats: readonly CarteTrouvee[];
-  readonly routage: readonly BoardRoutage[];
+  readonly candidats: readonly tamis.CarteTrouvee[];
+  readonly routage: readonly tamis.BoardRoutage[];
   readonly outilFinal: "propose_triage" | "apply_triage";
   readonly fusion: boolean;
   readonly changementBoard: boolean;
@@ -67,6 +62,7 @@ export function construirePremierMessage(d: DonneesMessage): string {
     encadrerDonneesNonFiables(donnees),
     "",
     "Rappels :",
+    `- taskId : ${d.carte.id}, l'id de la carte ci-dessus ;`,
     "- étiquettes, priorité, liste et doublons : uniquement des ids présents ci-dessus ;",
     "- listId à null pour laisser la carte où elle est, priorityId à null pour ne pas proposer de priorité ;",
     "- un doublon décrit le même problème, pas seulement le même sujet ;",

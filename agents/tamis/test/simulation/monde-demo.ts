@@ -3,9 +3,8 @@
  * chiffré, un vocabulaire par board, et des cartes déjà rangées qui servent de
  * doublons. Aucune donnée réelle.
  */
-import type { EventActor } from "../src/socle.js";
-import type { DelegationSim } from "./orqea-simule.js";
-import { OrqeaSimule } from "./orqea-simule.js";
+import type { ActeurSim, DelegationSim } from "./orqea-simule.ts";
+import { OrqeaSimule } from "./orqea-simule.ts";
 
 export const A = { id: 1, nom: "Paul Martin" } as const;
 export const B = { id: 2, nom: "Léa Bernard" } as const;
@@ -35,18 +34,11 @@ export const LISTES = {
   marketingIdees: 160,
 } as const;
 
-/** Tous les outils de Tamis, pour une délégation complète (V1 à V3). */
-export const OUTILS_DELEGATION = [
-  "get_task",
-  "list_lists",
-  "list_labels",
-  "list_priorities",
-  "search_tasks",
-  "propose_triage",
-  "apply_triage",
-  "propose_merge",
-  "propose_move_board",
-];
+/**
+ * Tous les outils de Tamis, pour une délégation complète (V1 à V3). Les lectures ne
+ * sont pas des outils : le pipeline les fait par le lecteur du client Orqea.
+ */
+export const OUTILS_DELEGATION = ["propose_triage", "apply_triage", "propose_merge", "propose_move_board"];
 
 interface CarteExistante {
   readonly cle: string;
@@ -147,7 +139,7 @@ export function creerMondeDemo(maintenant: () => Date = () => new Date("2026-12-
   ];
   for (const [id, board, titre, rang] of priorites) o.ajouterPriorite(id, board, titre, rang);
 
-  const humain = (userId: number): EventActor => ({ type: "user", userId });
+  const humain = (userId: number): ActeurSim => ({ type: "user", userId });
   const ids = new Map<string, number>();
   for (const c of CARTES_EXISTANTES) {
     o.creerCarte({

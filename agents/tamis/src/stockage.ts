@@ -3,14 +3,17 @@
  *
  * Ce fichier ne déclare que les interfaces. L'implémentation en mémoire
  * (`stockage-memoire.ts`) sert aux tests et au développement ; l'implémentation
- * réelle viendra avec le socle :
+ * réelle viendra avec le socle (attendu : stockage persistant des agents différés) :
  * - suggestions, journal et état des délégations dans la base du Pod (90 jours,
  *   effacement à la demande) ;
  * - idempotence, verrous, compteurs et file d'attente dans Redis, partagés entre
  *   instances (cahier commun : « tout état partagé passe par Redis »).
  */
-import type { AgentEvent } from "./socle.js";
-import type { EntreeJournal, Suggestion } from "../../../packages/tools/src/tamis/index.js";
+import type { tamis } from "@pod/tools";
+import type { EvenementCarte } from "./socle.ts";
+
+type Suggestion = tamis.Suggestion;
+type EntreeJournal = tamis.EntreeJournal;
 
 export interface MagasinSuggestions {
   /** Insère ou remplace la suggestion de même `id`. */
@@ -18,7 +21,7 @@ export interface MagasinSuggestions {
   obtenir(id: string): Promise<Suggestion | undefined>;
   parCarte(cardId: number): Promise<Suggestion[]>;
   parListe(listeId: number): Promise<Suggestion[]>;
-  decider(id: string, statut: "acceptee" | "ignoree", par: number, le: Date): Promise<Suggestion | undefined>;
+  decider(id: string, statut: "acceptee" | "ignoree", par: string, le: Date): Promise<Suggestion | undefined>;
 }
 
 export interface JournalTris {
@@ -27,7 +30,7 @@ export interface JournalTris {
   obtenir(id: string): Promise<EntreeJournal | undefined>;
   parListe(listeId: number): Promise<EntreeJournal[]>;
   parCarte(cardId: number): Promise<EntreeJournal[]>;
-  marquerAnnulee(id: string, par: number, le: Date): Promise<EntreeJournal | undefined>;
+  marquerAnnulee(id: string, par: string, le: Date): Promise<EntreeJournal | undefined>;
 }
 
 export type Reservation = "reservee" | "deja_traitee" | "en_cours";
@@ -57,7 +60,7 @@ export type MotifAttente = "plafond" | "quota" | "indisponible";
 export interface ElementFile {
   readonly cle: string;
   readonly delegationId: string;
-  readonly evenement: AgentEvent;
+  readonly evenement: EvenementCarte;
   readonly motif: MotifAttente;
   readonly ajouteLe: string;
   readonly tentatives: number;
@@ -75,7 +78,7 @@ export interface FileAttente {
 
 export interface EtatDelegation {
   readonly delegationId: string;
-  readonly proprietaireId: number;
+  readonly proprietaireId: string;
   readonly listeId: number;
   /** Première fois que Tamis a vu cette délégation. */
   readonly premiereVue: string;
@@ -110,5 +113,5 @@ export interface StockageTamis {
   /** Purge des données plus anciennes que la date (conservation 90 jours). */
   purger(avant: Date): Promise<number>;
   /** Effacement d'un compte Orqea (`DELETE /users/:id/data`). */
-  effacerUtilisateur(userId: number): Promise<void>;
+  effacerUtilisateur(userId: string): Promise<void>;
 }

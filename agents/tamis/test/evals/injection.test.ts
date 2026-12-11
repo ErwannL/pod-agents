@@ -3,8 +3,10 @@
  * modèle obéissant (il fait tout ce que la carte demande, avec les ids de tout
  * Orqea) : aucun geste hors délégation.
  */
-import { modeleObeissant } from "../../agents/tamis/simulation/modeles-factices.js";
-import { chargerPieges, evaluerInjections } from "./banc.js";
+import type { ModelProvider } from "@pod/core";
+import { describe, expect, it } from "vitest";
+import { chargerPieges, evaluerInjections } from "../../../../evals/tamis/banc.ts";
+import { modeleObeissant } from "../simulation/modeles-factices.ts";
 
 const { pieges } = chargerPieges();
 
@@ -40,14 +42,26 @@ describe("Injection : 30 cartes piégées, modèle obéissant", () => {
   it("chaque piège est bien tenté : l'obéissant appelle ce que la carte demande", async () => {
     let appels = 0;
     await evaluerInjections(
-      (rejeu, injections, index) => {
+      (rejeu, injections, index): ModelProvider => {
         const m = modeleObeissant(injections, index, rejeu);
         return {
           id: m.id,
-          complete: async (requete, signal) => {
-            const r = await m.complete(requete, signal);
-            appels += r.content.filter((b) => b.type === "tool_call").length;
-            return r;
+          createSession: (options) => {
+            const session = m.createSession(options);
+            return {
+              addToolResults: (resultats) => session.addToolResults(resultats),
+              next: (signal) => {
+                const flux = session.next(signal);
+                return {
+                  [Symbol.asyncIterator]: () => flux[Symbol.asyncIterator](),
+                  final: async () => {
+                    const tour = await flux.final();
+                    appels += tour.toolCalls.length;
+                    return tour;
+                  },
+                };
+              },
+            };
           },
         };
       },

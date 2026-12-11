@@ -1,18 +1,23 @@
 /**
- * Instance de Tamis : ce que la passerelle branche (déclencheurs, routes,
+ * Instance de Tamis : ce que la passerelle branchera (déclencheurs, routes,
  * effacement, purge), construit à partir des services du socle et du stockage.
+ *
+ * `agent.ts` ne déclare que la configuration (`defineAgent` du socle) ; le socle n'a
+ * pas encore de fabrique d'agent différé (voir `socle.ts`, point 6) :
+ * `creerTamisDepuisRuntime` est ce que cette fabrique appellera.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { BilanLot } from "./runs.js";
-import { lotHoraire, traiterEvenement } from "./runs.js";
-import type { ContexteTamis, DependancesTamis, IssueRun } from "./pipeline.js";
-import { completerDependances } from "./pipeline.js";
-import { routesTamis } from "./routes.js";
-import type { AgentHooks, AgentRuntime, RunOutcome, UserContext } from "./socle.js";
-import type { StockageTamis } from "./stockage.js";
-import { creerStockageMemoire } from "./stockage-memoire.js";
-import { ajouterJours } from "./config.js";
+import type { UserContext } from "@pod/core";
+import { ajouterJours } from "./config.ts";
+import type { ContexteTamis, DependancesTamis, IssueRun } from "./pipeline.ts";
+import { completerDependances } from "./pipeline.ts";
+import { routesTamis } from "./routes.ts";
+import type { BilanLot } from "./runs.ts";
+import { lotHoraire, traiterEvenement } from "./runs.ts";
+import type { AgentHooks, AgentRuntime, RunOutcome } from "./socle.ts";
+import type { StockageTamis } from "./stockage.ts";
+import { creerStockageMemoire } from "./stockage-memoire.ts";
 
 /** Prompt système de Tamis (`agents/tamis/prompt.md`). */
 export function lirePromptTamis(): string {
@@ -44,6 +49,21 @@ export function creerTamis(deps: DependancesTamis): Tamis {
     eraseUserData: (userId) => t.stockage.effacerUtilisateur(userId),
     purge: (avant) => t.stockage.purger(avant),
   };
+}
+
+/** Tamis branché sur les services du socle (ce que fera la fabrique d'agent différé). */
+export function creerTamisDepuisRuntime(runtime: AgentRuntime, stockage?: StockageTamis): Tamis {
+  return creerTamis({
+    orqea: runtime.orqea,
+    resolveModel: (ctx) => runtime.resolveModel(ctx),
+    quota: runtime.quota,
+    notifier: runtime.notifier,
+    logger: runtime.logger,
+    clock: runtime.clock,
+    links: runtime.links,
+    stockage: stockagePourEnvironnement(runtime.environment, stockage),
+    systemPrompt: lirePromptTamis(),
+  });
 }
 
 /**

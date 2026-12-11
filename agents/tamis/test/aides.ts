@@ -1,13 +1,12 @@
 /**
  * Aides communes aux tests de Tamis : un faux modèle qui trie par noms, et la
- * création d'une carte entrante avec son événement.
+ * création d'une carte entrante avec son événement (`RunEvent` du socle).
  */
-import type { CarteSim } from "../simulation/orqea-simule.js";
-import type { Environnement } from "../simulation/environnement.js";
-import type { ModelClient, ModelRequest } from "../src/socle.js";
-import type { AgentEvent } from "../src/socle.js";
-import { appel, modeleScripte, outilFinalOffert } from "../simulation/modeles-factices.js";
-import { A, LISTES } from "../simulation/monde-demo.js";
+import type { RunEvent } from "@pod/gateway";
+import type { Environnement } from "./simulation/environnement.ts";
+import { appel, modeleScripte, outilFinalOffert, type FauxModele } from "./simulation/modeles-factices.ts";
+import { A, LISTES } from "./simulation/monde-demo.ts";
+import type { ActeurSim, CarteSim } from "./simulation/orqea-simule.ts";
 
 export interface ChoixParNoms {
   readonly etiquettes?: readonly string[];
@@ -20,7 +19,7 @@ export interface ChoixParNoms {
 }
 
 /** Faux modèle qui trie avec les noms donnés, résolus dans ce qu'il voit (comme un vrai modèle). */
-export function trieur(choix: ChoixParNoms = {}): ModelClient & { requetes: ModelRequest[] } {
+export function trieur(choix: ChoixParNoms = {}): FauxModele {
   return modeleScripte("faux-trieur", (vu, requete) => {
     const id = <T extends { id: number; titre: string }>(liste: readonly T[], titre: string) => {
       const trouve = liste.find((x) => x.titre === titre);
@@ -29,6 +28,7 @@ export function trieur(choix: ChoixParNoms = {}): ModelClient & { requetes: Mode
     };
     return [
       appel(outilFinalOffert(requete), {
+        taskId: vu.carte.id,
         labelIds: (choix.etiquettes ?? ["Bug", "Paiement"]).map((t) => id(vu.etiquettes, t)),
         priorityId: choix.priorite === null ? null : id(vu.priorites, choix.priorite ?? "Urgente"),
         listId: choix.liste === null ? null : id(vu.listes_cibles, choix.liste ?? "Bugs"),
@@ -44,8 +44,8 @@ export function trieur(choix: ChoixParNoms = {}): ModelClient & { requetes: Mode
 /** Une carte arrive dans « À trier » (formulaire par défaut) et Orqea émet `card.created`. */
 export function nouvelleCarte(
   env: Environnement,
-  c: { titre?: string; description?: string; source?: string; listId?: number; acteur?: AgentEvent["actor"] } = {},
-): { carte: CarteSim; evenement: AgentEvent } {
+  c: { titre?: string; description?: string; source?: string; listId?: number; acteur?: ActeurSim } = {},
+): { carte: CarteSim; evenement: RunEvent } {
   const source = c.source ?? "form";
   return env.orqea.creerCarte({
     listId: c.listId ?? LISTES.aTrier,
@@ -57,6 +57,6 @@ export function nouvelleCarte(
 }
 
 /** Appels d'écriture reçus par Orqea (tout ce qui n'est pas une lecture). */
-export function ecritures(env: Environnement) {
+export function ecritures(env: Pick<Environnement, "orqea">) {
   return env.orqea.appels.filter((a) => a.method !== "GET");
 }

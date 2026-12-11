@@ -3,10 +3,13 @@
  * bandeau de la carte, Accepter / Ignorer, annulation pendant 7 jours, journal,
  * état de la liste, activation. Ce que B ne voit pas dans Orqea donne 404 (SEC-05).
  */
-import { creerEnvironnement, type Environnement } from "../simulation/environnement.js";
-import { A, B, BOARDS, delegationTamis, LISTES } from "../simulation/monde-demo.js";
-import type { AgentRouteResponse, Proposal, UserContext } from "../src/socle.js";
-import { nouvelleCarte, trieur } from "./aides.js";
+import type { UserContext } from "@pod/core";
+import type { Proposal } from "@pod/proposals";
+import { describe, expect, it } from "vitest";
+import type { AgentRouteResponse } from "../src/socle.ts";
+import { nouvelleCarte, trieur } from "./aides.ts";
+import { creerEnvironnement, type Environnement } from "./simulation/environnement.ts";
+import { A, B, BOARDS, delegationTamis, LISTES } from "./simulation/monde-demo.ts";
 
 const TOUS_LES_GESTES = ["label", "priority", "move_same_board"];
 
@@ -36,11 +39,9 @@ async function appeler(
   throw new Error(`Route inconnue : ${method} ${chemin}`);
 }
 
-/** Le front exécute une proposition avec la session de l'utilisateur. */
+/** Le front exécute chaque proposition (un appel chacune) avec la session de l'utilisateur. */
 async function executer(env: Environnement, ctx: UserContext, propositions: readonly Proposal[]) {
-  for (const p of propositions) {
-    for (const call of p.calls) expect((await env.orqea.executerAppel(ctx, call)).ok).toBe(true);
-  }
+  for (const p of propositions) expect((await env.orqea.executerAppel(ctx, p.call)).ok, p.summary).toBe(true);
 }
 
 async function triApplique() {
@@ -114,6 +115,9 @@ describe("« Rangé par Tamis · Annuler » pendant 7 jours", () => {
     expect(plan.status).toBe(200);
     const { proposition, gestesIgnores } = plan.body as { proposition: Proposal; gestesIgnores: number };
     expect(gestesIgnores).toBe(0);
+    // Une seule proposition du socle, une seule transaction, sans DELETE.
+    expect(proposition).toMatchObject({ agentId: "tamis", call: { method: "POST", path: "/api/cards/bulk" } });
+    expect(proposition.expiresAt).toBe("2026-12-17T09:00:00.000Z");
     await executer(env, paul, [proposition]);
     expect(carte).toMatchObject({ listId: LISTES.aTrier, prioriteId: null, etiquetteIds: [] });
 
@@ -134,11 +138,15 @@ describe("« Rangé par Tamis · Annuler » pendant 7 jours", () => {
 
   it("ne défait pas ce qu'un humain a modifié depuis", async () => {
     const { env, carte, triId, paul } = await triApplique();
-    await env.orqea.executerAppel(paul, { method: "POST", path: `/api/cards/${carte.id}/move`, body: { list_id: LISTES.enCours } });
+    const deplacement = { card_ids: [carte.id], operations: [{ type: "move", list_id: LISTES.enCours, placement: "top" }] };
+    expect((await env.orqea.executerAppel(paul, { method: "POST", path: "/api/cards/bulk", body: deplacement })).ok).toBe(true);
     const plan = await appeler(env, paul, "GET", `/tris/${triId}/annulation`);
     const { proposition, gestesIgnores } = plan.body as { proposition: Proposal; gestesIgnores: number };
     expect(gestesIgnores).toBe(1);
-    expect(proposition.calls.some((c) => c.path.endsWith("/move"))).toBe(false);
+    const operations = (proposition.call.body as { operations: { type: string }[] }).operations;
+    expect(operations.map((o) => o.type)).toEqual(["priority.set", "labels.remove"]);
+    await executer(env, paul, [proposition]);
+    expect(carte).toMatchObject({ listId: LISTES.enCours, prioriteId: null, etiquetteIds: [] });
   });
 
   it("B ne peut ni préparer ni confirmer l'annulation d'un tri de A : 404", async () => {

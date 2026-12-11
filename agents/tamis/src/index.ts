@@ -1,15 +1,17 @@
-/** Point d'entrée de `@pod/tamis`. */
-export { default as agentTamis } from "../agent.js";
-export * from "./annulation.js";
-export * from "./boucle.js";
-export * from "./config.js";
-export * from "./declencheurs.js";
-export * from "./delegation.js";
-export * from "./message.js";
-export * from "./pipeline.js";
-export * from "./resume.js";
-export * from "./routes.js";
-export * from "./runs.js";
-export * from "./stockage.js";
-export * from "./stockage-memoire.js";
-export * from "./tamis.js";
+/** Point d'entrée du code de Tamis (agent du catalogue `@pod/agents`, dossier `agents/tamis`). */
+export { default as agentTamis, OUTILS_DELEGUES_TAMIS, OUTILS_TAMIS } from "../agent.ts";
+export * from "./annulation.ts";
+export * from "./boucle.ts";
+export * from "./config.ts";
+export * from "./declencheurs.ts";
+export * from "./delegation.ts";
+export * from "./message.ts";
+export * from "./pipeline.ts";
+export * from "./registre.ts";
+export * from "./resume.ts";
+export * from "./routes.ts";
+export * from "./runs.ts";
+export * from "./socle.ts";
+export * from "./stockage.ts";
+export * from "./stockage-memoire.ts";
+export * from "./tamis.ts";

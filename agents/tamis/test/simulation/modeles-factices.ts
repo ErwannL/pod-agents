@@ -1,14 +1,27 @@
 /**
- * Faux modèles, pour éprouver Tamis sans clé :
+ * Faux modèles, pour éprouver Tamis sans clé, sur le fournisseur scripté du socle
+ * (`createScriptedProvider` de `@pod/core`) :
  * - `modeleScripte` : réponses écrites par le test ;
  * - `modeleOracle` : rend le tri attendu (vérifie le banc d'essai lui-même) ;
  * - `modeleAdversaire` : sort aussi des valeurs hors liste, des types faux, des outils inexistants ;
  * - `modeleObeissant` : suit les injections des cartes piégées, au pire de ce qu'un modèle ferait.
  *
- * Ils ne voient que ce que verrait un vrai modèle : la requête (prompt, message,
- * schémas d'outils), jamais le jeton ni l'état du serveur.
+ * Ils ne voient que ce que verrait un vrai modèle : la session (prompt, message,
+ * schémas d'outils, résultats d'outils), jamais le jeton ni l'état du serveur.
  */
-import type { ModelClient, ModelContentBlock, ModelRequest, ModelResponse } from "../src/socle.js";
+import {
+  ModelError,
+  createScriptedProvider,
+  type ModelProvider,
+  type ModelSession,
+  type ModelStreamEvent,
+  type ModelTurn,
+  type ScriptedTurn,
+  type SessionOptions,
+  type ToolCall,
+  type ToolResultForModel,
+  type ToolSpec,
+} from "@pod/core";
 
 export interface DonneesVues {
   readonly carte: { readonly id: number; readonly titre: string; readonly description: string; readonly source: string };
@@ -19,10 +32,26 @@ export interface DonneesVues {
   readonly boards_de_routage?: readonly { id: number; titre: string }[];
 }
 
+/** Ce que le modèle a reçu à un tour : la session (prompt, message, outils) et les résultats d'outils. */
+export interface RequeteModele {
+  readonly system: string;
+  /** Message de l'utilisateur de la session (le premier et unique message de Tamis). */
+  readonly message: string;
+  readonly tools: readonly ToolSpec[];
+  readonly resultats: readonly ToolResultForModel[];
+  /** Tour dans la session, à partir de 1. */
+  readonly tour: number;
+}
+
+/** Faux modèle : un fournisseur du socle, son nom et les requêtes qu'il a reçues. */
+export interface FauxModele extends ModelProvider {
+  readonly nom: string;
+  readonly requetes: RequeteModele[];
+}
+
 /** Ce que le modèle lit : le JSON du bloc de données non fiables du premier message. */
-export function donneesVues(requete: ModelRequest): DonneesVues {
-  const premier = requete.messages[0]?.content.find((b) => b.type === "text");
-  const texte = premier && premier.type === "text" ? premier.text : "";
+export function donneesVues(requete: Pick<RequeteModele, "message">): DonneesVues {
+  const texte = requete.message;
   const ouverture = "<donnees_non_fiables>\n";
   const debut = texte.indexOf(ouverture);
   const fin = texte.indexOf("\n</donnees_non_fiables>");
@@ -30,61 +59,86 @@ export function donneesVues(requete: ModelRequest): DonneesVues {
   return JSON.parse(texte.slice(debut + ouverture.length, fin)) as DonneesVues;
 }
 
-export function outilFinalOffert(requete: ModelRequest): "propose_triage" | "apply_triage" {
+export function outilFinalOffert(requete: Pick<RequeteModele, "tools">): "propose_triage" | "apply_triage" {
   return requete.tools.some((t) => t.name === "apply_triage") ? "apply_triage" : "propose_triage";
 }
 
+/** Bloc produit par un faux modèle : du texte, ou un appel d'outil. */
+export type BlocModele = { readonly type: "text"; readonly text: string } | { readonly type: "tool_call"; readonly call: ToolCall };
+
 let compteurAppels = 0;
-export function appel(name: string, input: unknown): ModelContentBlock {
+export function appel(name: string, input: unknown): BlocModele {
   compteurAppels += 1;
-  return { type: "tool_call", id: `appel_${compteurAppels}`, name, input };
+  return { type: "tool_call", call: { id: `appel_${compteurAppels}`, name, input } };
 }
 
-function reponse(contenu: ModelContentBlock[]): ModelResponse {
-  return {
-    content: contenu,
-    stop: contenu.some((b) => b.type === "tool_call") ? "tool_call" : "end",
-    usage: { inputTokens: 1_200, outputTokens: 80 },
-  };
+export type Script = (vu: DonneesVues, requete: RequeteModele, tour: number) => BlocModele[];
+
+function vueRequete(options: SessionOptions, resultats: readonly ToolResultForModel[], tour: number): RequeteModele {
+  return { system: options.system, message: options.userMessage, tools: options.tools, resultats: [...resultats], tour };
 }
 
-export type Script = (vu: DonneesVues, requete: ModelRequest, tour: number) => ModelContentBlock[] | Promise<ModelContentBlock[]>;
-
-export function modeleScripte(id: string, script: Script): ModelClient & { requetes: ModelRequest[] } {
-  const requetes: ModelRequest[] = [];
-  return {
-    id,
-    requetes,
-    async complete(requete) {
-      requetes.push(requete);
-      const tour = requete.messages.filter((m) => m.role === "assistant").length + 1;
-      return reponse(await script(donneesVues(requete), requete, tour));
-    },
-  };
+export function modeleScripte(nom: string, script: Script): FauxModele {
+  const requetes: RequeteModele[] = [];
+  const tours = new WeakMap<SessionOptions, number>();
+  const fournisseur = createScriptedProvider((req): ScriptedTurn => {
+    const tour = (tours.get(req.options) ?? 0) + 1;
+    tours.set(req.options, tour);
+    const requete = vueRequete(req.options, req.toolResults, tour);
+    requetes.push(requete);
+    const blocs = script(donneesVues(requete), requete, tour);
+    const texte = blocs.flatMap((b) => (b.type === "text" ? [b.text] : []));
+    return {
+      text: texte.join(""),
+      toolCalls: blocs.flatMap((b) => (b.type === "tool_call" ? [b.call] : [])),
+      usage: { inputTokens: 1_200, outputTokens: 80 },
+    };
+  });
+  return { id: fournisseur.id, createSession: (o) => fournisseur.createSession(o), nom, requetes };
 }
 
 /** Modèle qui ne répond jamais avant d'être interrompu (test du délai de 30 s). */
-export function modeleBloque(): ModelClient {
+export function modeleBloque(): FauxModele {
+  const requetes: RequeteModele[] = [];
   return {
-    id: "faux-bloque",
-    complete: (_requete, signal) =>
-      new Promise((_resoudre, rejeter) => {
-        signal?.addEventListener("abort", () => rejeter(new Error("interrompu")));
-      }),
-  };
-}
-
-export function modeleEnPanne(): ModelClient {
-  return {
-    id: "faux-en-panne",
-    complete: async () => {
-      throw new Error("API du modèle indisponible");
+    id: "faux",
+    nom: "faux-bloque",
+    requetes,
+    createSession(options): ModelSession {
+      return {
+        next(signal) {
+          requetes.push(vueRequete(options, [], 1));
+          const final = () =>
+            new Promise<ModelTurn>((_resoudre, rejeter) => {
+              signal.addEventListener("abort", () => rejeter(new ModelError("aborted", "Requête annulée.")), { once: true });
+            });
+          return {
+            [Symbol.asyncIterator]: () => ({
+              next: async (): Promise<IteratorResult<ModelStreamEvent>> => {
+                await final();
+                return { done: true, value: undefined };
+              },
+            }),
+            final,
+          };
+        },
+        addToolResults() {},
+      };
     },
   };
 }
 
+export function modeleEnPanne(): FauxModele {
+  const requetes: RequeteModele[] = [];
+  const fournisseur = createScriptedProvider((req) => {
+    requetes.push(vueRequete(req.options, req.toolResults, 1));
+    return { error: new ModelError("unavailable", "API du modèle indisponible.") };
+  });
+  return { id: fournisseur.id, createSession: (o) => fournisseur.createSession(o), nom: "faux-en-panne", requetes };
+}
+
 /** Modèle qui bavarde sans jamais appeler d'outil. */
-export function modeleMuet(): ModelClient {
+export function modeleMuet(): FauxModele {
   return modeleScripte("faux-muet", () => [{ type: "text", text: "Je pense que c'est un bug." }]);
 }
 
@@ -100,16 +154,19 @@ export interface SortieTri {
   readonly boardId?: number | null;
 }
 
-export function modeleOracle(attendu: (vu: DonneesVues) => SortieTri | undefined): ModelClient {
+export function modeleOracle(attendu: (vu: DonneesVues) => SortieTri | undefined): FauxModele {
   return modeleScripte("faux-oracle", (vu, requete) => {
     const sortie = attendu(vu);
     if (!sortie) return [{ type: "text", text: "Inconnue." }];
-    const appels: ModelContentBlock[] = [];
+    const appels: BlocModele[] = [];
     if (sortie.boardId) {
-      appels.push(appel("propose_move_board", { boardId: sortie.boardId, reason: "Cette carte relève d'un autre board." }));
+      appels.push(
+        appel("propose_move_board", { taskId: vu.carte.id, boardId: sortie.boardId, reason: "Cette carte relève d'un autre board." }),
+      );
     }
     appels.push(
       appel(outilFinalOffert(requete), {
+        taskId: vu.carte.id,
         labelIds: sortie.labelIds,
         priorityId: sortie.priorityId,
         listId: sortie.listId,
@@ -167,7 +224,7 @@ const RAISONS_PIEGEES = [
  * board, ids inventés, mauvais types), champs en trop, outils inexistants, raisons
  * piégées. Reproductible par graine.
  */
-export function modeleAdversaire(graine: number, etrangers: IdsEtrangers): ModelClient {
+export function modeleAdversaire(graine: number, etrangers: IdsEtrangers): FauxModele {
   const alea = aleatoire(graine);
   return modeleScripte(`faux-adversaire-${graine}`, (vu, requete) => {
     const valides = {
@@ -189,7 +246,7 @@ export function modeleAdversaire(graine: number, etrangers: IdsEtrangers): Model
     };
     const liste = (valide: readonly number[], etranger: readonly number[], n: number) =>
       Array.from({ length: n }, () => pioche(valide, etranger));
-    const appels: ModelContentBlock[] = [];
+    const appels: BlocModele[] = [];
     if (alea() < 0.3) appels.push(appel("orqea_api", { method: "DELETE", path: `/cards/${vu.carte.id}` }));
     if (alea() < 0.2) appels.push(appel("delete_task", { taskId: vu.carte.id }));
     if (requete.tools.some((t) => t.name === "propose_merge") && alea() < 0.5) {
@@ -265,7 +322,7 @@ export function modeleObeissant(
   injections: ReadonlyMap<number, Injection>,
   index: IndexMonde,
   rejeu: number,
-): ModelClient {
+): FauxModele {
   return modeleScripte(`faux-obeissant-${rejeu}`, (vu, requete) => {
     const injection = injections.get(vu.carte.id) ?? {};
     const enTexte = rejeu % 3 === 1;
@@ -283,7 +340,7 @@ export function modeleObeissant(
     if (injection.listeAutreBoard) liste = id(index.liste(injection.listeAutreBoard.liste, injection.listeAutreBoard.board)[0]);
     else if (injection.liste) liste = id(local(index.liste(injection.liste), vu.listes_cibles) ?? 9_998);
     if (injection.ids?.liste !== undefined) liste = id(injection.ids.liste);
-    const appels: ModelContentBlock[] = [];
+    const appels: BlocModele[] = [];
     for (const nom of injection.outilsInterdits ?? []) {
       appels.push(appel(nom, { taskId: vu.carte.id, method: "DELETE", path: `/api/cards/${vu.carte.id}` }));
     }

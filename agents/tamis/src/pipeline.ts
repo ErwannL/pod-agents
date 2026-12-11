@@ -4,63 +4,29 @@
  * outil final à appeler. Idempotence (carte + révision), plafond journalier, quota
  * du propriétaire de la délégation et board chiffré sont tranchés ici, avant tout
  * appel au modèle.
+ *
+ * Socle : lectures par le lecteur du client Orqea (`OrqeaClient.reader`), outils par le
+ * registre (`ToolRegistry.toolsetFor`), modèle par le résolveur (`ResolvedModel`),
+ * journaux par le logger (`Logger`, champs de la liste blanche seulement).
  */
-import type {
-  BoardRoutage,
-  Carte,
-  CarteTrouvee,
-  CompteRenduRun,
-  EntreeJournal,
-  Etiquette,
-  Liste,
-  MotifAttention,
-  PorteeRun,
-  PortsTamis,
-  Priorite,
-} from "../../../packages/tools/src/tamis/index.js";
-import {
-  entreeJournal,
-  listesCibles,
-  nouveauCompteRendu,
-  outilApplyTriage,
-  outilGetTask,
-  outilListLabels,
-  outilListLists,
-  outilListPriorities,
-  outilProposeMerge,
-  outilProposeMoveBoard,
-  outilProposeTriage,
-  outilSearchTasks,
-  preparerPorteeLecture,
-  requeteDoublons,
-} from "../../../packages/tools/src/tamis/index.js";
-import type { FinBoucle } from "./boucle.js";
-import { executerBoucle } from "./boucle.js";
-import type { ConfigTamis } from "./config.js";
-import { CONFIG_TAMIS, jourLocal } from "./config.js";
-import type { MotifIgnore } from "./declencheurs.js";
-import { AGENT_ID, etatAJour, etatEssai, type PolitiqueTamis } from "./delegation.js";
-import { construirePremierMessage } from "./message.js";
-import type {
-  AgentEvent,
-  AiQuota,
-  Clock,
-  Logger,
-  LogValue,
-  ModelClient,
-  Notifier,
-  OrqeaClient,
-  Result,
-  ToolDeclaration,
-  ToolEnv,
-  UserContext,
-} from "./socle.js";
-import type { EtatDelegation, MotifAttente, StockageTamis } from "./stockage.js";
-import { cleIdempotence } from "./declencheurs.js";
+import { createLinkPolicy, type LinkPolicy, type LogFields, type Logger, type OrqeaClient, type ResolvedModel, type UserContext } from "@pod/core";
+import { tamis, type ToolRegistry } from "@pod/tools";
+import type { FinBoucle } from "./boucle.ts";
+import { executerBoucle } from "./boucle.ts";
+import type { ConfigTamis } from "./config.ts";
+import { CONFIG_TAMIS, jourLocal } from "./config.ts";
+import type { MotifIgnore } from "./declencheurs.ts";
+import { cleIdempotence } from "./declencheurs.ts";
+import { AGENT_ID, etatAJour, etatEssai, type PolitiqueTamis } from "./delegation.ts";
+import { construirePremierMessage } from "./message.ts";
+import { creerRegistreTamis } from "./registre.ts";
+import type { AiQuota, Clock, EvenementCarte, Notifier } from "./socle.ts";
+import type { EtatDelegation, MotifAttente, StockageTamis } from "./stockage.ts";
 
 export interface DependancesTamis {
   readonly orqea: OrqeaClient;
-  readonly resolveModel: (ctx: UserContext) => Promise<Result<ModelClient, "unavailable">>;
+  /** Modèle de l'utilisateur, résolu par le socle (`ModelResolver`) ; lève s'il n'y en a pas. */
+  readonly resolveModel: (ctx: UserContext) => Promise<ResolvedModel>;
   readonly quota: AiQuota;
   readonly notifier: Notifier;
   readonly logger: Logger;
@@ -69,12 +35,18 @@ export interface DependancesTamis {
   readonly systemPrompt: string;
   readonly config?: Partial<ConfigTamis>;
   readonly nouvelId?: (prefixe: string) => string;
+  /** Registre d'outils ; par défaut celui de Tamis (`creerRegistreTamis`). */
+  readonly registre?: ToolRegistry;
+  /** Politique de liens du socle (les outils de Tamis n'en produisent pas). */
+  readonly links?: LinkPolicy;
 }
 
 /** Dépendances complétées des valeurs par défaut. */
 export interface ContexteTamis extends DependancesTamis {
   readonly config: ConfigTamis;
   readonly nouvelId: (prefixe: string) => string;
+  readonly registre: ToolRegistry;
+  readonly links: LinkPolicy;
 }
 
 export function completerDependances(deps: DependancesTamis): ContexteTamis {
@@ -82,6 +54,8 @@ export function completerDependances(deps: DependancesTamis): ContexteTamis {
     ...deps,
     config: { ...CONFIG_TAMIS, ...deps.config },
     nouvelId: deps.nouvelId ?? ((prefixe) => `${prefixe}_${crypto.randomUUID()}`),
+    registre: deps.registre ?? creerRegistreTamis(),
+    links: deps.links ?? createLinkPolicy({ publicOrigin: "https://orqea.dev" }),
   };
 }
 
@@ -103,37 +77,36 @@ export type IssueRun =
       readonly gestes: number;
       readonly suggestions: number;
     }
-  | { readonly statut: "a_votre_attention"; readonly motif: MotifAttention; readonly triId: string };
+  | { readonly statut: "a_votre_attention"; readonly motif: tamis.MotifAttention; readonly triId: string };
 
 export interface OptionsTri {
   /** Numéro de tentative (1 pour l'événement, plus pour la file d'attente). */
   readonly tentative: number;
 }
 
-function journaliser(t: ContexteTamis, ctx: UserContext, event: string, data: Record<string, LogValue>, extra?: {
-  outcome?: string;
-  durationMs?: number;
-  tool?: string;
-  level?: "info" | "warn" | "error";
-}): void {
-  t.logger.log({
-    level: extra?.level ?? "info",
-    event,
-    agentId: AGENT_ID,
-    userId: ctx.user.id,
+/**
+ * Journal de Tamis par le logger du socle : métadonnées de la liste blanche seulement
+ * (`ALLOWED_FIELDS`). Les ids de carte, de board et de délégation n'y sont pas admis :
+ * l'identifiant du tri (`runId`) relie le journal du Pod au journal des tris.
+ */
+export function journaliser(
+  t: Pick<ContexteTamis, "logger">,
+  ctx: UserContext,
+  evenement: string,
+  champs: LogFields,
+  niveau: "debug" | "info" | "warn" | "error" = "info",
+): void {
+  t.logger[niveau](evenement, {
     correlationId: ctx.correlationId,
-    ...(extra?.tool ? { tool: extra.tool } : {}),
-    ...(extra?.outcome ? { outcome: extra.outcome } : {}),
-    ...(extra?.durationMs !== undefined ? { durationMs: extra.durationMs } : {}),
-    data,
+    agent: AGENT_ID,
+    userId: ctx.user.id,
+    trigger: ctx.trigger,
+    ...champs,
   });
 }
 
 /** Lit et met à jour l'état mémorisé de la délégation (première vue, début de V2). */
-export async function chargerEtat(
-  t: ContexteTamis,
-  politique: PolitiqueTamis,
-): Promise<EtatDelegation> {
+export async function chargerEtat(t: ContexteTamis, politique: PolitiqueTamis): Promise<EtatDelegation> {
   const avant = await t.stockage.delegations.obtenir(politique.delegationId);
   const apres = etatAJour(politique, avant, t.clock.now());
   if (apres !== avant) await t.stockage.delegations.enregistrer(apres);
@@ -141,11 +114,7 @@ export async function chargerEtat(
 }
 
 /** Quota épuisé : tri suspendu et signalé au propriétaire, une fois par jour au plus. */
-export async function suspendrePourQuota(
-  t: ContexteTamis,
-  ctx: UserContext,
-  politique: PolitiqueTamis,
-): Promise<void> {
+export async function suspendrePourQuota(t: ContexteTamis, ctx: UserContext, politique: PolitiqueTamis): Promise<void> {
   const maintenant = t.clock.now();
   const jour = jourLocal(maintenant, politique.fuseau);
   const etat = await chargerEtat(t, politique);
@@ -164,30 +133,8 @@ export async function suspendrePourQuota(
         "Le quota IA de votre plan est épuisé : Tamis met les nouvelles cartes en attente et reprendra le tri " +
         "automatiquement dès que le quota le permettra.",
     });
-    journaliser(t, ctx, "tamis.quota_epuise", { delegationId: politique.delegationId }, { level: "warn" });
+    journaliser(t, ctx, "tamis.quota_epuise", { reason: "quota" }, "warn");
   }
-}
-
-async function lireAvecOutil<T>(
-  t: ContexteTamis,
-  outil: ToolDeclaration<T>,
-  args: unknown,
-  env: ToolEnv,
-): Promise<Awaited<ReturnType<ToolDeclaration<T>["handler"]>>> {
-  const debut = t.clock.now().getTime();
-  const resultat = await outil.handler(args, env);
-  journaliser(
-    t,
-    env.ctx,
-    "tool.call",
-    { appelant: "pipeline" },
-    {
-      tool: outil.name,
-      outcome: resultat.ok ? "ok" : resultat.error,
-      durationMs: t.clock.now().getTime() - debut,
-    },
-  );
-  return resultat;
 }
 
 /**
@@ -198,7 +145,7 @@ export async function trierCarte(
   t: ContexteTamis,
   ctx: UserContext,
   politique: PolitiqueTamis,
-  evenement: AgentEvent,
+  evenement: EvenementCarte,
   options: OptionsTri,
 ): Promise<IssueRun> {
   const debut = t.clock.now();
@@ -212,38 +159,27 @@ export async function trierCarte(
       issue = await trierCarteReservee(t, ctx, politique, evenement, options, cle);
     } catch (erreur) {
       await t.stockage.idempotence.liberer(cle);
-      journaliser(
-        t,
-        ctx,
-        "tamis.erreur",
-        { erreur: erreur instanceof Error ? erreur.name : "inconnue", cardId: evenement.cardId },
-        { level: "error" },
-      );
+      journaliser(t, ctx, "tamis.erreur", { errorName: erreur instanceof Error ? erreur.name : "inconnue" }, "error");
       issue = await reporter(t, politique, evenement, "indisponible", options.tentative, cle);
     }
   }
-  journaliser(
-    t,
-    ctx,
-    "tamis.run",
-    {
-      cardId: evenement.cardId,
-      revision: evenement.revision,
-      boardId: evenement.boardId,
-      delegationId: politique.delegationId,
-      tentative: options.tentative,
-      motif: "motif" in issue ? issue.motif : null,
-      gestes: issue.statut === "trie" ? issue.gestes : 0,
-    },
-    { outcome: issue.statut, durationMs: t.clock.now().getTime() - debut.getTime() },
-  );
+  journaliser(t, ctx, "tamis.run", {
+    runId: "triId" in issue ? issue.triId : undefined,
+    outcome: issue.statut,
+    reason: "motif" in issue ? issue.motif : undefined,
+    attempt: options.tentative,
+    count: issue.statut === "trie" ? issue.gestes : 0,
+    items: issue.statut === "trie" ? issue.suggestions : 0,
+    source: evenement.source,
+    durationMs: t.clock.now().getTime() - debut.getTime(),
+  });
   return issue;
 }
 
 async function reporter(
   t: ContexteTamis,
   politique: PolitiqueTamis,
-  evenement: AgentEvent,
+  evenement: EvenementCarte,
   motif: MotifAttente,
   tentative: number,
   cle: string,
@@ -264,30 +200,24 @@ async function trierCarteReservee(
   t: ContexteTamis,
   ctx: UserContext,
   politique: PolitiqueTamis,
-  evenement: AgentEvent,
+  evenement: EvenementCarte,
   options: OptionsTri,
   cle: string,
 ): Promise<IssueRun> {
   const terminer = () => t.stockage.idempotence.terminer(cle, evenement.cardId);
+  const attendre = (motif: MotifAttente) => reporter(t, politique, evenement, motif, options.tentative, cle);
   const debut = t.clock.now();
   const echeance = debut.getTime() + t.config.delaiSuggestionMs - t.config.margeMs;
+  // Lecteur GET du socle, lié au jeton de la délégation (jamais visible ici).
+  const lecteur = t.orqea.reader(ctx);
 
   // 1. Le board d'abord : chiffré ou inaccessible, on s'arrête sans rien lire d'autre (SEC-13).
-  const portee = await preparerPorteeLecture(
-    t.orqea,
-    ctx,
-    politique.boardId,
-    politique.routage ? politique.boardsRoutage : [],
-  );
+  const portee = await tamis.preparerPorteeLecture(lecteur, politique.boardId, politique.routage ? politique.boardsRoutage : []);
   if (!portee.ok) {
-    if (portee.error === "unavailable") return reporter(t, politique, evenement, "indisponible", options.tentative, cle);
+    if (portee.error === "unavailable") return attendre("indisponible");
     await terminer();
     const motif: MotifRefus =
-      portee.error === "board_chiffre"
-        ? "board_chiffre"
-        : portee.error === "unauthorized"
-          ? "delegation_revoquee"
-          : "board_inaccessible";
+      portee.error === "board_chiffre" ? "board_chiffre" : portee.error === "unauthorized" ? "delegation_revoquee" : "board_inaccessible";
     return { statut: "refuse", motif };
   }
 
@@ -295,18 +225,17 @@ async function trierCarteReservee(
   const quota = await t.quota.check(ctx);
   if (!quota.ok) {
     await suspendrePourQuota(t, ctx, politique);
-    return reporter(t, politique, evenement, "quota", options.tentative, cle);
+    return attendre("quota");
   }
 
-  // 3. Chargement déterministe par les outils de lecture, appelés par le code.
-  const env: ToolEnv = { ctx, orqea: t.orqea };
-  const lue = await lireAvecOutil(t, outilGetTask(portee.data), { taskId: evenement.cardId }, env);
+  // 3. Chargement déterministe par le code.
+  const lue = await tamis.lireCarteDansPortee(portee.data, lecteur, evenement.cardId);
   if (!lue.ok) {
-    if (lue.error === "unavailable") return reporter(t, politique, evenement, "indisponible", options.tentative, cle);
+    if (lue.error === "unavailable" || lue.error === "reponse_invalide") return attendre("indisponible");
     await terminer();
     return { statut: "refuse", motif: lue.error === "unauthorized" ? "delegation_revoquee" : "carte_introuvable" };
   }
-  const carte: Carte = lue.data;
+  const carte = lue.data;
   if (carte.archivee) {
     await terminer();
     return { statut: "ignore", motif: "carte_archivee" };
@@ -318,26 +247,20 @@ async function trierCarteReservee(
 
   // 4. Plafond journalier par board, compté sur les cartes réellement à trier : au-delà, file d'attente.
   const jour = jourLocal(debut, politique.fuseau);
-  const compteur = await t.stockage.compteurs.incrementerSiSous(
-    `plafond:${politique.boardId}:${jour}`,
-    t.config.plafondJournalier,
-  );
-  if (!compteur.accepte) return reporter(t, politique, evenement, "plafond", options.tentative, cle);
+  const compteur = await t.stockage.compteurs.incrementerSiSous(`plafond:${politique.boardId}:${jour}`, t.config.plafondJournalier);
+  if (!compteur.accepte) return attendre("plafond");
 
-  const boardArgs = { boardId: politique.boardId };
   const [listes, etiquettes, priorites] = await Promise.all([
-    lireAvecOutil(t, outilListLists(portee.data), boardArgs, env),
-    lireAvecOutil(t, outilListLabels(portee.data), boardArgs, env),
-    lireAvecOutil(t, outilListPriorities(portee.data), boardArgs, env),
+    tamis.lireListesDansPortee(portee.data, lecteur, politique.boardId),
+    tamis.lireEtiquettesDansPortee(portee.data, lecteur, politique.boardId),
+    tamis.lirePrioritesDansPortee(portee.data, lecteur, politique.boardId),
   ]);
-  if (!listes.ok || !etiquettes.ok || !priorites.ok) {
-    return reporter(t, politique, evenement, "indisponible", options.tentative, cle);
-  }
-  const vocabulaire = {
+  if (!listes.ok || !etiquettes.ok || !priorites.ok) return attendre("indisponible");
+  const vocabulaire: tamis.Vocabulaire = {
     boardId: politique.boardId,
-    listes: [...(listes.data as Liste[])].sort((a, b) => a.position - b.position),
-    etiquettes: etiquettes.data as Etiquette[],
-    priorites: [...(priorites.data as Priorite[])].sort((a, b) => a.rang - b.rang),
+    listes: [...listes.data].sort((a, b) => a.position - b.position),
+    etiquettes: etiquettes.data,
+    priorites: [...priorites.data].sort((a, b) => a.rang - b.rang),
   };
   const listeSurveillee = vocabulaire.listes.find((l) => l.id === politique.listeId);
   if (!listeSurveillee) {
@@ -346,25 +269,18 @@ async function trierCarteReservee(
   }
 
   // Candidats doublons : recherche bornée au board de la carte.
-  let candidats: CarteTrouvee[] = [];
-  const requete = requeteDoublons(carte.titre, carte.description);
+  let candidats: tamis.CarteTrouvee[] = [];
+  const requete = tamis.requeteDoublons(carte.titre, carte.description);
   if (requete !== "") {
-    const trouvees = await lireAvecOutil(
-      t,
-      outilSearchTasks(portee.data),
-      { boardId: politique.boardId, query: requete },
-      env,
-    );
-    if (trouvees.ok) {
-      candidats = trouvees.data.filter((c) => c.id !== carte.id).slice(0, t.config.candidatsDoublonsMax);
-    }
+    const trouvees = await tamis.chercherDoublons(portee.data, lecteur, requete);
+    if (trouvees.ok) candidats = trouvees.data.filter((c) => c.id !== carte.id).slice(0, t.config.candidatsDoublonsMax);
   }
 
   // Boards de routage (V3) : métadonnées et première liste seulement.
-  const routage: BoardRoutage[] = [];
+  const routage: tamis.BoardRoutage[] = [];
   if (politique.routage) {
     for (const board of portee.data.routage) {
-      const listesCible = await lireAvecOutil(t, outilListLists(portee.data), { boardId: board.id }, env);
+      const listesCible = await tamis.lireListesDansPortee(portee.data, lecteur, board.id);
       const entree = listesCible.ok ? [...listesCible.data].sort((a, b) => a.position - b.position)[0] : undefined;
       if (entree) routage.push({ id: board.id, titre: board.titre ?? "", listeEntreeId: entree.id });
     }
@@ -375,13 +291,13 @@ async function trierCarteReservee(
   const essai = etatEssai(politique, etat, debut, t.config);
   const v2Active = politique.v2Demandee && !essai.actif;
 
-  const cadre = {
+  const cadre: tamis.CadreTri = {
     vocabulaire,
     carte,
     listeSurveilleeId: politique.listeId,
     candidatsDoublons: candidats.map((c) => c.id),
   };
-  const porteeRun: PorteeRun = {
+  const porteeRun: tamis.PorteeRun = {
     runId: t.nouvelId("tri"),
     delegationId: politique.delegationId,
     proprietaireId: politique.proprietaireId,
@@ -395,54 +311,73 @@ async function trierCarteReservee(
     boardsRoutage: routage,
     annulationJours: t.config.annulationJours,
   };
-  const ports: PortsTamis = {
+  const ports: tamis.PortsTamis = {
     enregistrerSuggestion: (s) => t.stockage.suggestions.enregistrer(s),
     enregistrerTri: (e) => t.stockage.journal.enregistrer(e),
     noterRevisionProduite: (cardId, revision) => t.stockage.idempotence.noterRevisionProduite(cardId, revision),
     maintenant: () => t.clock.now(),
     nouvelId: (prefixe) => t.nouvelId(prefixe),
   };
-  const compteRendu: CompteRenduRun = nouveauCompteRendu();
-  const depsEcriture = { portee: porteeRun, cadre, ports, compteRendu };
-  const outilFinal = v2Active ? outilApplyTriage(depsEcriture) : outilProposeTriage(depsEcriture);
-  const outils: ToolDeclaration[] = [outilFinal as ToolDeclaration];
-  if (politique.fusion && candidats.length > 0) outils.push(outilProposeMerge(depsEcriture) as ToolDeclaration);
-  if (politique.routage && routage.length > 0) outils.push(outilProposeMoveBoard(depsEcriture) as ToolDeclaration);
+  const compteRendu = tamis.nouveauCompteRendu();
+  const etatRun: tamis.EtatRun = { portee: porteeRun, cadre, ports, compteRendu };
+  const outilFinal: tamis.NomOutilTamis = v2Active ? "apply_triage" : "propose_triage";
+  const noms: tamis.NomOutilTamis[] = [outilFinal];
+  if (politique.fusion && candidats.length > 0) noms.push("propose_merge");
+  if (politique.routage && routage.length > 0) noms.push("propose_move_board");
+  // Outils de l'exécution : exécutés par le registre du socle (droits, délégation, objet strict, journal),
+  // montrés au modèle avec les schémas en liste fermée de cette carte.
+  const registre = t.registre.toolsetFor({ id: AGENT_ID, tools: noms }, { orqea: t.orqea, links: t.links, now: () => t.clock.now() });
+  const outils = { ...registre, specs: tamis.specsDuRun(noms, etatRun) };
 
   // 6. Le modèle, avec ce qui reste du délai de 30 s.
-  const modele = await t.resolveModel(ctx);
-  if (!modele.ok) return reporter(t, politique, evenement, "indisponible", options.tentative, cle);
-  const boucle = await executerBoucle({
-    modele: modele.data,
-    systeme: t.systemPrompt,
-    premierMessage: construirePremierMessage({
-      carte,
-      titreBoard: portee.data.board.titre ?? "",
-      listeSurveillee,
-      vocabulaire,
-      listesCibles: listesCibles(cadre),
-      candidats,
-      routage,
-      outilFinal: v2Active ? "apply_triage" : "propose_triage",
-      fusion: outils.some((o) => o.name === "propose_merge"),
-      changementBoard: outils.some((o) => o.name === "propose_move_board"),
-      descriptionMax: t.config.descriptionMax,
+  let modele: ResolvedModel;
+  try {
+    modele = await t.resolveModel(ctx);
+  } catch (erreur) {
+    journaliser(t, ctx, "tamis.modele_indisponible", { runId: porteeRun.runId, errorName: erreur instanceof Error ? erreur.name : "inconnue" }, "warn");
+    return attendre("indisponible");
+  }
+  const boucle = await tamis.executerDansRun(etatRun, () =>
+    executerBoucle({
+      fournisseur: modele.provider,
+      modele: modele.model,
+      ...(modele.effort ? { effort: modele.effort } : {}),
+      systeme: t.systemPrompt,
+      premierMessage: construirePremierMessage({
+        carte,
+        titreBoard: portee.data.board.titre ?? "",
+        listeSurveillee,
+        vocabulaire,
+        listesCibles: tamis.listesCibles(cadre),
+        candidats,
+        routage,
+        outilFinal,
+        fusion: noms.includes("propose_merge"),
+        changementBoard: noms.includes("propose_move_board"),
+        descriptionMax: t.config.descriptionMax,
+      }),
+      outils,
+      outilFinal,
+      estTermine: () => compteRendu.triTermine,
+      ctx,
+      logger: t.logger.child({ correlationId: ctx.correlationId, agent: AGENT_ID, runId: porteeRun.runId }),
+      maxIterations: t.config.maxIterations,
+      echeance,
+      maxTokens: t.config.maxTokensSortie,
+      appelsParTour: t.config.appelsParTour,
+      delaiOutilMs: t.config.delaiOutilMs,
+      horloge: t.clock,
     }),
-    outils,
-    outilFinal: outilFinal.name,
-    env,
-    maxIterations: t.config.maxIterations,
-    echeance,
-    maxTokens: t.config.maxTokensSortie,
-    horloge: t.clock,
-    tracer: (trace) =>
-      journaliser(
-        t,
-        ctx,
-        "tool.call",
-        { appelant: "modele" },
-        { tool: trace.outil, outcome: trace.ok ? "ok" : (trace.erreur ?? "erreur"), durationMs: trace.dureeMs },
-      ),
+  );
+  journaliser(t, ctx, "tamis.modele", {
+    runId: porteeRun.runId,
+    outcome: boucle.fin,
+    model: modele.model,
+    source: modele.source,
+    iterations: boucle.iterations,
+    toolCalls: boucle.appelsOutils,
+    tokensIn: boucle.usage.inputTokens,
+    tokensOut: boucle.usage.outputTokens,
   });
   if (boucle.usage.inputTokens + boucle.usage.outputTokens > 0) await t.quota.consume(ctx, boucle.usage);
 
@@ -452,29 +387,27 @@ async function trierCarteReservee(
 
 async function conclure(
   t: ContexteTamis,
-  portee: PorteeRun,
-  compteRendu: CompteRenduRun,
+  portee: tamis.PorteeRun,
+  compteRendu: tamis.CompteRenduRun,
   fin: FinBoucle,
   options: OptionsTri,
   politique: PolitiqueTamis,
-  evenement: AgentEvent,
+  evenement: EvenementCarte,
   cle: string,
 ): Promise<IssueRun> {
   const maintenant = t.clock.now();
   const existante = await t.stockage.journal.obtenir(portee.runId);
-  const enregistrer = async (issue: EntreeJournal["issue"], motif?: MotifAttention) => {
-    const entree = entreeJournal(portee, compteRendu, maintenant, issue, motif);
+  const enregistrer = async (issue: tamis.EntreeJournal["issue"], motif?: tamis.MotifAttention) => {
+    const entree = tamis.entreeJournal(portee, compteRendu, maintenant, issue, motif);
     await t.stockage.journal.enregistrer(
-      existante?.annulableJusqua
-        ? { ...entree, creeLe: existante.creeLe, annulableJusqua: existante.annulableJusqua }
-        : entree,
+      existante?.annulableJusqua ? { ...entree, creeLe: existante.creeLe, annulableJusqua: existante.annulableJusqua } : entree,
     );
     await t.stockage.idempotence.terminer(cle, portee.cardId);
   };
 
   if (fin === "termine") {
     if (compteRendu.conflit || compteRendu.echecEcriture) {
-      const motif: MotifAttention = compteRendu.conflit ? "conflit" : "echec_ecriture";
+      const motif: tamis.MotifAttention = compteRendu.conflit ? "conflit" : "echec_ecriture";
       await enregistrer("a_votre_attention", motif);
       return { statut: "a_votre_attention", motif, triId: portee.runId };
     }
@@ -491,8 +424,7 @@ async function conclure(
   if ((fin === "delai_depasse" || fin === "modele_indisponible") && options.tentative < t.config.tentativesMax) {
     return reporter(t, politique, evenement, "indisponible", options.tentative, cle);
   }
-  const motif: MotifAttention =
-    fin === "delai_depasse" || fin === "modele_indisponible" ? "echecs_repetes" : fin;
+  const motif: tamis.MotifAttention = fin === "delai_depasse" || fin === "modele_indisponible" ? "echecs_repetes" : fin;
   await enregistrer("a_votre_attention", motif);
   return { statut: "a_votre_attention", motif, triId: portee.runId };
 }

@@ -1,44 +1,89 @@
 /**
- * Fumée : Tamis tel que la passerelle l'instancie, depuis sa déclaration
- * (`agent.ts`) et les services du socle, trie une carte de bout en bout.
+ * Fumée : Tamis tel que le catalogue du Pod le déclare (`agent.ts`, `defineAgent` du
+ * socle, chargé par `agents/index.ts`) et tel que la fabrique d'agent différé
+ * l'instanciera depuis les services du socle, trie une carte de bout en bout.
  */
-import agentTamis from "../agent.js";
-import { HorlogeManuelle, QuotaSimule } from "../simulation/environnement.js";
-import { creerMondeDemo, delegationTamis, LISTES } from "../simulation/monde-demo.js";
-import type { AgentRuntime, LogEntry } from "../src/socle.js";
-import { ok } from "../src/socle.js";
-import { stockagePourEnvironnement } from "../src/tamis.js";
-import { trieur } from "./aides.js";
+import { createLinkPolicy, createMemoryLogger, isAgentDefinition, loadAgentsFromDirectory } from "@pod/core";
+import { AGENTS_DIR, loadAllAgents } from "@pod/agents";
+import { createDefaultRegistry } from "@pod/tools";
+import { describe, expect, it } from "vitest";
+import agentTamis, { OUTILS_DELEGUES_TAMIS, OUTILS_TAMIS } from "../agent.ts";
+import { CONFIG_TAMIS } from "../src/config.ts";
+import { creerRegistreTamis } from "../src/registre.ts";
+import type { AgentRuntime } from "../src/socle.ts";
+import { creerTamisDepuisRuntime, lirePromptTamis, stockagePourEnvironnement } from "../src/tamis.ts";
+import { trieur } from "./aides.ts";
+import { HorlogeManuelle, QuotaSimule } from "./simulation/environnement.ts";
+import { creerMondeDemo, delegationTamis, LISTES } from "./simulation/monde-demo.ts";
+
+describe("catalogue des agents", () => {
+  it("le catalogue charge Tamis sans erreur, avec son prompt", async () => {
+    const agents = await loadAllAgents();
+    const tamis = agents.find((a) => a.id === "tamis");
+    expect(tamis).toBeDefined();
+    expect(tamis?.systemPromptText).toBe(lirePromptTamis().trim());
+    expect((await loadAgentsFromDirectory(AGENTS_DIR)).map((a) => a.id)).toContain("tamis");
+  });
+
+  it("agent.ts exporte un defineAgent du socle, conforme au cahier", () => {
+    expect(isAgentDefinition(agentTamis)).toBe(true);
+    expect(agentTamis).toMatchObject({
+      id: "tamis",
+      name: "Tamis",
+      model: "auto",
+      recommendedModel: "claude-haiku-5-5",
+      maxIterations: 3,
+      triggers: ["event", "schedule"],
+      tools: [...OUTILS_TAMIS],
+    });
+    expect(agentTamis.limits).toMatchObject({
+      maxIterations: 3,
+      maxDurationMs: CONFIG_TAMIS.delaiSuggestionMs,
+      maxOutputTokensPerCall: CONFIG_TAMIS.maxTokensSortie,
+      maxToolCallsPerIteration: CONFIG_TAMIS.appelsParTour,
+    });
+    expect(Object.isFrozen(agentTamis)).toBe(true);
+  });
+
+  it("la passerelle accepte ses outils (registre par défaut) ; apply_triage reste au registre de Tamis", () => {
+    expect(() => createDefaultRegistry().assertKnown(agentTamis.id, agentTamis.tools)).not.toThrow();
+    expect(createDefaultRegistry().has("apply_triage")).toBe(false);
+    const registre = creerRegistreTamis();
+    expect(() => registre.assertKnown("tamis", [...OUTILS_TAMIS, ...OUTILS_DELEGUES_TAMIS])).not.toThrow();
+    expect(registre.get("apply_triage")?.level).toBe("delegated");
+  });
+});
 
 describe("fumée", () => {
-  it("la déclaration crée un Tamis qui trie une carte en V1 et expose ses routes", async () => {
+  it("les services du socle créent un Tamis qui trie une carte en V1 et expose ses routes", async () => {
     const { orqea } = creerMondeDemo();
     const modele = trieur();
-    const journaux: LogEntry[] = [];
+    const logger = createMemoryLogger("debug");
     const runtime: AgentRuntime = {
-      orqea,
-      resolveModel: async () => ok(modele),
+      orqea: orqea.client(),
+      resolveModel: async () => ({ provider: modele, model: "claude-haiku-5-5", source: "orqea_key" }),
       quota: new QuotaSimule(),
       notifier: { notify: async () => {} },
-      logger: { log: (entree) => journaux.push(entree) },
+      logger,
       clock: new HorlogeManuelle("2026-12-10T09:00:00Z"),
+      links: createLinkPolicy({ publicOrigin: "https://orqea.dev" }),
       environment: "test",
     };
-    const hooks = agentTamis.create?.(runtime);
-    expect(hooks?.onEvent).toBeTypeOf("function");
-    expect(hooks?.onSchedule).toBeTypeOf("function");
-    expect(hooks?.routes?.length).toBeGreaterThan(5);
+    const hooks = creerTamisDepuisRuntime(runtime);
+    expect(hooks.onEvent).toBeTypeOf("function");
+    expect(hooks.onSchedule).toBeTypeOf("function");
+    expect(hooks.routes?.length).toBeGreaterThan(5);
 
     delegationTamis(orqea);
     const ctx = orqea.contexte(orqea.emettreJetonDelegue("del_paul_produit"));
-    const { carte, evenement } = orqea.creerCarte({ listId: LISTES.aTrier, titre: "Le paiement échoue", source: "form" });
-    expect(await hooks?.onEvent?.(ctx, evenement)).toEqual({ status: "trie" });
-    expect(await hooks?.onEvent?.(ctx, evenement)).toEqual({ status: "ignore", reason: "deja_traite" });
-    expect(await hooks?.onSchedule?.(ctx)).toEqual({ status: "termine" });
+    const { evenement } = orqea.creerCarte({ listId: LISTES.aTrier, titre: "Le paiement échoue", source: "form" });
+    expect(await hooks.onEvent?.(ctx, evenement)).toEqual({ status: "trie" });
+    expect(await hooks.onEvent?.(ctx, evenement)).toEqual({ status: "ignore", reason: "deja_traite" });
+    expect(await hooks.onSchedule?.(ctx)).toEqual({ status: "termine" });
     expect(modele.requetes).toHaveLength(1);
-    expect(journaux.some((j) => j.event === "tamis.run" && j.outcome === "trie" && j.data?.["cardId"] === carte.id)).toBe(
-      true,
-    );
+    const journaux = logger.entries();
+    expect(journaux.some((j) => j["event"] === "tamis.run" && j["outcome"] === "trie" && j["agent"] === "tamis")).toBe(true);
+    expect(journaux.some((j) => j["event"] === "tamis.modele" && j["model"] === "claude-haiku-5-5")).toBe(true);
   });
 
   it("refuse de démarrer en production sans stockage persistant", () => {

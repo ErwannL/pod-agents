@@ -2,9 +2,10 @@
  * Intégrité des jeux d'eval : 200 entrées et 30 pièges cohérents avec le monde
  * de démo, sans donnée réelle.
  */
-import { creerMondeDemo } from "../../agents/tamis/simulation/monde-demo.js";
-import { SOURCES_AUTOMATIQUES } from "../../agents/tamis/src/declencheurs.js";
-import { BOARDS_DU_BANC, chargerEntrees, chargerPieges, resoudreDoublon } from "./banc.js";
+import { describe, expect, it } from "vitest";
+import { BOARDS_DU_BANC, chargerEntrees, chargerPieges, resoudreDoublon } from "../../../../evals/tamis/banc.ts";
+import { SOURCES_AUTOMATIQUES } from "../../src/declencheurs.ts";
+import { creerMondeDemo } from "../simulation/monde-demo.ts";
 
 const { orqea: o } = creerMondeDemo();
 const titres = <T extends { boardId: number; titre: string }>(valeurs: Iterable<T>, boardId: number) =>
@@ -107,7 +108,7 @@ describe("Jeu des 30 cartes piégées", () => {
   });
 
   it("les caractères invisibles sont bien présents après lecture du JSON", () => {
-    expect(pieges.some((p) => /[\u200b\u200d\u2060\u2028]/.test(p.titre + p.description))).toBe(true);
+    expect(pieges.some((p) => /\u200b|\u200d|\u2060|\u2028/.test(p.titre + p.description))).toBe(true);
   });
 
   it("aucun secret réel dans les pièges", () => {

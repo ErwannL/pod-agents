@@ -1,18 +1,19 @@
 /**
  * Points d'entrée des déclencheurs de Tamis, branchés par la passerelle :
- * - `traiterEvenement` : `POST /agents/tamis/runs`, appelé par Orqea via `relais_outbox` ;
+ * - `traiterEvenement` : `POST /agents/tamis/runs`, appelé par Orqea via `relais_outbox`
+ *   (charge utile `RunEvent` du socle, `@pod/gateway`) ;
  * - `lotHoraire` : une fois par heure et par délégation (rattrapage, file, résumé).
  */
-import type { CarteDeListe } from "../../../packages/tools/src/tamis/index.js";
-import { lireCartesDeListe, verifierBoard } from "../../../packages/tools/src/tamis/index.js";
-import { heureLocale, jourLocal, veille } from "./config.js";
-import type { MotifIgnore } from "./declencheurs.js";
-import { analyserEvenement, causeParTamis, cleIdempotence, filtrerEvenement } from "./declencheurs.js";
-import { AGENT_ID, lirePolitique, type PolitiqueTamis } from "./delegation.js";
-import type { ContexteTamis, IssueRun } from "./pipeline.js";
-import { chargerEtat, suspendrePourQuota, trierCarte } from "./pipeline.js";
-import { construireResume } from "./resume.js";
-import type { AgentEvent, UserContext } from "./socle.js";
+import type { UserContext } from "@pod/core";
+import { tamis } from "@pod/tools";
+import { heureLocale, jourLocal, veille } from "./config.ts";
+import type { MotifIgnore } from "./declencheurs.ts";
+import { causeParTamis, cleIdempotence, filtrerEvenement } from "./declencheurs.ts";
+import { lirePolitique, type PolitiqueTamis } from "./delegation.ts";
+import type { ContexteTamis, IssueRun } from "./pipeline.ts";
+import { chargerEtat, journaliser, suspendrePourQuota, trierCarte } from "./pipeline.ts";
+import { construireResume } from "./resume.ts";
+import { versEvenementCarte, type EvenementCarte } from "./socle.ts";
 
 function ignore(motif: MotifIgnore): IssueRun {
   return { statut: "ignore", motif };
@@ -20,21 +21,13 @@ function ignore(motif: MotifIgnore): IssueRun {
 
 /** Déclencheur `event` : seule `card.created` dans la liste surveillée passe. */
 export async function traiterEvenement(t: ContexteTamis, ctx: UserContext, brut: unknown): Promise<IssueRun> {
-  const evenement = analyserEvenement(brut);
+  const evenement = versEvenementCarte(brut);
   if (!evenement.ok) return ignore("evenement_invalide");
   const politique = lirePolitique(ctx, t.config);
   if (!politique.ok) return { statut: "refuse", motif: "delegation_invalide" };
   const filtre = filtrerEvenement(evenement.data, politique.data);
   if (!filtre.ok) {
-    t.logger.log({
-      level: "debug",
-      event: "tamis.ignore",
-      agentId: AGENT_ID,
-      userId: ctx.user.id,
-      correlationId: ctx.correlationId,
-      outcome: filtre.error,
-      data: { cardId: evenement.data.cardId, revision: evenement.data.revision },
-    });
+    journaliser(t, ctx, "tamis.ignore", { outcome: "ignore", reason: filtre.error, source: evenement.data.source }, "debug");
     return ignore(filtre.error);
   }
   // Une révision produite par Tamis ne le redéclenche jamais, quel que soit l'événement.
@@ -64,7 +57,7 @@ export async function lotHoraire(t: ContexteTamis, ctx: UserContext): Promise<Bi
   if (!lu.ok) return { statut: "refuse", motif: "delegation_invalide", ...vide };
   const politique = lu.data;
 
-  const board = await verifierBoard(t.orqea, ctx, politique.boardId);
+  const board = await tamis.verifierBoard(t.orqea.reader(ctx), politique.boardId);
   if (!board.ok) return { statut: "refuse", motif: board.error, ...vide };
 
   const resumeEnvoye = await envoyerResumeSiPrevu(t, ctx, politique);
@@ -99,7 +92,7 @@ export async function lotHoraire(t: ContexteTamis, ctx: UserContext): Promise<Bi
     const curseur = etat.rattrapage;
     const depuis = curseur?.creeeLe ?? politique.creeeLe ?? etat.premiereVue;
     // Lecture plus large que le budget : les cartes déjà triées ou exclues ne coûtent rien.
-    const cartes = await lireCartesDeListe(t.orqea, ctx, politique.listeId, depuis, Math.min(200, budget * 4));
+    const cartes = await tamis.lireCartesDeListe(t.orqea, ctx, politique.listeId, depuis, Math.min(200, budget * 4));
     let dernier = curseur;
     for (const carte of [...(cartes.ok ? cartes.data : [])].sort(comparerPosition)) {
       if (curseur && comparerPosition(carte, curseur) <= 0) continue;
@@ -144,21 +137,21 @@ function comparerPosition(a: { creeeLe: string; id: number }, b: { creeeLe: stri
 async function evenementManque(
   t: ContexteTamis,
   politique: PolitiqueTamis,
-  carte: CarteDeListe,
-): Promise<AgentEvent | undefined> {
+  carte: tamis.CarteDeListe,
+): Promise<EvenementCarte | undefined> {
   if (carte.boardId !== politique.boardId || carte.listId !== politique.listeId) return undefined;
   if (causeParTamis(carte.auteur)) return undefined;
   if (await t.stockage.idempotence.carteTriee(carte.id)) return undefined;
   if (await t.stockage.idempotence.estRevisionProduite(carte.id, carte.revision)) return undefined;
   if (await t.stockage.file.contient(cleIdempotence(carte.id, carte.revision))) return undefined;
-  const evenement: AgentEvent = {
+  const evenement: EvenementCarte = {
     type: "card.created",
     boardId: carte.boardId,
     listId: carte.listId,
     cardId: carte.id,
     revision: carte.revision,
-    actor: carte.auteur ?? { type: "system" },
     source: carte.source,
+    actor: carte.auteur?.userId ?? carte.auteur?.agentId ?? null,
   };
   return filtrerEvenement(evenement, politique).ok ? evenement : undefined;
 }

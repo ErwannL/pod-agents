@@ -2,8 +2,11 @@
  * Résumé quotidien du tri, construit depuis le journal :
  * « 12 entrées triées, 2 doublons fusionnés, 1 à votre attention ».
  */
-import type { EntreeJournal, Suggestion } from "../../../packages/tools/src/tamis/index.js";
-import { jourLocal } from "./config.js";
+import type { tamis } from "@pod/tools";
+import { jourLocal } from "./config.ts";
+
+type Suggestion = tamis.Suggestion;
+type EntreeJournal = tamis.EntreeJournal;
 
 export interface ResumeTri {
   readonly jour: string;

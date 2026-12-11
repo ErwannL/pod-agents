@@ -1,27 +1,29 @@
 /**
- * Lanceur de l'eval avec modèle (`pnpm eval`), éprouvé sans réseau : sans clé il
- * s'efface (code 0), avec un faux modèle il mesure et rend le bon code.
+ * Lanceur de l'eval avec modèle (`npm run eval:tamis`), éprouvé sans réseau : sans
+ * clé il s'efface (code 0), avec un faux modèle il mesure et rend le bon code.
  */
-import { modeleMuet } from "../../agents/tamis/simulation/modeles-factices.js";
-import type { ModelClient } from "../../agents/tamis/src/socle.js";
-import { oracleDuJeu } from "./banc.js";
-import { lancer, lireOptions, type ModeleEval } from "./executer.js";
+import type { ModelProvider } from "@pod/core";
+import { describe, expect, it } from "vitest";
+import { oracleDuJeu } from "../../../../evals/tamis/banc.ts";
+import { lancer, lireOptions, surveillerModele, type ModeleEval } from "../../../../evals/tamis/executer.ts";
+import { modeleMuet } from "../simulation/modeles-factices.ts";
 
 function sortie() {
   const lignes: string[] = [];
   return { lignes, ecrire: (l: string) => lignes.push(l), texte: () => lignes.join("\n") };
 }
 
-const fabrique = (modele: ModelClient, fatale?: string) => async (): Promise<ModeleEval> => ({
-  modele,
+const fabrique = (modele: ModelProvider, fatale?: string) => async (): Promise<ModeleEval> => ({
+  ...surveillerModele(modele, "faux-modele"),
   erreurFatale: () => fatale,
 });
 
-describe("pnpm eval", () => {
+describe("npm run eval:tamis", () => {
   it("sans clé : ignorée, code 0, et dit pourquoi", async () => {
     const s = sortie();
     expect(await lancer([], {}, { ecrire: s.ecrire })).toBe(0);
     expect(s.texte()).toContain("ignorée : ANTHROPIC_API_KEY absente");
+    expect(s.texte()).toContain("npm run eval:tamis");
   });
 
   it("lit les options et refuse les valeurs invalides (code 2)", async () => {
@@ -39,9 +41,15 @@ describe("pnpm eval", () => {
       modele: "claude-haiku-5-5",
       effort: "medium",
     });
+    // Sous vitest (`npm run eval:tamis`), les mêmes options passent par des variables.
+    expect(
+      lireOptions([], { TAMIS_EVAL_LIMITE: "20", TAMIS_EVAL_REJEUX: "2", TAMIS_EVAL_SEULEMENT: "exactitude", TAMIS_EVAL_JSON: "r.json" }),
+    ).toMatchObject({ limite: 20, rejeux: 2, seulement: "exactitude", json: "r.json" });
+    expect(lireOptions(["--limite", "5"], { TAMIS_EVAL_LIMITE: "20" })).toMatchObject({ limite: 5 });
     const s = sortie();
     expect(await lancer(["--limite", "abc"], { ANTHROPIC_API_KEY: "x" }, { ecrire: s.ecrire })).toBe(2);
     expect(await lancer([], { TAMIS_EVAL_EFFORT: "extreme" }, { ecrire: s.ecrire })).toBe(2);
+    expect(await lancer([], { TAMIS_EVAL_SEULEMENT: "tout" }, { ecrire: s.ecrire })).toBe(2);
   });
 
   it("avec un modèle juste : cibles atteintes, code 0", async () => {

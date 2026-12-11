@@ -1,28 +1,31 @@
 /**
  * Lecture de la délégation (SEC-14) telle que Tamis l'applique : board et liste
  * surveillés, gestes délégués, période d'essai, options.
+ *
+ * Délégation du socle (`ctx.delegation`) :
+ * - `boardIds[0]` : board de la liste surveillée ; les suivants : boards de routage (V3) ;
+ * - `listId` : liste surveillée ;
+ * - `tools` : outils couverts ; `propose_triage` au moins ;
+ * - `writesWithoutConfirmation` : `apply_triage` et un `apply_triage:<geste>` par geste
+ *   coché (`label`, `priority`, `move_same_board`) ;
+ * - `createdAt` et `options` : lus par l'adaptateur (`socle.ts`) en attendant le socle.
  */
-import type { Geste } from "../../../packages/tools/src/tamis/index.js";
-import { estGeste } from "../../../packages/tools/src/tamis/index.js";
-import type { ConfigTamis } from "./config.js";
-import { ajouterJours } from "./config.js";
-import type { Result, UserContext } from "./socle.js";
-import { fail, ok } from "./socle.js";
-import type { EtatDelegation } from "./stockage.js";
+import { tamis } from "@pod/tools";
+import type { UserContext } from "@pod/core";
+import type { ConfigTamis } from "./config.ts";
+import { ajouterJours } from "./config.ts";
+import { extrasDelegation, type ValeurOption } from "./socle.ts";
+import type { EtatDelegation } from "./stockage.ts";
+
+type Geste = tamis.Geste;
+type Result<T, E extends string = string> = tamis.Result<T, E>;
 
 export const AGENT_ID = "tamis";
 
-/** Outils sans lesquels Tamis ne peut rien trier : lectures du pipeline et suggestion (V1). */
-export const OUTILS_REQUIS: readonly string[] = [
-  "get_task",
-  "list_lists",
-  "list_labels",
-  "list_priorities",
-  "search_tasks",
-  "propose_triage",
-];
+/** Outil sans lequel Tamis ne peut rien trier : la suggestion (V1). Les lectures sont faites par le code. */
+export const OUTILS_REQUIS: readonly string[] = ["propose_triage"];
 
-/** Clés des réglages de Tamis dans `delegation.options`. */
+/** Clés des réglages de Tamis dans les options de la délégation. */
 export const OPTIONS = {
   trierManuelles: "tamis.trier_manuelles",
   passerEssai: "tamis.passer_essai",
@@ -32,7 +35,8 @@ export const OPTIONS = {
 
 export interface PolitiqueTamis {
   readonly delegationId: string;
-  readonly proprietaireId: number;
+  /** Propriétaire de la délégation (id Orqea, en texte comme dans le socle). */
+  readonly proprietaireId: string;
   /** Board de la liste surveillée : `boardIds[0]` de la délégation. */
   readonly boardId: number;
   readonly listeId: number;
@@ -55,7 +59,7 @@ export interface PolitiqueTamis {
   readonly creeeLe?: string;
 }
 
-function booleen(valeur: string | number | boolean | undefined, parDefaut: boolean): boolean {
+function booleen(valeur: ValeurOption | undefined, parDefaut: boolean): boolean {
   if (valeur === undefined) return parDefaut;
   return valeur === true || valeur === "true" || valeur === 1 || valeur === "1";
 }
@@ -75,24 +79,28 @@ export function lirePolitique(
   config: Pick<ConfigTamis, "fuseauParDefaut">,
 ): Result<PolitiqueTamis, "delegation_invalide"> {
   const d = ctx.delegation;
-  if (!d) return fail("delegation_invalide", "Tamis n'agit que sous délégation.");
-  if (d.agentId !== AGENT_ID) return fail("delegation_invalide", "Délégation d'un autre agent.");
-  const boardId = d.boardIds[0];
-  if (boardId === undefined || d.listId === undefined) {
-    return fail("delegation_invalide", "La délégation doit viser un board et une liste.");
+  if (!d) return tamis.fail("delegation_invalide", "Tamis n'agit que sous délégation.");
+  if (d.agentId !== AGENT_ID || ctx.agentId !== AGENT_ID) return tamis.fail("delegation_invalide", "Délégation d'un autre agent.");
+  const boardId = tamis.entier(d.boardIds[0]);
+  const listeId = tamis.entier(d.listId);
+  if (!boardId || !listeId) {
+    return tamis.fail("delegation_invalide", "La délégation doit viser un board et une liste.");
   }
   const outils = new Set(d.tools);
   if (OUTILS_REQUIS.some((nom) => !outils.has(nom))) {
-    return fail("delegation_invalide", "La délégation doit autoriser la lecture de la carte et propose_triage.");
+    return tamis.fail("delegation_invalide", "La délégation doit autoriser propose_triage.");
   }
-  const gestes = d.allowedWrites.filter(estGeste);
-  const options = d.options ?? {};
-  return ok({
+  const gestes = tamis.gestesDeLaDelegation(d);
+  const { createdAt, options } = extrasDelegation(d);
+  return tamis.ok({
     delegationId: d.id,
     proprietaireId: ctx.user.id,
     boardId,
-    listeId: d.listId,
-    boardsRoutage: d.boardIds.slice(1).filter((id) => id !== boardId),
+    listeId,
+    boardsRoutage: d.boardIds
+      .slice(1)
+      .map((id) => tamis.entier(id))
+      .filter((id): id is number => id !== undefined && id > 0 && id !== boardId),
     gestes,
     outils,
     v2Demandee: gestes.length > 0 && outils.has("apply_triage"),
@@ -102,7 +110,7 @@ export function lirePolitique(
     passerEssai: booleen(options[OPTIONS.passerEssai], false),
     resumeQuotidien: booleen(options[OPTIONS.resumeQuotidien], true),
     fuseau: fuseauValide(options[OPTIONS.fuseau], config.fuseauParDefaut),
-    ...(d.createdAt ? { creeeLe: d.createdAt } : {}),
+    ...(createdAt ? { creeeLe: createdAt } : {}),
   });
 }
 

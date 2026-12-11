@@ -2,12 +2,16 @@
  * Lot horaire : rattrapage des cartes dont l'événement n'est jamais arrivé (panne),
  * reprise de la file d'attente, résumé quotidien.
  */
-import { creerEnvironnement } from "../simulation/environnement.js";
-import { modeleMuet } from "../simulation/modeles-factices.js";
-import { A, delegationTamis } from "../simulation/monde-demo.js";
-import type { EntreeJournal, Suggestion } from "../../../packages/tools/src/tamis/index.js";
-import { construireResume } from "../src/resume.js";
-import { nouvelleCarte, trieur } from "./aides.js";
+import type { tamis } from "@pod/tools";
+import { describe, expect, it } from "vitest";
+import { construireResume } from "../src/resume.ts";
+import { nouvelleCarte, trieur } from "./aides.ts";
+import { creerEnvironnement } from "./simulation/environnement.ts";
+import { modeleMuet } from "./simulation/modeles-factices.ts";
+import { A, delegationTamis } from "./simulation/monde-demo.ts";
+
+type EntreeJournal = tamis.EntreeJournal;
+type Suggestion = tamis.Suggestion;
 
 describe("rattrapage", () => {
   it("trie une carte dont l'événement n'a jamais été livré", async () => {
@@ -122,7 +126,7 @@ describe("résumé quotidien", () => {
     const entree = (i: number, issue: EntreeJournal["issue"]): EntreeJournal => ({
       id: `tri_${i}`,
       delegationId: "d",
-      proprietaireId: 1,
+      proprietaireId: "1",
       boardId: 10,
       listeId: 100,
       cardId: i,

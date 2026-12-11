@@ -3,6 +3,7 @@
  * 100 % (le banc, les doublons candidats et la comparaison sont justes), et un
  * modèle qui ignore les doublons doit rater exactement les entrées à doublons.
  */
+import { describe, expect, it } from "vitest";
 import {
   chargerEntrees,
   ecartsAuTriHumain,
@@ -11,7 +12,7 @@ import {
   resoudreDoublon,
   type EntreeDemo,
   type TriObtenu,
-} from "./banc.js";
+} from "../../../../evals/tamis/banc.ts";
 
 const jeu = chargerEntrees();
 

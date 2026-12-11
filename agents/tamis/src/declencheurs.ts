@@ -1,12 +1,21 @@
 /**
  * Déclencheurs de Tamis : seule `card.created` dans la liste surveillée déclenche,
- * plus le lot horaire. Un événement causé par Tamis ne redéclenche jamais Tamis
- * (même règle qu'Orqea : « une règle ne déclenche pas une règle »).
+ * plus le lot horaire. Une action causée par Tamis ne redéclenche jamais Tamis
+ * (même règle qu'Orqea : « une règle ne déclenche pas une règle ») :
+ * - Tamis ne crée jamais de carte, et ne réagit qu'à `card.created` ;
+ * - une carte créée par une règle ou un agent (source `rule`, `agent`…) n'est jamais
+ *   triée : seules les sources de la liste blanche passent ;
+ * - une révision produite par Tamis est notée et ignorée, quel que soit l'événement ;
+ * - au rattrapage, une carte dont l'auteur (`created_by` d'Orqea) passe par Tamis est
+ *   écartée. L'événement du socle (`RunEvent`) ne porte pas encore cette chaîne causale
+ *   (voir `socle.ts`).
  */
-import type { PolitiqueTamis } from "./delegation.js";
-import { AGENT_ID } from "./delegation.js";
-import type { AgentEvent, EventActor, Result } from "./socle.js";
-import { fail, ok } from "./socle.js";
+import { tamis } from "@pod/tools";
+import type { PolitiqueTamis } from "./delegation.ts";
+import { AGENT_ID } from "./delegation.ts";
+import type { EvenementCarte } from "./socle.ts";
+
+type Result<T, E extends string = string> = tamis.Result<T, E>;
 
 export const EVENEMENT_DECLENCHEUR = "card.created";
 
@@ -31,56 +40,8 @@ export function cleIdempotence(cardId: number, revision: number): string {
   return `tamis:${cardId}:${revision}`;
 }
 
-function entierPositif(v: unknown): v is number {
-  return typeof v === "number" && Number.isInteger(v) && v > 0;
-}
-
-function lireActeur(v: unknown): EventActor | undefined {
-  if (typeof v !== "object" || v === null) return undefined;
-  const brut = v as Record<string, unknown>;
-  const type = brut["type"];
-  if (type !== "user" && type !== "agent" && type !== "system") return undefined;
-  const via = Array.isArray(brut["via"]) ? brut["via"].filter((x): x is string => typeof x === "string") : undefined;
-  return {
-    type,
-    ...(entierPositif(brut["userId"]) ? { userId: brut["userId"] } : {}),
-    ...(typeof brut["agentId"] === "string" ? { agentId: brut["agentId"] } : {}),
-    ...(via ? { via } : {}),
-  };
-}
-
-/** Valide la charge utile reçue d'Orqea (`POST /agents/tamis/runs`) ; rien n'est supposé. */
-export function analyserEvenement(brut: unknown): Result<AgentEvent, "evenement_invalide"> {
-  if (typeof brut !== "object" || brut === null) return fail("evenement_invalide");
-  const e = brut as Record<string, unknown>;
-  const actor = lireActeur(e["actor"]);
-  const { type, boardId, listId, cardId, revision, source } = e;
-  if (
-    typeof type !== "string" ||
-    !entierPositif(boardId) ||
-    !entierPositif(listId) ||
-    !entierPositif(cardId) ||
-    !entierPositif(revision) ||
-    typeof source !== "string" ||
-    !actor
-  ) {
-    return fail("evenement_invalide");
-  }
-  return ok({
-    type,
-    boardId,
-    listId,
-    cardId,
-    revision,
-    actor,
-    source,
-    ...(typeof e["id"] === "string" ? { id: e["id"] } : {}),
-    ...(typeof e["occurredAt"] === "string" ? { occurredAt: e["occurredAt"] } : {}),
-  });
-}
-
-/** Vrai si l'action vient de Tamis, directement ou par une règle qu'il a déclenchée. */
-export function causeParTamis(acteur: EventActor | null | undefined): boolean {
+/** Vrai si l'action vient de Tamis, directement ou par une règle qu'il a déclenchée (`created_by` d'Orqea). */
+export function causeParTamis(acteur: tamis.ActeurOrqea | null | undefined): boolean {
   if (!acteur) return false;
   return acteur.agentId === AGENT_ID || (acteur.via ?? []).includes(AGENT_ID);
 }
@@ -91,15 +52,11 @@ export function sourceTriable(source: string, politique: Pick<PolitiqueTamis, "t
 }
 
 /** Filtre sans aucun appel réseau : ce qui ne passe pas ne coûte rien. */
-export function filtrerEvenement(
-  evenement: AgentEvent,
-  politique: PolitiqueTamis,
-): Result<true, MotifIgnore> {
-  if (evenement.type !== EVENEMENT_DECLENCHEUR) return fail("type_evenement");
-  if (causeParTamis(evenement.actor)) return fail("auteur_tamis");
+export function filtrerEvenement(evenement: EvenementCarte, politique: PolitiqueTamis): Result<true, MotifIgnore> {
+  if (evenement.type !== EVENEMENT_DECLENCHEUR) return tamis.fail("type_evenement");
   if (evenement.boardId !== politique.boardId || evenement.listId !== politique.listeId) {
-    return fail("hors_delegation");
+    return tamis.fail("hors_delegation");
   }
-  if (!sourceTriable(evenement.source, politique)) return fail("source_exclue");
-  return ok(true);
+  if (!sourceTriable(evenement.source, politique)) return tamis.fail("source_exclue");
+  return tamis.ok(true);
 }

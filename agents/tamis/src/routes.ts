@@ -1,18 +1,23 @@
 /**
  * Routes propres à Tamis, montées par la passerelle sous `/agents/tamis` et appelées
- * par le front avec le jeton `pod` de l'utilisateur connecté.
+ * par le front avec le jeton `pod` de l'utilisateur connecté (attendu du socle : le
+ * montage des routes d'un agent, voir `socle.ts`). Les lectures passent par le lecteur
+ * du client Orqea du socle, lié au contexte de l'utilisateur.
  *
  * Toute donnée du Pod n'est rendue qu'après une lecture réussie dans Orqea avec ce
  * jeton : ce que l'utilisateur ne voit pas dans Orqea, il ne le voit pas ici
  * (`404` identique pour « inexistant » et « hors droits », SEC-05).
  */
-import type { EntreeJournal, Suggestion } from "../../../packages/tools/src/tamis/index.js";
-import { lireBoard, lireCarte, lireListes, verifierBoard } from "../../../packages/tools/src/tamis/index.js";
-import { confirmerAnnulation, preparerAnnulation, type ErreurAnnulation } from "./annulation.js";
-import { veille } from "./config.js";
-import type { ContexteTamis } from "./pipeline.js";
-import { construireResume, tauxAccord } from "./resume.js";
-import type { AgentRoute, AgentRouteResponse, UserContext } from "./socle.js";
+import type { UserContext } from "@pod/core";
+import { tamis } from "@pod/tools";
+import { confirmerAnnulation, preparerAnnulation, type ErreurAnnulation } from "./annulation.ts";
+import { veille } from "./config.ts";
+import type { ContexteTamis } from "./pipeline.ts";
+import { construireResume, tauxAccord } from "./resume.ts";
+import type { AgentRoute, AgentRouteResponse } from "./socle.ts";
+
+type Suggestion = tamis.Suggestion;
+type EntreeJournal = tamis.EntreeJournal;
 
 const INTROUVABLE: AgentRouteResponse = {
   status: 404,
@@ -22,6 +27,11 @@ const INDISPONIBLE: AgentRouteResponse = {
   status: 503,
   body: { erreur: "indisponible", message: "Orqea ne répond pas, réessayez dans un instant." },
 };
+
+/** Lecture refusée : `404` sauf si Orqea est injoignable (`503`). */
+function refusLecture(erreur: tamis.ErreurLecture | tamis.ErreurPortee): AgentRouteResponse {
+  return erreur === "unavailable" || erreur === "reponse_invalide" ? INDISPONIBLE : INTROUVABLE;
+}
 
 function entier(valeur: string | undefined): number | undefined {
   if (valeur === undefined || !/^[1-9]\d{0,15}$/.test(valeur)) return undefined;
@@ -74,10 +84,11 @@ async function listeAccessible(
   boardId: number,
   listeId: number,
 ): Promise<AgentRouteResponse | undefined> {
-  const board = await verifierBoard(t.orqea, ctx, boardId);
-  if (!board.ok) return board.error === "unavailable" ? INDISPONIBLE : INTROUVABLE;
-  const listes = await lireListes(t.orqea, ctx, boardId);
-  if (!listes.ok) return listes.error === "not_found" || listes.error === "unauthorized" ? INTROUVABLE : INDISPONIBLE;
+  const lecteur = t.orqea.reader(ctx);
+  const board = await tamis.verifierBoard(lecteur, boardId);
+  if (!board.ok) return refusLecture(board.error);
+  const listes = await tamis.lireListes(lecteur, boardId);
+  if (!listes.ok) return refusLecture(listes.error);
   return listes.data.some((l) => l.id === listeId && l.boardId === boardId) ? undefined : INTROUVABLE;
 }
 
@@ -108,17 +119,18 @@ export function routesTamis(t: ContexteTamis): AgentRoute[] {
       async handler({ ctx, params }) {
         const cardId = entier(params["cardId"]);
         if (cardId === undefined) return INTROUVABLE;
-        const carte = await lireCarte(t.orqea, ctx, cardId);
-        if (!carte.ok) return carte.error === "unavailable" || carte.error === "timeout" ? INDISPONIBLE : INTROUVABLE;
-        const board = await verifierBoard(t.orqea, ctx, carte.data.boardId);
-        if (!board.ok) return INTROUVABLE;
+        const lecteur = t.orqea.reader(ctx);
+        const carte = await tamis.lireCarte(lecteur, cardId);
+        if (!carte.ok) return refusLecture(carte.error);
+        const board = await tamis.verifierBoard(lecteur, carte.data.boardId);
+        if (!board.ok) return refusLecture(board.error);
         const maintenant = t.clock.now();
         const suggestions: Suggestion[] = [];
         for (const s of await t.stockage.suggestions.parCarte(cardId)) {
           if (s.statut !== "en_attente" || s.boardId !== carte.data.boardId) continue;
           // Un board de destination n'est montré qu'à qui peut le voir.
           if (s.boardCible) {
-            const cible = await lireBoard(t.orqea, ctx, s.boardCible.id);
+            const cible = await tamis.lireBoard(lecteur, s.boardCible.id);
             if (!cible.ok || cible.data.chiffre) continue;
           }
           suggestions.push(s);
@@ -153,8 +165,8 @@ export function routesTamis(t: ContexteTamis): AgentRoute[] {
         }
         const suggestion = await t.stockage.suggestions.obtenir(params["suggestionId"] ?? "");
         if (!suggestion) return INTROUVABLE;
-        const carte = await lireCarte(t.orqea, ctx, suggestion.cardId);
-        if (!carte.ok) return carte.error === "unavailable" || carte.error === "timeout" ? INDISPONIBLE : INTROUVABLE;
+        const carte = await tamis.lireCarte(t.orqea.reader(ctx), suggestion.cardId);
+        if (!carte.ok) return refusLecture(carte.error);
         if (carte.data.boardId !== suggestion.boardId) return INTROUVABLE;
         if (suggestion.statut !== "en_attente") {
           return { status: 409, body: { erreur: "deja_decidee", message: "Cette suggestion a déjà été traitée." } };
@@ -236,7 +248,7 @@ export function routesTamis(t: ContexteTamis): AgentRoute[] {
       method: "GET",
       path: "/tris/:triId/annulation",
       async handler({ ctx, params }) {
-        const plan = await preparerAnnulation(t.orqea, t.stockage.journal, ctx, params["triId"] ?? "", t.clock.now(), t.nouvelId);
+        const plan = await preparerAnnulation(t.orqea, t.stockage.journal, ctx, params["triId"] ?? "", t.clock.now());
         return plan.ok ? { status: 200, body: plan.data } : reponseAnnulation(plan.error);
       },
     },
@@ -256,7 +268,7 @@ export function routesTamis(t: ContexteTamis): AgentRoute[] {
       async handler({ ctx, params }) {
         const boardId = entier(params["boardId"]);
         if (boardId === undefined) return INTROUVABLE;
-        const board = await verifierBoard(t.orqea, ctx, boardId);
+        const board = await tamis.verifierBoard(t.orqea.reader(ctx), boardId);
         if (board.ok) return { status: 200, body: { activable: true } };
         if (board.error === "board_chiffre") {
           return {

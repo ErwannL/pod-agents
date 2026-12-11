@@ -22,6 +22,10 @@ export interface ConfigTamis {
    * ~200 jetons, la marge sert à ne pas couper un raisonnement court.
    */
   readonly maxTokensSortie: number;
+  /** Appels d'outils traités au plus par tour du modèle (les suivants sont refusés). */
+  readonly appelsParTour: number;
+  /** Délai d'un appel d'outil, lectures et écritures d'Orqea comprises. */
+  readonly delaiOutilMs: number;
   /** Tentatives avant de laisser une carte « à votre attention ». */
   readonly tentativesMax: number;
   /** Cartes traitées au plus par lot horaire et par délégation. */
@@ -46,6 +50,8 @@ export const CONFIG_TAMIS: ConfigTamis = Object.freeze({
   candidatsDoublonsMax: 8,
   descriptionMax: 4_000,
   maxTokensSortie: 4_096,
+  appelsParTour: 4,
+  delaiOutilMs: 8_000,
   tentativesMax: 3,
   lotTaille: 50,
   heureResume: 8,
