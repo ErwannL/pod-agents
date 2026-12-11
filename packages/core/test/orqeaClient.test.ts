@@ -108,3 +108,20 @@ describe("client Orqea", () => {
     expect(new URL(calls[0]!.url).pathname).toBe("/api/user/me");
   });
 });
+
+describe("écrivain délégué (SEC-08, SEC-14)", () => {
+  const delegation = { id: "d1", agentId: "test", boardIds: ["5"], tools: ["apply_x"], writesWithoutConfirmation: ["apply_x"] };
+
+  it("n'existe pas en chat ni sans délégation", () => {
+    const { orqea } = client(() => json(200, {}));
+    expect(() => orqea.writer(ctx())).toThrow(/délégation/);
+  });
+
+  it("refuse toute route qui n'est pas marquée delegatedWrite", () => {
+    const { orqea, calls } = client(() => json(200, {}));
+    const w = orqea.writer(ctx({ trigger: "event", delegation }));
+    expect(() => w.post("listBoards", {}, {})).toThrow(/non inscriptible/);
+    expect(() => w.post("consumeAiExecution", {}, {})).toThrow(/non inscriptible/);
+    expect(calls).toHaveLength(0);
+  });
+});

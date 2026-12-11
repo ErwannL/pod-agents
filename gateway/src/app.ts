@@ -55,7 +55,7 @@ export interface DeferredRunRequest {
   trigger: Exclude<Trigger, "chat">;
   delegationId: string;
   idempotencyKey: string;
-  event: Record<string, unknown> | null;
+  event: RunEvent | null;
   correlationId: string;
 }
 
@@ -99,12 +99,36 @@ const chatBody = z.strictObject({
   conversationId: z.string().regex(CONVERSATION_ID).optional(),
 });
 
-const runBody = z.strictObject({
-  trigger: z.enum(["schedule", "event"]),
-  delegationId: z.string().regex(USER_ID),
-  idempotencyKey: z.string().regex(/^[A-Za-z0-9_.:-]{8,128}$/),
-  event: z.record(z.string(), z.unknown()).optional(),
+const ORQEA_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * Événement Orqea qui déclenche une exécution différée (`trigger: "event"`), envoyé par Orqea seul.
+ * Faits typés seulement : jamais le contenu d'une carte (l'agent le relit avec ses outils, sous délégation).
+ */
+export const runEventSchema = z.strictObject({
+  /** Type d'événement Orqea, ex. `card.created`, `form.submitted`, `poche.captured`. */
+  type: z.string().regex(/^[a-z]+(?:[._][a-z]+)+$/).max(64),
+  boardId: z.string().regex(ORQEA_ID),
+  listId: z.string().regex(ORQEA_ID).optional(),
+  cardId: z.string().regex(ORQEA_ID).optional(),
+  /** Révision de la ressource au moment de l'événement (idempotence, rejeu). */
+  revision: z.number().int().nonnegative().optional(),
+  /** Auteur de l'action à l'origine de l'événement (id Orqea ; jamais un nom ni une adresse). */
+  actor: z.string().regex(ORQEA_ID).optional(),
+  /** Origine : `web`, `form`, `poche`, `api`, `agent`… */
+  source: z.string().regex(/^[a-z][a-z0-9_-]{1,31}$/).optional(),
 });
+
+export type RunEvent = z.infer<typeof runEventSchema>;
+
+const runBody = z
+  .strictObject({
+    trigger: z.enum(["schedule", "event"]),
+    delegationId: z.string().regex(USER_ID),
+    idempotencyKey: z.string().regex(/^[A-Za-z0-9_.:-]{8,128}$/),
+    event: runEventSchema.optional(),
+  })
+  .refine((b) => (b.trigger === "event") === (b.event !== undefined), { message: "event requis pour trigger=event, et seulement là" });
 
 const switchBody = z.strictObject({ enabled: z.boolean() });
 
@@ -485,6 +509,9 @@ function sendEvent(sse: SseStream, event: AgentEvent): void {
       break;
     case "stopped":
       sse.send("stopped", { reason: event.reason, message: event.message });
+      break;
+    case "review":
+      // Codes de relecture internes : journalisés par la boucle, jamais montrés au front.
       break;
     case "error":
       sse.send("error", { code: event.code, message: event.message, retryable: event.retryable });

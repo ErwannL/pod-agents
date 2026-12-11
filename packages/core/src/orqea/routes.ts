@@ -39,6 +39,12 @@ export interface OrqeaRoute {
   readonly query: readonly string[];
   /** Route lisible par un outil (GET uniquement). */
   readonly tool: boolean;
+  /**
+   * Écriture qu'un outil de niveau `delegated` peut faire SANS confirmation, sous délégation (SEC-14).
+   * POST seulement, `tool: false`. Absent = interdit. Chaque route ainsi marquée doit être justifiée
+   * par le cahier de l'agent qui l'utilise.
+   */
+  readonly delegatedWrite?: true;
   /** État de la route côté Orqea (voir l'en-tête). */
   readonly status: OrqeaRouteStatus;
   /** Route publique qui fait la même lecture d'après `GET /api` (référence de forme, jamais appelée). */

@@ -13,6 +13,9 @@ export {
   loadAgentsFromDirectory,
   type AgentConfig,
   type AgentDefinition,
+  type AnswerReview,
+  type AnswerReviewer,
+  type AnswerToReview,
   type LoadedAgent,
 } from "./agent.ts";
 
@@ -61,7 +64,7 @@ export {
 
 export { ConfigError, ModelError, OrqeaError, type OrqeaErrorCode } from "./errors.ts";
 
-export { OrqeaClient, type OrqeaClientOptions, type OrqeaReader, type RouteParams } from "./orqea/client.ts";
+export { OrqeaClient, type OrqeaClientOptions, type OrqeaReader, type OrqeaWriter, type RouteParams } from "./orqea/client.ts";
 export { ORQEA_ROUTES, TOOL_ROUTE_KEYS, type OrqeaRoute, type OrqeaRouteKey, type OrqeaRouteStatus, type ToolRouteKey } from "./orqea/routes.ts";
 
 export type {

@@ -11,7 +11,7 @@
 import type { LoadedAgent } from "./agent.ts";
 import type { UserContext } from "./context.ts";
 import { ModelError } from "./errors.ts";
-import { createStreamSanitizer } from "./guardrails.ts";
+import { createStreamSanitizer, sanitizeModelText } from "./guardrails.ts";
 import { DEFAULT_RUN_LIMITS, type RunLimits } from "./limits.ts";
 import type { LinkPolicy } from "./links.ts";
 import { nullLogger, type Logger } from "./logger.ts";
@@ -28,6 +28,8 @@ export type AgentEvent =
   /** Action proposée (outil `propose_*`) : le FRONT l'exécute après confirmation, jamais le Pod (SEC-08). */
   | { type: "proposal"; callId: string; proposal: unknown }
   | { type: "stopped"; reason: StopKind; message: string }
+  /** Relecture de la réponse finale (`reviewAnswer`) : problèmes détectés, sans contenu. */
+  | { type: "review"; issues: readonly string[] }
   | { type: "error"; code: "model_unavailable" | "orqea_unavailable" | "internal"; message: string; retryable: boolean };
 
 export interface RunUsage {
@@ -83,6 +85,9 @@ export async function* runAgent(options: RunAgentOptions): AsyncGenerator<AgentE
   let toolCalls = 0;
   let servedBy = options.model.model;
   let outcome: RunResult["outcome"] = "completed";
+  // Pour la relecture finale : texte du modèle seul (sans messages du socle) et résultats d'outils.
+  let modelText = "";
+  const reviewedResults: { name: string; content: string; isError: boolean }[] = [];
 
   const session = options.model.provider.createSession({
     model: options.model.model,
@@ -105,6 +110,7 @@ export async function* runAgent(options: RunAgentOptions): AsyncGenerator<AgentE
     const rest = sanitizer.flush();
     if (rest) {
       text += rest;
+      modelText += rest;
       yield { type: "text", text: rest };
     }
   };
@@ -139,6 +145,7 @@ export async function* runAgent(options: RunAgentOptions): AsyncGenerator<AgentE
           const safe = sanitizer.push(event.text);
           if (safe) {
             text += safe;
+            modelText += safe;
             yield { type: "text", text: safe };
           }
         }
@@ -220,6 +227,7 @@ export async function* runAgent(options: RunAgentOptions): AsyncGenerator<AgentE
         if (result.proposal !== undefined) yield { type: "proposal", callId: call.id, proposal: result.proposal };
         if (result.outcome === "unauthorized") unauthorized = true;
         forModel.push({ callId: call.id, content: result.content, isError: result.isError });
+        reviewedResults.push({ name: call.name, content: result.content, isError: result.isError });
       }
       if (unauthorized) {
         yield* stopWith("unauthorized", "unauthorized");
@@ -248,6 +256,25 @@ export async function* runAgent(options: RunAgentOptions): AsyncGenerator<AgentE
       yield { type: "text", text: chunk };
       yield { type: "error", code: "internal", message: systemMessage("internal", locale), retryable: true };
       log.error("run.internal_error", { errorName: err instanceof Error ? err.name : "unknown" });
+    }
+  }
+
+  if (outcome === "completed" && agent.reviewAnswer) {
+    try {
+      const review = await agent.reviewAnswer({ text: modelText, toolResults: reviewedResults, locale });
+      const issues = (review.issues ?? []).map((i) => String(i).slice(0, 64)).slice(0, 20);
+      if (issues.length > 0) {
+        log.warn("run.review", { items: issues.length });
+        yield { type: "review", issues };
+      }
+      const append = review.append ? sanitizeModelText(review.append, options.linkPolicy).trim() : "";
+      if (append) {
+        const chunk = text.length > 0 ? `\n\n${append}` : append;
+        text += chunk;
+        yield { type: "text", text: chunk };
+      }
+    } catch (err) {
+      log.warn("run.review_failed", { errorName: err instanceof Error ? err.name : "unknown" });
     }
   }
 

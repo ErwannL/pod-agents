@@ -79,7 +79,7 @@ Un outil vit dans `packages/tools/src/` (`read.ts` pour une lecture partagée, o
 ```ts
 export const listThings = defineTool({
   name: "list_things",                     // snake_case, verbe d'abord ; `propose_*` pour une écriture proposée
-  level: "read",                           // "read" | "propose"
+  level: "read",                           // "read" | "propose" | "delegated"
   activity: { fr: "consulte…", en: "is checking…" },
   description: "Quand l'appeler, ce qu'il rend, quels champs citer.",
   input: z.strictObject({ boardId: z.number().int().positive() }),
@@ -165,6 +165,36 @@ checklist `{ total, done }`).
 | `getTimer` | `GET /api/mcp/timer?task_id` | à confirmer (temps par carte : à créer) | aucune route Chrono |
 | `consumeAiExecution` | `POST /api/pod/ai-executions` | à créer | — (même règle que `/api/assistant/chat` : fonctionnalité `aiAgents` + quota mensuel) |
 | `getAiSource` | `GET /api/pod/ai-source` | à créer | — |
+
+## Exécutions différées, délégation et écritures sans clic
+
+Pour les agents qui agissent sans l'utilisateur (Écho programmé, Tamis) :
+
+- **Déclencheur** : `triggers: ["schedule"]` ou `["event"]` dans `defineAgent`. Orqea appelle
+  `POST /agents/:agentId/runs` avec le secret de service `POD_RUNS_SECRET` et le corps
+  `{ trigger, delegationId, idempotencyKey, event? }`. `event` est exigé pour `trigger: "event"` et
+  refusé sinon ; c'est un objet strict de faits typés (`runEventSchema` de `@pod/gateway`) :
+  `{ type, boardId, listId?, cardId?, revision?, actor?, source? }`, jamais le contenu d'une carte.
+- **Délégation** (`UserContext.delegation`, SEC-14) : `{ id, agentId, boardIds, listId?, tools,
+  writesWithoutConfirmation }`, fournie par la passerelle à partir d'Orqea, jamais par le modèle. Sous
+  délégation, un outil absent de `tools` est refusé (`denied`) et un `boardId` hors de `boardIds` rend
+  `not_found`.
+- **Niveau `delegated`** : la seule écriture que le Pod fait lui-même. Le registre la refuse (`denied`)
+  en `chat`, sans délégation, ou si l'outil n'est pas dans `writesWithoutConfirmation`. Son handler
+  reçoit alors `tc.writer.post(route, params, body)`, limité aux routes du catalogue marquées
+  `delegatedWrite: true` (POST, `tool: false`). Un outil `read` ou `propose` ne reçoit jamais d'écrivain.
+  Aucune route n'est marquée `delegatedWrite` aujourd'hui : l'agent qui en a besoin l'ajoute, avec la
+  justification de son cahier.
+
+## Relire la réponse finale
+
+`defineAgent({ ..., reviewAnswer })` branche une relecture après le dernier tour du modèle, quand
+l'exécution s'est terminée normalement (pas après un arrêt). Elle reçoit `{ text, toolResults, locale }`
+(texte du modèle déjà filtré, résultats d'outils tels que vus par le modèle) et rend
+`{ issues?, append? }` : les `issues` (codes courts, sans contenu) sont journalisées et émises en
+événement `review` (non transmis au front) ; `append` est filtré (SEC-10) puis ajouté à la fin de la
+réponse. Le texte déjà diffusé n'est jamais réécrit. Une relecture qui lève une erreur est journalisée
+et n'interrompt pas la réponse. Usage prévu : le vérificateur de chiffres et de liens d'Écho.
 
 ## Déclarer une sonde de cloisonnement
 

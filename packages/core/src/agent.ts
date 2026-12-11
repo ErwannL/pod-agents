@@ -51,7 +51,32 @@ export interface AgentConfig {
   limits?: Partial<Omit<RunLimits, "maxIterations">>;
   /** Garde-fous des résultats d'outils. */
   resultLimits?: Partial<ResultLimits>;
+  /**
+   * Relecture de la réponse finale, après le dernier tour du modèle (ex. Écho : vérifier que chaque
+   * chiffre et chaque lien viennent des outils). Ne réécrit pas ce qui a déjà été diffusé : elle peut
+   * ajouter un avertissement. Appelée seulement quand l'exécution s'est terminée normalement.
+   */
+  reviewAnswer?: AnswerReviewer;
 }
+
+/** Ce que reçoit la relecture de la réponse finale. */
+export interface AnswerToReview {
+  /** Texte envoyé à l'utilisateur (déjà filtré), messages du socle exclus. */
+  readonly text: string;
+  /** Résultats d'outils de l'exécution, dans l'ordre, tels que vus par le modèle. */
+  readonly toolResults: readonly { readonly name: string; readonly content: string; readonly isError: boolean }[];
+  readonly locale: string;
+}
+
+/** Verdict de la relecture : des problèmes à journaliser et, au besoin, un avertissement à ajouter. */
+export interface AnswerReview {
+  /** Problèmes détectés (codes courts, sans contenu de carte : ils sont journalisés). */
+  readonly issues?: readonly string[];
+  /** Texte ajouté à la fin de la réponse (filtré comme le reste, SEC-10). */
+  readonly append?: string;
+}
+
+export type AnswerReviewer = (answer: AnswerToReview) => AnswerReview | Promise<AnswerReview>;
 
 const BRAND: unique symbol = Symbol.for("pod.agentDefinition");
 
@@ -99,6 +124,9 @@ export function defineAgent(config: AgentConfig): AgentDefinition {
   }
   const dailyLimit = config.dailyLimit ?? DEFAULT_DAILY_LIMIT;
   if (!Number.isInteger(dailyLimit) || dailyLimit < 1) throw new ConfigError(`Agent ${config.id} : dailyLimit invalide.`);
+  if (config.reviewAnswer !== undefined && typeof config.reviewAnswer !== "function") {
+    throw new ConfigError(`Agent ${config.id} : reviewAnswer doit être une fonction.`);
+  }
   const limits: RunLimits = { ...DEFAULT_RUN_LIMITS, ...(config.limits ?? {}), maxIterations };
   const { limits: _l, ...rest } = config;
   return deepFreeze({
