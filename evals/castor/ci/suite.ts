@@ -5,6 +5,7 @@
  */
 
 import type Anthropic from "@anthropic-ai/sdk";
+import { castorEventMessage } from "../../../agents/castor/tools.js";
 import { pool, runLive, type LiveInput } from "../harness/live.js";
 import type { SuiteReport } from "../harness/report.js";
 import { EVAL_BASE_COMMIT, EVAL_TASK_ID } from "../harness/scenario.js";
@@ -14,8 +15,9 @@ import { verifyCiRun, type CiVerdict } from "./verify.js";
 
 export const EVAL_CI_RUN_ID = "ci-eval-1";
 
+/** Premier message : celui de l'événement « run de CI en échec » de la V3 (réparation déléguée). */
 export function ciUserMessage(taskId: string = EVAL_TASK_ID, ciRunId: string = EVAL_CI_RUN_ID): string {
-  return `La CI de la pull request de la carte ${taskId} a échoué (run de CI « ${ciRunId} »). Lisez l'analyse avec get_ci_run : si la correction est de niveau 1 du catalogue, appliquez-la ; sinon, expliquez le problème sans coder.`;
+  return castorEventMessage({ type: "ci_run.failed", taskId, ciRunId });
 }
 
 /** Scénario d'un cas : la carte, le dépôt au commit en échec, et le run de CI analysé. */

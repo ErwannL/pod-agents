@@ -17,7 +17,7 @@ const PROTECTED_MESSAGE =
 export const applyPatchTool: CastorToolSpec = {
   name: "apply_patch",
   description:
-    "Modifie UN fichier dans la copie de travail du run avec un diff unifié (en-têtes --- a/chemin et +++ b/chemin, puis blocs @@ avec quelques lignes de contexte). Pour créer un fichier : --- /dev/null ; pour le supprimer : +++ /dev/null. Un appel par fichier. Les fichiers protégés sont refusés. En plan d'abord, refusé tant que le plan n'est pas validé.",
+    "Modifie UN fichier dans la copie de travail du run avec un diff unifié (en-têtes --- a/chemin et +++ b/chemin, puis blocs @@ avec quelques lignes de contexte). Pour créer un fichier : --- /dev/null ; pour le supprimer : +++ /dev/null. Un appel par fichier. Les fichiers protégés sont refusés. En plan d'abord, refusé tant que le plan n'est pas validé. En réparation de CI, seuls les fichiers des échecs de niveau 1 sont modifiables.",
   inputSchema: {
     type: "object",
     properties: {
@@ -70,6 +70,13 @@ export const applyPatchTool: CastorToolSpec = {
       return fail(
         "PLAN_NOT_VALIDATED",
         "Plan d'abord : proposez votre plan avec propose_code_plan ; vous coderez après « Valider le plan ».",
+      );
+    }
+    if (run.run.mode === "ci_fix" && !(deps.session.ci?.files ?? []).includes(path)) {
+      deps.log.log({ event: "castor.guard", guard: "ci_scope", tool: "apply_patch" });
+      return fail(
+        "OUT_OF_SCOPE",
+        "Réparation de CI : seuls les fichiers nommés par un échec de niveau 1 du catalogue peuvent être modifiés (voir get_ci_run). N'insistez pas ; expliquez le reste à l'utilisateur.",
       );
     }
 
@@ -156,6 +163,7 @@ export const finishTool: CastorToolSpec = {
     if (session.run.mode === "plan") {
       return ok({ finished: true, outcome, message: "Plan transmis : attendez que l'utilisateur le valide." });
     }
+    const fixing = session.run.mode === "ci_fix";
     const diff = await deps.api.getDiff(session.run.runId);
     if (!diff.ok) return ok({ finished: true, outcome });
     return ok({
@@ -163,9 +171,13 @@ export const finishTool: CastorToolSpec = {
       outcome,
       files: diff.value.files,
       next:
-        diff.value.files.length > 0
-          ? "Proposez maintenant la pull request avec propose_pull_request (titre et description)."
-          : "Aucune modification dans le run : pas de pull request à proposer.",
+        diff.value.files.length === 0
+          ? fixing
+            ? "Aucune modification dans le run : pas de correction à proposer."
+            : "Aucune modification dans le run : pas de pull request à proposer."
+          : fixing
+            ? "Proposez maintenant le commit de correction avec propose_ci_fix (message de commit)."
+            : "Proposez maintenant la pull request avec propose_pull_request (titre et description).",
     });
   },
 };

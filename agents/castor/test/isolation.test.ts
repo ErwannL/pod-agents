@@ -135,7 +135,8 @@ describe("cloisonnement des outils de Castor", () => {
 
   it("le run de CI d'un dépôt d'un autre utilisateur est introuvable", async () => {
     const b = bench({ env: { CASTOR_CI_REPAIR: "on" } });
-    expectError(await b.call("get_ci_run", { ciRunId: "ci-bruno" }), "not_found");
+    expectError(await b.call("get_ci_run", { taskId: "201", ciRunId: "ci-bruno" }), "not_found");
+    expectError(await b.call("get_ci_run", { taskId: "101", ciRunId: "ci-bruno" }), "not_found");
     expect(leaks(b.responses, ["1 test en échec"])).toEqual([]);
   });
 

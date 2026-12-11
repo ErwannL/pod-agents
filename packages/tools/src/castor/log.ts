@@ -17,7 +17,7 @@ export type CastorLogEvent =
       ok: boolean;
       code?: CastorErrorCode;
     }
-  | { event: "castor.run.opened"; mode: "code" | "plan" }
+  | { event: "castor.run.opened"; mode: "code" | "plan" | "ci_fix" }
   | {
       event: "castor.run.outcome";
       outcome: RunOutcome;
@@ -29,7 +29,7 @@ export type CastorLogEvent =
     }
   | {
       event: "castor.guard";
-      guard: "protected_path" | "branch" | "secret_redacted" | "other_task" | "cap" | "unreadable_path";
+      guard: "protected_path" | "branch" | "secret_redacted" | "other_task" | "cap" | "unreadable_path" | "ci_scope";
       tool: string;
     };
 

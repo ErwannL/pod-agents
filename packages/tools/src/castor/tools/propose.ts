@@ -43,6 +43,9 @@ export const proposePullRequestTool: CastorToolSpec = {
     if (session.run.taskId !== taskId) {
       return fail("OTHER_TASK", `Cette exécution travaille sur la carte ${session.run.taskId}.`);
     }
+    if (session.run.mode === "ci_fix") {
+      return fail("INVALID_ARGUMENT", "Réparation de CI : la pull request existe déjà ; proposez le commit de correction avec propose_ci_fix.");
+    }
     if (session.run.mode !== "code") {
       return fail("PLAN_NOT_VALIDATED", "Plan d'abord : aucune pull request avant la validation du plan.");
     }
@@ -146,6 +149,9 @@ export const proposeCodePlanTool: CastorToolSpec = {
     }
     const run = await ensureRun(deps, taskId, "propose_code_plan");
     if (!run.ok) return run.result;
+    if (run.run.mode === "ci_fix") {
+      return fail("INVALID_ARGUMENT", "Réparation de CI en cours : pas de plan, seulement la correction de niveau 1.");
+    }
     if (run.run.mode !== "plan") {
       return fail("INVALID_ARGUMENT", "Le plan de cette carte est déjà validé : passez au code.");
     }

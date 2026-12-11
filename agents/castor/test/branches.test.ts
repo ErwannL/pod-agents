@@ -65,7 +65,8 @@ describe("branches agent/*", () => {
 
   it("get_ci_run refuse un run de CI hors agent/*", async () => {
     const b = bench({ env: { CASTOR_CI_REPAIR: "on" } });
-    expectError(await b.call("get_ci_run", { ciRunId: "ci-main" }), "BRANCH_NOT_ALLOWED");
+    expectError(await b.call("get_ci_run", { taskId: "101", ciRunId: "ci-main" }), "BRANCH_NOT_ALLOWED");
+    expect(b.mock.state.runs).toEqual([]);
   });
 
   it("le Pod ne peut pas ouvrir de PR lui-même : la portée pod est refusée sur la route du front", async () => {

@@ -78,3 +78,15 @@ export function data(result: CastorToolResult): Record<string, unknown> {
 export function createFileDiff(path: string, lines: string[]): string {
   return [`--- /dev/null`, `+++ b/${path}`, `@@ -0,0 +1,${lines.length} @@`, ...lines.map((line) => `+${line}`)].join("\n") + "\n";
 }
+
+/** Correction de référence de `ci-1` (faux Orqea standard) : les espaces en fin de ligne 2 de src/orders.js. */
+export const CI1_FIX_DIFF = [
+  "--- a/src/orders.js",
+  "+++ b/src/orders.js",
+  "@@ -1,3 +1,3 @@",
+  " export function listOrders(orders) {",
+  "-  return orders.map((order) => ({ id: order.id, total: order.total }));  ",
+  "+  return orders.map((order) => ({ id: order.id, total: order.total }));",
+  " }",
+  "",
+].join("\n");

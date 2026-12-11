@@ -191,19 +191,20 @@ describe("V2 : plan d'abord", () => {
 });
 
 describe("V3 : lecture d'un run de CI", () => {
-  it("rend les échecs analysés et compte les corrections de niveau 1", async () => {
+  it("rend les échecs analysés, compte les corrections de niveau 1 et ouvre la réparation", async () => {
     const b = bench({ env: { CASTOR_CI_REPAIR: "on" } });
-    const ci = data(await b.call("get_ci_run", { ciRunId: "ci-1" }));
+    const ci = data(await b.call("get_ci_run", { taskId: "101", ciRunId: "ci-1" }));
     expect(ci).toMatchObject({
       ciRun: { id: "ci-1", conclusion: "failure", branch: "agent/card-101-ajouter-un-export-csv" },
       level1: 1,
+      repair: { open: true, branch: "agent/card-101-ajouter-un-export-csv", headCommit: "c0ffee2", files: ["src/orders.js"] },
     });
     expect(ci.failures).toEqual([expect.objectContaining({ fix: expect.objectContaining({ catalogId: "lint.trailing_whitespace" }) })]);
   });
 
   it("n'est pas enregistré sans la configuration", async () => {
     const b = bench();
-    expect(() => b.call("get_ci_run", { ciRunId: "ci-1" })).toThrow(/non enregistré/);
+    expect(() => b.call("get_ci_run", { taskId: "101", ciRunId: "ci-1" })).toThrow(/non enregistré/);
   });
 });
 

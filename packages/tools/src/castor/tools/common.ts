@@ -3,7 +3,7 @@
  * d'Orqea en erreurs d'outil, schémas partagés.
  */
 
-import type { ApiResult, RunView } from "../orqea-api.js";
+import type { ApiResult, OpenRunInput, RunView } from "../orqea-api.js";
 import { isAgentBranch, protectedRulesToGlobs } from "../paths.js";
 import type { RunInfo } from "../session.js";
 import { fail, type CastorToolDeps, type CastorToolResult, type JsonSchemaString } from "../types.js";
@@ -56,6 +56,16 @@ export function fromApiError(result: Extract<ApiResult<unknown>, { ok: false }>)
       return fail("CAP_REACHED", "Plafond de temps du run atteint : arrêtez-vous et résumez ce qui a été fait.");
     case "RUN_CLOSED":
       return fail("RUN_CLOSED", "Le run est terminé : plus aucune modification n'est possible.");
+    case "OUT_OF_SCOPE":
+      return fail(
+        "OUT_OF_SCOPE",
+        "Réparation de CI : seuls les fichiers nommés par un échec de niveau 1 du catalogue peuvent être modifiés. N'insistez pas ; expliquez le reste à l'utilisateur.",
+      );
+    case "BRANCH_MOVED":
+      return fail(
+        "BRANCH_MOVED",
+        "La branche a avancé depuis le run de CI analysé : la correction n'est plus à jour. Arrêtez-vous et dites-le à l'utilisateur.",
+      );
     case "unauthorized":
     case "HTTP_401":
       return fail("SESSION_EXPIRED", "La session de l'utilisateur a expiré ou a été révoquée : rien n'a été lu. Demandez-lui de relancer Castor.");
@@ -78,8 +88,48 @@ function toRunInfo(run: RunView, protectedPatterns: string[]): RunInfo {
 }
 
 /**
+ * Ouvre le run demandé et le garde dans la session : même carte, branche agent/*, run ouvert.
+ * Lit aussi une fois `.orqea/protected-paths` (défense en profondeur, Orqea revérifie tout).
+ */
+export async function openCastorRun(
+  deps: CastorToolDeps,
+  input: OpenRunInput,
+  tool: string,
+): Promise<{ ok: true; run: RunInfo } | { ok: false; result: CastorToolResult }> {
+  const { session } = deps;
+  const opened = await deps.api.openRun(input);
+  if (!opened.ok) return { ok: false, result: fromApiError(opened) };
+  const run = opened.value;
+  if (run.taskId !== input.taskId || run.mode !== input.mode) {
+    return { ok: false, result: fail("UPSTREAM_ERROR", "Orqea a renvoyé un run inattendu : arrêt par sécurité.") };
+  }
+  if (!isAgentBranch(run.branch, run.repository.defaultBranch)) {
+    deps.log.log({ event: "castor.guard", guard: "branch", tool });
+    return {
+      ok: false,
+      result: fail(
+        "BRANCH_NOT_ALLOWED",
+        "Orqea propose une branche de travail hors agent/* : Castor refuse d'y travailler. Signalez-le à l'utilisateur.",
+      ),
+    };
+  }
+  if (run.status !== "open") {
+    return { ok: false, result: fail("RUN_CLOSED", "Le run de cette carte est déjà terminé.") };
+  }
+  // Règles du dépôt, lues une fois : elles ne font que s'ajouter aux motifs locaux.
+  const rules = await deps.api.readFile(run.id, { path: ".orqea/protected-paths", startLine: 1, endLine: 1000 });
+  session.run = toRunInfo(run, rules.ok ? protectedRulesToGlobs(rules.value.content) : []);
+  session.state = "open";
+  session.outcome = null;
+  deps.log.log({ event: "castor.run.opened", mode: run.mode });
+  return { ok: true, run: session.run };
+}
+
+/**
  * Renvoie le run de l'exécution, en l'ouvrant au premier accès au dépôt.
  * Une exécution de Castor ne travaille que sur une carte : le dépôt est celui du board de cette carte.
+ * Mode du run : `ci_fix` si `get_ci_run` a fixé un périmètre de réparation, sinon `plan` tant que le
+ * plan d'abord (V2) n'a pas de plan validé, sinon `code`.
  */
 export async function ensureRun(
   deps: CastorToolDeps,
@@ -101,43 +151,18 @@ export async function ensureRun(
     return { ok: true, run: session.run };
   }
 
-  let mode: "code" | "plan" = "code";
-  let planId: string | undefined;
+  if (session.ci) return openCastorRun(deps, { taskId, mode: "ci_fix", ciRunId: session.ci.ciRunId }, tool);
+
   if (deps.config.planFirst) {
     const task = await deps.api.getTask(taskId);
     if (!task.ok) return { ok: false, result: fromApiError(task) };
-    if (task.value.castorPlan.status === "validated" && task.value.castorPlan.planId) {
-      planId = task.value.castorPlan.planId;
-    } else {
-      mode = "plan";
+    const plan = task.value.castorPlan;
+    if (plan.status === "validated" && plan.planId) {
+      return openCastorRun(deps, { taskId, mode: "code", planId: plan.planId }, tool);
     }
+    return openCastorRun(deps, { taskId, mode: "plan" }, tool);
   }
-
-  const opened = await deps.api.openRun(planId ? { taskId, mode, planId } : { taskId, mode });
-  if (!opened.ok) return { ok: false, result: fromApiError(opened) };
-  const run = opened.value;
-  if (run.taskId !== taskId) {
-    return { ok: false, result: fail("UPSTREAM_ERROR", "Orqea a renvoyé un run pour une autre carte : arrêt par sécurité.") };
-  }
-  if (!isAgentBranch(run.branch, run.repository.defaultBranch)) {
-    deps.log.log({ event: "castor.guard", guard: "branch", tool });
-    return {
-      ok: false,
-      result: fail(
-        "BRANCH_NOT_ALLOWED",
-        "Orqea propose une branche de travail hors agent/* : Castor refuse d'y travailler. Signalez-le à l'utilisateur.",
-      ),
-    };
-  }
-  if (run.status !== "open") {
-    return { ok: false, result: fail("RUN_CLOSED", "Le run de cette carte est déjà terminé.") };
-  }
-  // Règles du dépôt, lues une fois : elles ne font que s'ajouter aux motifs locaux.
-  const rules = await deps.api.readFile(run.id, { path: ".orqea/protected-paths", startLine: 1, endLine: 1000 });
-  session.run = toRunInfo(run, rules.ok ? protectedRulesToGlobs(rules.value.content) : []);
-  session.state = "open";
-  deps.log.log({ event: "castor.run.opened", mode: run.mode });
-  return { ok: true, run: session.run };
+  return openCastorRun(deps, { taskId, mode: "code" }, tool);
 }
 
 export function clampInteger(value: unknown, fallback: number, min: number, max: number): number {

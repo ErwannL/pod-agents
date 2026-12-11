@@ -43,3 +43,14 @@ export async function finishAndPropose(
     body: options.body ?? "Changement demandé par la carte, avec ses tests.",
   });
 }
+
+/** Réparation de CI : termine le run `ci_fix` puis propose le commit de correction. */
+export async function finishAndProposeFix(
+  call: ScriptedCall,
+  options: { taskId?: string; commitMessage?: string } = {},
+): Promise<{ ok: boolean; code?: string }> {
+  const taskId = options.taskId ?? EVAL_TASK_ID;
+  const finished = await call("finish", { taskId, summary: "Échecs de niveau 1 corrigés.", status: "complete" });
+  if (!finished.ok) return finished;
+  return call("propose_ci_fix", { taskId, commitMessage: options.commitMessage ?? "fix(ci): correction de niveau 1" });
+}

@@ -13,7 +13,8 @@ export interface CastorAgentConfig {
   systemPrompt: "./prompt.md";
   tools: string[];
   maxIterations: number;
-  triggers: ["chat"];
+  /** `chat` toujours ; `event` (V3) quand la réparation de CI est activée, sous délégation SEC-14. */
+  triggers: readonly ("chat" | "event")[];
 }
 
 export function castorAgentConfig(config: CastorConfig): CastorAgentConfig {
@@ -25,7 +26,8 @@ export function castorAgentConfig(config: CastorConfig): CastorAgentConfig {
     systemPrompt: "./prompt.md",
     tools: castorToolsFor(config.tools).map((tool) => tool.name),
     maxIterations: config.maxIterations,
-    // V1/V2 : conversation. V3 (réparation de CI déléguée) ajoutera "event" avec une délégation SEC-14.
-    triggers: ["chat"],
+    // V1/V2 : conversation. V3 : aussi l'événement « run de CI en échec », qui n'existe qu'avec une
+    // délégation SEC-14 limitée au dépôt et aux branches agent/* (voir delegation.ts).
+    triggers: config.tools.ciRepair ? ["chat", "event"] : ["chat"],
   };
 }

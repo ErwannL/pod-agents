@@ -47,7 +47,7 @@ export interface TaskView {
 export interface RunView {
   id: string;
   taskId: string;
-  mode: "code" | "plan";
+  mode: "code" | "plan" | "ci_fix";
   status: "open" | "finished";
   branch: string;
   baseCommit: string;
@@ -55,6 +55,11 @@ export interface RunView {
   planStatus: "none" | "proposed" | "validated";
   expiresAt: string;
 }
+
+export type OpenRunInput =
+  | { taskId: string; mode: "code"; planId?: string }
+  | { taskId: string; mode: "plan" }
+  | { taskId: string; mode: "ci_fix"; ciRunId: string };
 
 export interface TreeView {
   path: string;
@@ -207,7 +212,7 @@ function parseRun(body: unknown): RunView {
   return {
     id: str(run.id, "run.id"),
     taskId: str(run.taskId, "run.taskId"),
-    mode: oneOf(run.mode, ["code", "plan"] as const, "run.mode"),
+    mode: oneOf(run.mode, ["code", "plan", "ci_fix"] as const, "run.mode"),
     status: oneOf(run.status, ["open", "finished"] as const, "run.status"),
     branch: str(run.branch, "run.branch"),
     baseCommit: str(run.baseCommit, "run.baseCommit"),
@@ -377,8 +382,11 @@ export class CastorOrqeaApi {
     return this.call({ method: "GET", path: `/api/mcp/tasks/${seg(taskId)}`, query: { include: "agent_brief" } }, parseTask);
   }
 
-  /** R2 — à créer : ouvre (ou reprend) le run de Castor pour une carte. */
-  openRun(input: { taskId: string; mode: "code" | "plan"; planId?: string }): Promise<ApiResult<RunView>> {
+  /**
+   * R2 — à créer : ouvre (ou reprend) le run de Castor pour une carte.
+   * `ci_fix` (V3) : copie de travail au commit du run de CI, sur sa branche agent/*.
+   */
+  openRun(input: OpenRunInput): Promise<ApiResult<RunView>> {
     return this.call({ method: "POST", path: "/api/pod/castor/runs", body: input }, parseRun);
   }
 
@@ -442,14 +450,19 @@ export class CastorOrqeaApi {
     return this.call({ method: "POST", path: `/api/pod/castor/runs/${seg(runId)}/plan`, body: input }, parsePlan);
   }
 
-  /** R11 — V3 : run de CI analysé par les parseurs d'Orqea. */
-  getCiRun(ciRunId: string): Promise<ApiResult<CiRunView>> {
-    return this.call({ method: "GET", path: `/api/pod/castor/ci-runs/${seg(ciRunId)}` }, parseCiRun);
+  /** R11 — V3 : run de CI analysé par les parseurs d'Orqea, seulement s'il porte sur cette carte. */
+  getCiRun(taskId: string, ciRunId: string): Promise<ApiResult<CiRunView>> {
+    return this.call({ method: "GET", path: `/api/pod/castor/ci-runs/${seg(ciRunId)}`, query: { taskId } }, parseCiRun);
   }
 }
 
-/** Routes exécutées par le front (session de l'utilisateur), jamais par le Pod. */
+/**
+ * Routes exécutées par le front (session de l'utilisateur), jamais par l'agent.
+ * `pushCiFix` (V3) peut aussi l'être sous une délégation SEC-14 qui l'autorise sans confirmation :
+ * c'est alors le socle qui l'exécute, et Orqea revérifie la délégation (voir `delegation.ts`).
+ */
 export const FRONT_ROUTES = {
   createPullRequest: (runId: string): string => `/api/agent-runs/${seg(runId)}/create-pr`,
   validatePlan: (runId: string): string => `/api/agent-runs/${seg(runId)}/validate-plan`,
+  pushCiFix: (runId: string): string => `/api/agent-runs/${seg(runId)}/push-ci-fix`,
 };

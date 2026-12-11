@@ -15,6 +15,7 @@ import {
   type MockBoard,
   type MockCard,
   type MockData,
+  type MockDelegation,
   type MockOptions,
   type MockRun,
   type MockState,
@@ -90,9 +91,11 @@ export class MockOrqea {
   readonly state: MockState;
   readonly options: MockOptions;
   private counter = 0;
+  /** Délégation du jeton de la requête en cours (SEC-14), sinon `null`. */
+  private active: MockDelegation | null = null;
 
   constructor(data: MockData = standardData(), options: Partial<MockOptions> = {}) {
-    this.state = { ...structuredClone(data), runs: [], plans: [], pullRequests: [], outcomes: [], requests: [] };
+    this.state = { ...structuredClone(data), runs: [], plans: [], pullRequests: [], pushes: [], outcomes: [], requests: [] };
     this.options = { runTtlMs: 15 * 60 * 1000, now: () => Date.now(), ...options };
   }
 
@@ -110,17 +113,23 @@ export class MockOrqea {
   // -------------------------------------------------------------------------------------------
   // Accès
 
-  private authenticate(authorization: string | undefined): { user: MockUser; scope: Scope } | null {
+  private authenticate(
+    authorization: string | undefined,
+  ): { user: MockUser; scope: Scope; delegation: MockDelegation | null } | null {
     const token = authorization?.startsWith("Bearer ") ? authorization.slice(7) : "";
     if (!token) return null;
     for (const user of this.state.users) {
-      if (user.podTokens.includes(token)) return { user, scope: "pod" };
-      if (user.sessionTokens.includes(token)) return { user, scope: "session" };
+      if (user.podTokens.includes(token)) return { user, scope: "pod", delegation: null };
+      if (user.sessionTokens.includes(token)) return { user, scope: "session", delegation: null };
     }
-    return null;
+    // Jeton de délégation (SEC-14) : portée `pod`, limitée aux boards délégués.
+    const delegation = (this.state.delegations ?? []).find((candidate) => candidate.token === token && !candidate.revoked);
+    const user = delegation ? this.state.users.find((candidate) => candidate.id === delegation.userId) : undefined;
+    return delegation && user ? { user, scope: "pod", delegation } : null;
   }
 
   private canAccess(user: MockUser, board: MockBoard): boolean {
+    if (this.active && !this.active.boardIds.includes(board.id)) return false;
     return board.ownerId === user.id || board.memberIds.includes(user.id);
   }
 
@@ -181,22 +190,28 @@ export class MockOrqea {
   // Routes
 
   handle(request: MockRequest): MockResponse {
+    this.active = null;
     const auth = this.authenticate(request.authorization);
     const path = request.path.split("?")[0] ?? "";
     this.state.requests.push({ method: request.method, path, scope: auth?.scope ?? "none" });
     if (!auth) return error(401, "unauthorized", "jeton absent ou révoqué");
+    this.active = auth.delegation;
     const query = request.query ?? {};
     const body = (request.body ?? {}) as Record<string, unknown>;
     const { user, scope } = auth;
     const m = (pattern: RegExp) => pattern.exec(path);
     let match: RegExpExecArray | null;
 
-    // Routes du front : session de l'utilisateur uniquement (jamais la portée pod).
-    if ((match = m(/^\/api\/agent-runs\/([^/]+)\/(create-pr|validate-plan)$/)) && request.method === "POST") {
-      if (scope !== "session") return error(403, "SCOPE_FORBIDDEN", "portée pod refusée sur cette route");
+    // Routes du front : session de l'utilisateur ; `push-ci-fix` aussi sous une délégation SEC-14.
+    if ((match = m(/^\/api\/agent-runs\/([^/]+)\/(create-pr|validate-plan|push-ci-fix)$/)) && request.method === "POST") {
+      const action = match[2];
+      if (scope !== "session" && !(action === "push-ci-fix" && this.active)) {
+        return error(403, "SCOPE_FORBIDDEN", "portée pod refusée sur cette route");
+      }
       const run = this.findRun(user, decodeURIComponent(match[1] as string));
       if (!run) return error(404, "not_found");
-      return match[2] === "create-pr" ? this.createPullRequest(user, run, body) : this.validatePlan(user, run, body);
+      if (action === "push-ci-fix") return this.pushCiFix(user, run, body, scope === "session" ? null : this.active);
+      return action === "create-pr" ? this.createPullRequest(user, run, body) : this.validatePlan(user, run, body);
     }
 
     if (scope !== "pod") return error(403, "SCOPE_FORBIDDEN", "route réservée à la portée pod");
@@ -206,7 +221,7 @@ export class MockOrqea {
     }
     if (path === "/api/pod/castor/runs" && request.method === "POST") return this.openRun(user, body);
     if ((match = m(/^\/api\/pod\/castor\/ci-runs\/([^/]+)$/)) && request.method === "GET") {
-      return this.getCiRun(user, decodeURIComponent(match[1] as string));
+      return this.getCiRun(user, decodeURIComponent(match[1] as string), String(query.taskId ?? ""));
     }
     if ((match = m(/^\/api\/pod\/castor\/runs\/([^/]+)(?:\/(tree|file|search|patches|diff|finish|plan))?$/))) {
       const run = this.findRun(user, decodeURIComponent(match[1] as string));
@@ -287,7 +302,7 @@ export class MockOrqea {
 
   private openRun(user: MockUser, body: Record<string, unknown>): MockResponse {
     const taskId = typeof body.taskId === "string" ? body.taskId : "";
-    const mode = body.mode === "plan" ? "plan" : "code";
+    const mode = body.mode === "plan" ? "plan" : body.mode === "ci_fix" ? "ci_fix" : "code";
     const found = this.findCard(user, taskId);
     if (!found) return error(404, "not_found");
     const { card, board } = found;
@@ -296,7 +311,24 @@ export class MockOrqea {
     const repo = this.repo(board.repoId);
 
     let baseCommit = repo.head;
+    let branch = this.options.branchFor ? this.options.branchFor(card, repo) : `agent/card-${card.id}-${slug(card.title)}`;
     let planId: string | null = null;
+    let ciRunId: string | null = null;
+    let ciFiles: string[] = [];
+    if (mode === "ci_fix") {
+      // Réparation de CI : copie de travail au commit du run de CI, sur sa branche (celle de la PR).
+      const ci = this.state.ciRuns.find((candidate) => candidate.id === body.ciRunId);
+      if (!ci || ci.taskId !== taskId || ci.repoId !== repo.id) return error(404, "not_found");
+      if (!/^agent\//.test(ci.branch) || ci.branch === repo.defaultBranch) return error(422, "BRANCH_NOT_ALLOWED", "branche hors agent/*");
+      if (ci.status !== "completed" || ci.conclusion !== "failure") return error(409, "INVALID_STATE", "run de CI non en échec");
+      const head = repo.branches?.[ci.branch];
+      if (head !== undefined && head !== ci.headCommit) return error(409, "BRANCH_MOVED", "la branche a avancé depuis le run de CI");
+      if (!repo.commits[ci.headCommit]) return error(404, "not_found");
+      baseCommit = ci.headCommit;
+      branch = ci.branch;
+      ciRunId = ci.id;
+      ciFiles = [...new Set(ci.failures.filter((failure) => failure.fix?.level === 1 && failure.file).map((failure) => failure.file as string))];
+    }
     if (mode === "code" && typeof body.planId === "string") {
       const plan = this.state.plans.find((candidate) => candidate.planId === body.planId);
       if (!plan || plan.userId !== user.id || plan.taskId !== taskId || plan.status !== "validated") {
@@ -307,7 +339,13 @@ export class MockOrqea {
     }
 
     const existing = this.state.runs.find(
-      (run) => run.userId === user.id && run.taskId === taskId && run.status === "open" && run.mode === mode && run.repoId === repo.id,
+      (run) =>
+        run.userId === user.id &&
+        run.taskId === taskId &&
+        run.status === "open" &&
+        run.mode === mode &&
+        run.repoId === repo.id &&
+        run.ciRunId === ciRunId,
     );
     if (existing && !this.expireIfNeeded(existing)) return { status: 200, body: { run: this.runView(existing) } };
 
@@ -321,7 +359,7 @@ export class MockOrqea {
       mode,
       status: "open",
       baseCommit,
-      branch: this.options.branchFor ? this.options.branchFor(card, repo) : `agent/card-${card.id}-${slug(card.title)}`,
+      branch,
       files: { ...(repo.commits[baseCommit] ?? {}) },
       planStatus: planId ? "validated" : "none",
       planId,
@@ -330,6 +368,8 @@ export class MockOrqea {
       cardUpdatedAtStart: card.updatedAt,
       outcome: null,
       patches: 0,
+      ciRunId,
+      ciFiles,
     };
     this.state.runs.push(run);
     return { status: 201, body: { run: this.runView(run) } };
@@ -405,6 +445,9 @@ export class MockOrqea {
     if (run.mode === "plan") return error(409, "PLAN_NOT_VALIDATED", "plan non validé");
     if (!path || path.includes("..") || path.startsWith("/")) return error(422, "PATCH_INVALID", "chemin invalide");
     if (this.isProtected(run, path)) return error(422, "PROTECTED_PATH", "chemin protégé", { paths: [path] });
+    if (run.mode === "ci_fix" && !run.ciFiles.includes(path)) {
+      return error(422, "OUT_OF_SCOPE", "hors des fichiers des échecs de niveau 1", { paths: [path] });
+    }
     const result = applyUnifiedDiff(run.files[path] ?? null, path, diff);
     if (!result.ok) {
       return error(422, result.reason === "multiple_files" ? "PATCH_INVALID" : "PATCH_CONFLICT", result.detail);
@@ -480,7 +523,8 @@ export class MockOrqea {
   }
 
   private createPullRequest(user: MockUser, run: MockRun, body: Record<string, unknown>): MockResponse {
-    if (run.mode !== "code") return error(409, "PLAN_NOT_VALIDATED", "run de plan");
+    if (run.mode === "plan") return error(409, "PLAN_NOT_VALIDATED", "run de plan");
+    if (run.mode !== "code") return error(409, "INVALID_STATE", "run de réparation de CI : pas de nouvelle PR");
     if (run.status !== "finished" || run.outcome?.outcome === "cap_reached") return error(409, "RUN_NOT_FINISHED", "run non terminé");
     const repo = this.repo(run.repoId);
     if (!/^agent\//.test(run.branch) || run.branch === repo.defaultBranch) {
@@ -520,14 +564,76 @@ export class MockOrqea {
     };
   }
 
-  private getCiRun(user: MockUser, ciRunId: string): MockResponse {
+  private getCiRun(user: MockUser, ciRunId: string, taskId: string): MockResponse {
+    if (!taskId) return error(400, "INVALID_ARGUMENT", "taskId requis");
     const ci = this.state.ciRuns.find((candidate) => candidate.id === ciRunId);
-    if (!ci) return error(404, "not_found");
-    const linked = this.state.boards.some(
-      (board) => board.repoId === ci.repoId && !board.encrypted && this.canAccess(user, board),
-    );
-    if (!linked) return error(404, "not_found");
-    return { status: 200, body: { ciRun: ci } };
+    if (!ci || ci.taskId !== taskId) return error(404, "not_found");
+    // Le run de CI n'est rendu que pour sa carte, visible, sur un board non chiffré lié à son dépôt.
+    const found = this.findCard(user, taskId);
+    if (!found || found.board.encrypted || found.board.repoId !== ci.repoId) return error(404, "not_found");
+    const view = {
+      id: ci.id,
+      status: ci.status,
+      conclusion: ci.conclusion,
+      branch: ci.branch,
+      headCommit: ci.headCommit,
+      taskId: ci.taskId,
+      failures: ci.failures,
+    };
+    return { status: 200, body: { ciRun: view } };
+  }
+
+  private pushCiFix(user: MockUser, run: MockRun, body: Record<string, unknown>, delegation: MockDelegation | null): MockResponse {
+    if (run.mode !== "ci_fix" || run.ciRunId === null) return error(409, "INVALID_STATE", "pas un run de réparation de CI");
+    if (run.status !== "finished" || run.outcome?.outcome === "cap_reached") return error(409, "RUN_NOT_FINISHED", "run non terminé");
+    const repo = this.repo(run.repoId);
+    if (!/^agent\//.test(run.branch) || run.branch === repo.defaultBranch) {
+      return error(422, "BRANCH_NOT_ALLOWED", "branche hors agent/*");
+    }
+    if (delegation) {
+      // SEC-14 : la délégation doit viser Castor, autoriser cette écriture, ce dépôt et cette branche agent/*.
+      const scope = delegation.scope;
+      const allowed =
+        delegation.agentId === "castor" &&
+        delegation.writesWithoutConfirmation.includes("castor.push_ci_fix") &&
+        scope !== null &&
+        scope.repositories.includes(repo.fullName) &&
+        scope.branches.length > 0 &&
+        scope.branches.every((pattern) => pattern.startsWith("agent/") && pattern !== "agent/") &&
+        scope.branches.some((pattern) => (pattern.endsWith("*") ? run.branch.startsWith(pattern.slice(0, -1)) : run.branch === pattern));
+      if (!allowed) return error(403, "DELEGATION_FORBIDDEN", "délégation insuffisante pour pousser cette correction");
+    }
+    if (body.ciRunId !== run.ciRunId) return error(409, "CI_RUN_MISMATCH", "autre run de CI");
+    const diff = this.runDiff(run);
+    if (diff.digest !== body.diffDigest) return error(409, "DIFF_CHANGED", "le diff a changé depuis la proposition");
+    if (diff.files.length === 0) return error(409, "EMPTY_DIFF", "diff vide");
+    const outside = diff.files.filter((file) => !run.ciFiles.includes(file.path)).map((file) => file.path);
+    if (outside.length > 0) return error(422, "OUT_OF_SCOPE", "hors des fichiers des échecs de niveau 1", { paths: outside });
+    const blocked = diff.files.filter((file) => this.isProtected(run, file.path)).map((file) => file.path);
+    if (blocked.length > 0) return error(422, "PROTECTED_PATH", "chemin protégé", { paths: blocked });
+    const head = repo.branches?.[run.branch] ?? run.baseCommit;
+    if (head !== run.baseCommit) return error(409, "BRANCH_MOVED", "la branche a avancé depuis le run de CI");
+
+    this.counter += 1;
+    const commit = `f1c5${String(this.counter).padStart(3, "0")}`;
+    repo.commits[commit] = { ...run.files };
+    repo.branches = { ...(repo.branches ?? {}), [run.branch]: commit };
+    const message = typeof body.commitMessage === "string" ? body.commitMessage : "";
+    const files = diff.files.map((file) => file.path);
+    this.state.pushes.push({
+      runId: run.id,
+      ciRunId: run.ciRunId,
+      repoId: repo.id,
+      branch: run.branch,
+      parent: run.baseCommit,
+      commit,
+      message,
+      files,
+      author: `Castor, pour ${user.name}`,
+      via: delegation ? "delegation" : "session",
+      delegationId: delegation?.id ?? null,
+    });
+    return { status: 201, body: { push: { branch: run.branch, commit, parent: run.baseCommit, files } } };
   }
 
   // -------------------------------------------------------------------------------------------

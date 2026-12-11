@@ -78,6 +78,8 @@ export type CastorErrorCode =
   | "EMPTY_DIFF"
   | "ENCRYPTED_BOARD"
   | "SESSION_EXPIRED"
+  | "OUT_OF_SCOPE"
+  | "BRANCH_MOVED"
   | "UPSTREAM_ERROR";
 
 export interface CastorToolError {
@@ -92,7 +94,7 @@ export interface CastorToolError {
  * Format local à Castor, à convertir vers `packages/proposals` quand il existera.
  */
 export interface CastorProposal {
-  kind: "castor.open_pull_request" | "castor.validate_plan";
+  kind: "castor.open_pull_request" | "castor.validate_plan" | "castor.push_ci_fix";
   agent: "castor";
   title: string;
   call: {
@@ -120,7 +122,7 @@ export interface CastorToolsConfig {
   maxSearchResults: number;
   /** V2 : plan d'abord. */
   planFirst: boolean;
-  /** V3 : réparation de CI (lecture des runs de CI). */
+  /** V3 : réparation de CI (lecture des runs de CI, run `ci_fix`, proposition de commit de correction). */
   ciRepair: boolean;
 }
 

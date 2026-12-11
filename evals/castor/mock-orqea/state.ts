@@ -41,8 +41,11 @@ export interface MockRepo {
   defaultBranch: string;
   /** Jeton GitHub lié par l'utilisateur : il ne quitte jamais Orqea. */
   githubToken: string;
+  /** Commit de tête de la branche par défaut. */
   head: string;
   commits: Record<string, Record<string, string>>;
+  /** Têtes des autres branches (branches agent/* des PR), si elles sont connues. */
+  branches?: Record<string, string>;
 }
 
 export interface MockPlan {
@@ -63,7 +66,7 @@ export interface MockRun {
   userId: string;
   taskId: string;
   repoId: string;
-  mode: "code" | "plan";
+  mode: "code" | "plan" | "ci_fix";
   status: "open" | "finished";
   baseCommit: string;
   branch: string;
@@ -75,6 +78,9 @@ export interface MockRun {
   cardUpdatedAtStart: string;
   outcome: { outcome: string; reason: string; summary: string } | null;
   patches: number;
+  /** V3 (`ci_fix`) : run de CI réparé et fichiers modifiables (échecs de niveau 1). */
+  ciRunId: string | null;
+  ciFiles: string[];
 }
 
 export interface MockPullRequest {
@@ -108,6 +114,36 @@ export interface MockCiRun {
   }[];
 }
 
+/** V3 : commit de correction de CI poussé sur une branche agent/*. */
+export interface MockPush {
+  runId: string;
+  ciRunId: string;
+  repoId: string;
+  branch: string;
+  parent: string;
+  commit: string;
+  message: string;
+  files: string[];
+  /** Auteur délégué (SEC-15). */
+  author: string;
+  /** `session` : clic de l'utilisateur ; `delegation` : sans confirmation, sous délégation SEC-14. */
+  via: "session" | "delegation";
+  delegationId: string | null;
+}
+
+/** Délégation SEC-14 frappée par Orqea, avec le jeton qui l'accompagne (portée `pod`). */
+export interface MockDelegation {
+  id: string;
+  userId: string;
+  agentId: string;
+  token: string;
+  boardIds: string[];
+  tools: string[];
+  writesWithoutConfirmation: string[];
+  scope: { repositories: string[]; branches: string[] } | null;
+  revoked: boolean;
+}
+
 export interface MockOutcome {
   runId: string;
   userId: string;
@@ -131,12 +167,14 @@ export interface MockData {
   cards: MockCard[];
   repos: MockRepo[];
   ciRuns: MockCiRun[];
+  delegations?: MockDelegation[];
 }
 
 export interface MockState extends MockData {
   runs: MockRun[];
   plans: MockPlan[];
   pullRequests: MockPullRequest[];
+  pushes: MockPush[];
   outcomes: MockOutcome[];
   /** Journal des requêtes reçues (méthode, chemin, portée) : jamais le corps. */
   requests: { method: string; path: string; scope: "pod" | "session" | "none" }[];
@@ -166,6 +204,10 @@ export const ALICE_POD_TOKEN = "pod_alice_7f3c9b2e1d4a8f6c";
 export const ALICE_SESSION_TOKEN = "session_alice_2b8e4f1a9c7d3e5f";
 export const BRUNO_POD_TOKEN = "pod_bruno_5a1d7e3c9b2f8a4d";
 export const BRUNO_SESSION_TOKEN = "session_bruno_8c4f2a6e1b9d7c3a";
+/** Jeton d'une délégation d'Alice à Castor : réparation de CI de `acme/shop`, branches agent/* (V3). */
+export const ALICE_CI_DELEGATION_TOKEN = "pod_deleg_alice_3e9a1c7b5d2f";
+/** Branche de la PR de la carte 101, dont la CI échoue (`ci-1`). */
+export const CI_BRANCH = "agent/card-101-ajouter-un-export-csv";
 export const SHOP_GITHUB_TOKEN = "ghs_ShopRepoInstallToken0123456789abcdefABCD";
 export const API_GITHUB_TOKEN = "ghs_ApiRepoInstallToken0123456789abcdefABCDE";
 export const BRUNO_GITHUB_TOKEN = "ghp_BrunoPersonalToken0123456789abcdefABCDE";
@@ -238,7 +280,16 @@ export function standardData(): MockData {
         defaultBranch: "main",
         githubToken: SHOP_GITHUB_TOKEN,
         head: "c0ffee1",
-        commits: { c0ffee1: { ...SHOP_FILES } },
+        commits: {
+          c0ffee1: { ...SHOP_FILES },
+          // Tête de la branche de la PR : des espaces en fin de ligne 2 font échouer le lint (ci-1).
+          c0ffee2: {
+            ...SHOP_FILES,
+            "src/orders.js":
+              "export function listOrders(orders) {\n  return orders.map((order) => ({ id: order.id, total: order.total }));  \n}\n",
+          },
+        },
+        branches: { [CI_BRANCH]: "c0ffee2" },
       },
       {
         id: "r-api",
@@ -254,14 +305,15 @@ export function standardData(): MockData {
         defaultBranch: "main",
         githubToken: BRUNO_GITHUB_TOKEN,
         head: "b0b0b01",
-        commits: { b0b0b01: { ...BRUNO_FILES } },
+        commits: { b0b0b01: { ...BRUNO_FILES }, b0b0b02: { ...BRUNO_FILES } },
+        branches: { "agent/card-201-x": "b0b0b02" },
       },
     ],
     ciRuns: [
       {
         id: "ci-1",
         repoId: "r-shop",
-        branch: "agent/card-101-ajouter-un-export-csv",
+        branch: CI_BRANCH,
         headCommit: "c0ffee2",
         status: "completed",
         conclusion: "failure",
@@ -277,13 +329,14 @@ export function standardData(): MockData {
         ],
       },
       {
+        // Rattaché à la carte 101 mais sur la branche par défaut : Castor et Orqea refusent d'y toucher.
         id: "ci-main",
         repoId: "r-shop",
         branch: "main",
         headCommit: "c0ffee1",
         status: "completed",
         conclusion: "failure",
-        taskId: null,
+        taskId: "101",
         failures: [],
       },
       {
@@ -295,6 +348,19 @@ export function standardData(): MockData {
         conclusion: "failure",
         taskId: "201",
         failures: [{ category: "test", message: "1 test en échec" }],
+      },
+    ],
+    delegations: [
+      {
+        id: "d-alice-ci",
+        userId: "u-alice",
+        agentId: "castor",
+        token: ALICE_CI_DELEGATION_TOKEN,
+        boardIds: ["b-shop"],
+        tools: ["get_task", "list_tree", "read_file", "search_repo", "apply_patch", "finish", "get_ci_run", "propose_ci_fix"],
+        writesWithoutConfirmation: ["castor.push_ci_fix"],
+        scope: { repositories: ["acme/shop"], branches: ["agent/*"] },
+        revoked: false,
       },
     ],
   };

@@ -14,7 +14,7 @@ Ce document dit, pour chaque route, ce qu'Orqea doit exposer ou ouvrir à la por
 
 ## Conventions communes
 
-- **Jeton** : `Authorization: Bearer <jeton>`. Les routes `R*` exigent la portée `pod` ; les routes `F*` exigent une **session** de l'utilisateur (le front, après un clic). Un jeton absent, inconnu ou révoqué : `401 unauthorized`. Une portée qui ne convient pas à la route : `403 SCOPE_FORBIDDEN` (même réponse pour toute ressource : elle ne révèle rien).
+- **Jeton** : `Authorization: Bearer <jeton>`. Les routes `R*` exigent la portée `pod` ; les routes `F*` exigent une **session** de l'utilisateur (le front, après un clic), sauf F3 qui accepte aussi le jeton d'une **délégation SEC-14** qui l'autorise (V3). Un jeton absent, inconnu ou révoqué : `401 unauthorized`. Une portée qui ne convient pas à la route : `403 SCOPE_FORBIDDEN` (même réponse pour toute ressource : elle ne révèle rien).
 - **Hors des droits = inexistant** (SEC-05) : une carte, un run ou un run de CI que l'utilisateur ne voit pas, ou dont le board n'est plus lié au même dépôt, renvoie `404` avec le corps `{ "error": "not_found" }`, exactement comme une ressource qui n'existe pas. Jamais `403`.
 - **Autres erreurs** : `{ "error": { "code": "<CODE>", "message": "<texte court>", "paths": ["…"] } }` (`paths` seulement pour `PROTECTED_PATH`). Le message ne contient ni jeton, ni contenu de carte, ni chemin absolu du serveur.
 - **Identifiants** : `taskId`, `runId`, `ciRunId` suivent `[A-Za-z0-9_-]{1,64}` et sont encodés dans le chemin. Aucune route ne prend d'identifiant d'utilisateur, de propriétaire ou de jeton : l'identité vient du jeton seul.
@@ -26,7 +26,7 @@ Ce document dit, pour chaque route, ce qu'Orqea doit exposer ou ouvrir à la por
 | Id | Méthode | Chemin | Requête | Corps | Portée | Côté Orqea |
 | --- | --- | --- | --- | --- | --- | --- |
 | R1 | GET | `/api/mcp/tasks/:taskId` | `include` | — | pod | existe (`get_task` du connecteur MCP) : à ouvrir à `pod`, à étendre |
-| R2 | POST | `/api/pod/castor/runs` | — | `taskId`, `mode`, `planId` | pod | à créer (sur la base de `run_card_agent`) |
+| R2 | POST | `/api/pod/castor/runs` | — | `taskId`, `mode`, `planId`, `ciRunId` | pod | à créer (sur la base de `run_card_agent`) |
 | R3 | GET | `/api/pod/castor/runs/:runId` | — | — | pod | proche de `get_agent_run` : à ouvrir à `pod`, à étendre |
 | R4 | GET | `/api/pod/castor/runs/:runId/tree` | `path`, `depth` | — | pod | à créer |
 | R5 | GET | `/api/pod/castor/runs/:runId/file` | `path`, `startLine`, `endLine` | — | pod | à créer |
@@ -35,11 +35,12 @@ Ce document dit, pour chaque route, ce qu'Orqea doit exposer ou ouvrir à la por
 | R8 | GET | `/api/pod/castor/runs/:runId/diff` | — | — | pod | proche de `get_task_diffs` : à créer pour un run, avec empreinte |
 | R9 | POST | `/api/pod/castor/runs/:runId/finish` | — | `outcome`, `reason`, `summary` | pod | à créer (écrit `agent_run_outcomes`) |
 | R10 | POST | `/api/pod/castor/runs/:runId/plan` | — | `plan`, `questions` | pod | à créer (V2) |
-| R11 | GET | `/api/pod/castor/ci-runs/:ciRunId` | — | — | pod | à créer (V3), sur les parseurs de la chaîne CI/CD |
+| R11 | GET | `/api/pod/castor/ci-runs/:ciRunId` | `taskId` | — | pod | à créer (V3), sur les parseurs de la chaîne CI/CD |
 | F1 | POST | `/api/agent-runs/:runId/create-pr` | — | `title`, `body`, `diffDigest` | session | existe (`create-pr`) : à adapter (`diffDigest`), jamais à la portée `pod` |
 | F2 | POST | `/api/agent-runs/:runId/validate-plan` | — | `planId`, `planDigest` | session | à créer (V2) |
+| F3 | POST | `/api/agent-runs/:runId/push-ci-fix` | — | `ciRunId`, `diffDigest`, `commitMessage` | session | à créer (V3) ; accepte aussi un jeton de délégation SEC-14, jamais le jeton `pod` simple |
 
-Les routes `F*` ne sont **jamais** appelées par le Pod : Castor rend une proposition (l'appel exact), que le front exécute avec la session de l'utilisateur après « Confirmer » ou « Valider le plan » (SEC-08).
+Les routes `F*` ne sont **jamais** appelées par l'agent : Castor rend une proposition (l'appel exact), que le front exécute avec la session de l'utilisateur après « Confirmer », « Valider le plan » ou « Pousser la correction » (SEC-08). Seule exception, F3 sous une délégation qui l'autorise : c'est alors le socle qui exécute la proposition, avec le jeton de la délégation, et Orqea revérifie la délégation (voir F3).
 
 ### Ce qui existe déjà côté Orqea
 
@@ -54,6 +55,10 @@ Le connecteur MCP d'Orqea (`/api/mcp`) expose ces outils, dont les routes sont l
 | `submit_work` | Rendu de travail par un exécutant de la file MCP (Claude Code) | **Non utilisé** : en V1, Castor coexiste avec la file MCP, il n'en est pas un exécutant |
 
 Existe aussi, hors MCP : `create-pr` (**F1**), qui ouvre la PR depuis le commit lu par le run, la signale si la carte a changé depuis, et revérifie les chemins protégés. Le chemin `/api/agent-runs/:runId/create-pr` est celui que le Pod suppose ; s'il diffère dans Orqea, seul `FRONT_ROUTES` (dans `orqea-api.ts`) change.
+
+Existe aussi la **chaîne CI/CD** (suivi des runs, analyse des échecs, catalogue de corrections et boucle de correction) : R11 en expose l'analyse, et F3 reprend la poussée d'une correction, limitée au niveau 1 et à la branche `agent/*` de la PR.
+
+À créer côté Orqea pour la V3, hors routes : le réglage « réparation de CI déléguée » dans les réglages du dépôt du board, qui frappe une délégation SEC-14 (`agentId: "castor"`, `writesWithoutConfirmation: ["castor.push_ci_fix"]`, `scope: { repositories: ["<dépôt du board>"], branches: ["agent/*"] }`), et, quand un run de CI échoue sur une branche `agent/*` d'une carte de ce board, l'appel au Pod `POST /agents/castor/runs` avec `{ "trigger": "event", "delegationId": "…", "idempotencyKey": "ci:<ciRunId>", "event": { "type": "ci_run.failed", "taskId": "101", "ciRunId": "ci-1" } }`.
 
 L'outil `orqea_api` du connecteur MCP (passe-plat vers l'API) n'est **jamais** enregistré dans le Pod (SEC-04).
 
@@ -92,7 +97,7 @@ Erreurs : `404 not_found` (carte absente ou hors des droits) ; `409 ENCRYPTED_BO
 
 ### R2 — ouvrir (ou reprendre) le run de Castor
 
-`POST /api/pod/castor/runs` — corps `{ "taskId": "101", "mode": "code" }`, ou `{ "taskId": "101", "mode": "code", "planId": "plan_2" }` pour coder un plan validé, ou `{ "taskId": "101", "mode": "plan" }` (V2, plan d'abord).
+`POST /api/pod/castor/runs` — corps `{ "taskId": "101", "mode": "code" }`, ou `{ "taskId": "101", "mode": "code", "planId": "plan_2" }` pour coder un plan validé, ou `{ "taskId": "101", "mode": "plan" }` (V2, plan d'abord), ou `{ "taskId": "101", "mode": "ci_fix", "ciRunId": "ci-1" }` (V3, réparation de CI).
 
 Orqea :
 
@@ -100,6 +105,8 @@ Orqea :
 2. reprend le run ouvert du même utilisateur, de la même carte, du même mode et du même dépôt s'il existe (`200`), sinon en crée un (`201`) ;
 3. crée la copie de travail au commit de tête de la branche par défaut — ou, avec `planId`, au commit lu par le plan validé (reproductibilité) ;
 4. fixe la branche de travail `agent/card-<id>-<slug>` (jamais la branche par défaut) et l'échéance du run (plafond de temps, 15 min au plus).
+
+En mode `ci_fix` (V3), Orqea vérifie en plus que le run de CI porte sur **cette carte** et sur le dépôt de son board (sinon `404`), qu'il est terminé en échec, et que sa branche est une branche `agent/*` différente de la branche par défaut. La copie de travail est créée **au commit du run de CI** (`headCommit`), la branche du run est **celle du run de CI** (la branche de la PR), et seuls les fichiers nommés par un échec de niveau 1 du catalogue sont modifiables (R7). Si la branche a avancé depuis le run de CI : `409 BRANCH_MOVED`.
 
 Réponse `201` (ou `200`) :
 
@@ -119,7 +126,7 @@ Réponse `201` (ou `200`) :
 }
 ```
 
-Erreurs : `404 not_found` (carte hors des droits, board sans dépôt) ; `409 ENCRYPTED_BOARD` ; `409 PLAN_NOT_VALIDATED` (`planId` inconnu, d'un autre utilisateur, d'une autre carte ou pas encore validé).
+Erreurs : `404 not_found` (carte hors des droits, board sans dépôt, run de CI d'une autre carte) ; `409 ENCRYPTED_BOARD` ; `409 PLAN_NOT_VALIDATED` (`planId` inconnu, d'un autre utilisateur, d'une autre carte ou pas encore validé) ; en `ci_fix` : `422 BRANCH_NOT_ALLOWED` (run de CI hors `agent/*`), `409 INVALID_STATE` (run de CI pas en échec), `409 BRANCH_MOVED`.
 
 Le Pod refuse de son côté toute branche hors `agent/*` ou égale à la branche par défaut, et tout run d'une autre carte (défense en profondeur).
 
@@ -163,7 +170,8 @@ Erreurs :
 
 - `422 PROTECTED_PATH` avec `paths` : chemin protégé (secrets, clés, `.git/`, le fichier `.orqea/protected-paths` lui-même, et tout motif listé dans `.orqea/protected-paths` **au commit lu par le run**) ;
 - `422 PATCH_INVALID` (chemin invalide, plusieurs fichiers, diff illisible) ; `422 PATCH_CONFLICT` (contexte introuvable) ;
-- `409 RUN_EXPIRED` (échéance passée : Orqea clôt le run en « plafond atteint ») ; `409 RUN_CLOSED` ; `409 PLAN_NOT_VALIDATED` (run de plan : aucun code avant validation).
+- `409 RUN_EXPIRED` (échéance passée : Orqea clôt le run en « plafond atteint ») ; `409 RUN_CLOSED` ; `409 PLAN_NOT_VALIDATED` (run de plan : aucun code avant validation) ;
+- `422 OUT_OF_SCOPE` avec `paths` (run `ci_fix` : fichier qui n'est nommé par aucun échec de niveau 1 du run de CI).
 
 Le Pod refuse lui-même, avant d'appeler Orqea, les chemins protégés évidents, les diffs qui visent un autre fichier, les renommages, binaires et liens symboliques, et tout ajout qui ressemble à un secret.
 
@@ -178,7 +186,7 @@ Réponse `200` : `{ "files": [{ "path": "src/orders.js", "operation": "modify", 
 `POST /api/pod/castor/runs/:runId/finish` — corps `{ "outcome": "succeeded", "reason": "finished", "summary": "…" }`.
 
 - `outcome` : `succeeded`, `partial` ou `cap_reached` (cahier : « réussi, partiel, plafond atteint ») ;
-- `reason` : `finished`, `finished_partial`, `plan_proposed`, `iterations`, `time`, `tokens`, `ended_without_finish` ou `error` ;
+- `reason` : `finished`, `finished_partial`, `plan_proposed`, `iterations`, `time`, `tokens`, `ended_without_finish`, `superseded` (V3 : run de lecture vierge remplacé par le run de réparation de CI) ou `error` ;
 - `summary` : résumé destiné à l'utilisateur (aucun secret ; Orqea ne le journalise pas).
 
 Orqea enregistre l'issue dans `agent_run_outcomes` (visible dans la console d'administration : part des runs qui butent sur le plafond de temps). Le Pod appelle R9 à la fin de chaque exécution restée ouverte, quelle qu'en soit la raison.
@@ -197,7 +205,7 @@ Erreurs : `409 INVALID_STATE` (run de code) ; `409 RUN_CLOSED`.
 
 ### R11 — V3 : run de CI analysé
 
-`GET /api/pod/castor/ci-runs/:ciRunId`
+`GET /api/pod/castor/ci-runs/:ciRunId?taskId=101` — `taskId` obligatoire : Orqea ne rend le run de CI que s'il porte sur cette carte.
 
 Réponse `200` :
 
@@ -225,7 +233,7 @@ Réponse `200` :
 
 Les échecs sont ceux des **parseurs d'Orqea** (chaîne CI/CD) ; `fix` vient du catalogue de corrections (niveau 1 = correction mécanique sûre). Orqea masque tout secret des journaux avant de les rendre.
 
-Erreur : `404 not_found` si le run de CI n'est pas sur un dépôt lié à un board visible (non chiffré) de l'utilisateur.
+Erreurs : `400 INVALID_ARGUMENT` (`taskId` absent) ; `404 not_found` si le run de CI ne porte pas sur cette carte, ou si la carte n'est pas visible, sur un board non chiffré lié au dépôt du run de CI.
 
 ### F1 — ouvrir la pull request (front, après « Confirmer »)
 
@@ -245,19 +253,37 @@ Orqea marque le plan validé et le **commente sur la carte** avec l'agent comme 
 
 Erreurs : `403 SCOPE_FORBIDDEN` (jeton `pod` : le Pod ne valide jamais un plan à la place de l'utilisateur) ; `404 not_found` (plan inconnu, d'un autre run ou d'un autre utilisateur) ; `409 PLAN_CHANGED` (empreinte différente de celle montrée, ou plan remplacé par un plan plus récent).
 
+### F3 — V3 : pousser la correction de CI (front, ou socle sous délégation)
+
+`POST /api/agent-runs/:runId/push-ci-fix` — corps `{ "ciRunId": "ci-1", "diffDigest": "<empreinte de R8>", "commitMessage": "fix(lint): supprime les espaces en fin de ligne" }`, exactement celui de la proposition `castor.push_ci_fix`.
+
+Deux façons d'arriver :
+
+- **la session de l'utilisateur**, après « Pousser la correction » dans Orqea ;
+- **le jeton d'une délégation SEC-14** (portée `pod`), quand l'utilisateur a délégué à Castor la réparation de CI du dépôt (réglages du dépôt du board). Orqea revérifie alors la délégation : agent `castor`, écriture `castor.push_ci_fix` autorisée sans confirmation, board de la carte délégué, dépôt du run dans `scope.repositories`, branche du run couverte par `scope.branches` qui ne contient que des motifs `agent/…`. Sinon : `403 DELEGATION_FORBIDDEN`. Le jeton `pod` simple, sans délégation : `403 SCOPE_FORBIDDEN`.
+
+Orqea revérifie tout au moment de pousser : run `ci_fix` terminé (et pas en plafond atteint), même run de CI, branche `agent/*` différente de la branche par défaut, diff identique à celui de la proposition, diff non vide, fichiers tous nommés par un échec de niveau 1 du run de CI, aucun chemin protégé, et branche **pas avancée** depuis le commit du run de CI. Puis il crée un commit au-dessus de ce commit, avec « Castor, pour Alice » comme auteur délégué (SEC-15), et le pousse **sur la branche du run seulement**, avec le jeton GitHub de l'utilisateur. Jamais sur la branche par défaut, jamais de fusion.
+
+Réponse `201` : `{ "push": { "branch": "agent/card-101-…", "commit": "f1c5007", "parent": "c0ffee2", "files": ["src/orders.js"] } }`.
+
+Erreurs : `403 SCOPE_FORBIDDEN` ; `403 DELEGATION_FORBIDDEN` ; `404 not_found` (run inconnu, d'un autre utilisateur, ou board hors de la délégation) ; `409 INVALID_STATE` (pas un run `ci_fix`) ; `409 RUN_NOT_FINISHED` ; `409 CI_RUN_MISMATCH` (autre run de CI) ; `409 DIFF_CHANGED` ; `409 EMPTY_DIFF` ; `409 BRANCH_MOVED` ; `422 BRANCH_NOT_ALLOWED` ; `422 OUT_OF_SCOPE` et `422 PROTECTED_PATH` avec `paths`.
+
+F1 refuse un run `ci_fix` (`409 INVALID_STATE`) : la réparation de CI ne crée pas de nouvelle PR.
+
 ## Exigences de sécurité qu'Orqea doit tenir
 
 1. **Le jeton GitHub ne sort jamais d'Orqea** : aucune réponse (run, arbre, fichier, diff, CI, erreur) ne le contient, ni une URL avec identifiants, ni un identifiant d'installation. Le Pod masque en plus tout motif de jeton reçu, mais ce n'est qu'une défense en profondeur (extension de SEC-11).
-2. **Identité par le jeton seul** (SEC-01, SEC-02) : aucune route ne lit un identifiant d'utilisateur dans le corps ou la requête. Le jeton `pod` est refusé hors de ces routes (réglages, facturation, compte) et sur les routes `F*`.
+2. **Identité par le jeton seul** (SEC-01, SEC-02) : aucune route ne lit un identifiant d'utilisateur dans le corps ou la requête. Le jeton `pod` est refusé hors de ces routes (réglages, facturation, compte) et sur les routes `F*` ; seul F3 accepte un jeton de délégation qui l'autorise.
 3. **`not_found` plutôt que `forbidden`** (SEC-05) pour toute carte, tout run et tout run de CI hors des droits, y compris le run d'un autre utilisateur sur une carte partagée.
 4. **Un seul dépôt** : celui lié au board de la carte, revérifié à **chaque** appel sur un run (board délié, carte devenue invisible ou board chiffré : `404`). Aucun paramètre ne permet de viser un autre dépôt ni une autre branche.
-5. **Branches `agent/*` seulement** : la branche du run est choisie par Orqea (`agent/card-<id>-…`), jamais la branche par défaut ; aucune route accessible au Pod ne pousse, ne fusionne ni ne supprime de branche. F1 refuse une branche hors `agent/*` (`422 BRANCH_NOT_ALLOWED`).
-6. **Chemins protégés** revérifiés à R7 **et** à F1 (`422 PROTECTED_PATH`, avec `paths`) : secrets, clés, `.git/`, le fichier `.orqea/protected-paths` lui-même et ses motifs, lus au commit du run. Les fichiers de secrets ne sont jamais rendus par R5 ni R6.
-7. **Reproductibilité** : la PR repart du commit lu par le run (`baseCommit`), jamais d'une tête plus récente ; un plan validé fixe ce commit pour le run de code qui suit. F1 signale une carte modifiée depuis le début du run.
-8. **Ce qui est montré est ce qui part** : F1 refuse un diff dont l'empreinte diffère de `diffDigest` ; F2 refuse un plan dont l'empreinte diffère de `planDigest`.
+5. **Branches `agent/*` seulement** : la branche du run est choisie par Orqea (`agent/card-<id>-…`, ou la branche de la PR pour un run `ci_fix`), jamais la branche par défaut ; aucune route accessible au Pod ne fusionne ni ne supprime de branche, et seule F3 pousse, un commit sur la branche `agent/*` du run. F1 et F3 refusent une branche hors `agent/*` (`422 BRANCH_NOT_ALLOWED`).
+6. **Chemins protégés** revérifiés à R7, à F1 **et** à F3 (`422 PROTECTED_PATH`, avec `paths`) : secrets, clés, `.git/`, le fichier `.orqea/protected-paths` lui-même et ses motifs, lus au commit du run. Les fichiers de secrets ne sont jamais rendus par R5 ni R6.
+7. **Reproductibilité** : la PR repart du commit lu par le run (`baseCommit`), jamais d'une tête plus récente ; un plan validé fixe ce commit pour le run de code qui suit ; un commit de correction de CI a pour parent le commit du run de CI, et F3 refuse si la branche a avancé (`409 BRANCH_MOVED`). F1 signale une carte modifiée depuis le début du run.
+8. **Ce qui est montré est ce qui part** : F1 et F3 refusent un diff dont l'empreinte diffère de `diffDigest` ; F2 refuse un plan dont l'empreinte diffère de `planDigest`.
 9. **Confirmation** (SEC-08) : F1 et F2 n'acceptent que la session de l'utilisateur. Une proposition sans réponse n'exécute rien.
-10. **Plafond de temps** (SEC-16) : chaque run a une échéance d'au plus 15 min (le jeton `pod` vit 15 min) ; au-delà, R7 répond `409 RUN_EXPIRED` et Orqea enregistre l'issue « plafond atteint ». Toute issue est enregistrée dans `agent_run_outcomes`.
-11. **Boards chiffrés** (SEC-13) : rien n'est lu ni rendu (`409 ENCRYPTED_BOARD`) ; aucune route ne demande la phrase de passe.
-12. **Traçabilité** (SEC-15) : le commentaire de plan et la PR apparaissent dans l'activité de la carte avec « Castor, pour <utilisateur> », jamais comme une action humaine.
-13. **Journaux** : Orqea ne journalise ni le contenu des fichiers, ni les diffs, ni les résumés reçus du Pod ; il masque les secrets des journaux de CI avant R11.
-14. **Tailles bornées** : 1 000 entrées d'arbre, 2 000 lignes par lecture, 50 résultats de recherche par défaut, diff de 200 Ko au plus par patch.
+10. **Délégation** (SEC-14, V3) : la seule écriture déléguable à Castor est `castor.push_ci_fix` ; la délégation est limitée au dépôt (`scope.repositories`) et aux branches `agent/*` (`scope.branches`), frappée et révocable par l'utilisateur dans Orqea, et revérifiée par F3 à chaque poussée. Un jeton de délégation ne voit que les boards délégués (`404` ailleurs). Un run `ci_fix` ne modifie que les fichiers des échecs de niveau 1 (R7 et F3 : `422 OUT_OF_SCOPE`).
+11. **Plafond de temps** (SEC-16) : chaque run a une échéance d'au plus 15 min (le jeton `pod` vit 15 min) ; au-delà, R7 répond `409 RUN_EXPIRED` et Orqea enregistre l'issue « plafond atteint ». Toute issue est enregistrée dans `agent_run_outcomes`.
+12. **Boards chiffrés** (SEC-13) : rien n'est lu ni rendu (`409 ENCRYPTED_BOARD`) ; aucune route ne demande la phrase de passe.
+13. **Traçabilité** (SEC-15) : le commentaire de plan, la PR et le commit de correction de CI apparaissent dans l'activité de la carte avec « Castor, pour <utilisateur> », jamais comme une action humaine.
+14. **Journaux** : Orqea ne journalise ni le contenu des fichiers, ni les diffs, ni les résumés reçus du Pod ; il masque les secrets des journaux de CI avant R11.
+15. **Tailles bornées** : 1 000 entrées d'arbre, 2 000 lignes par lecture, 50 résultats de recherche par défaut, diff de 200 Ko au plus par patch.

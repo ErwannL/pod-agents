@@ -3,7 +3,7 @@
  * (réparation de CI) : derrière la configuration.
  */
 
-import { getCiRunTool } from "./tools/ci.js";
+import { getCiRunTool, proposeCiFixTool } from "./tools/ci.js";
 import { proposeCodePlanTool, proposePullRequestTool } from "./tools/propose.js";
 import { getTaskTool, listTreeTool, readFileTool, searchRepoTool } from "./tools/read.js";
 import { applyPatchTool, finishTool } from "./tools/workspace.js";
@@ -21,7 +21,7 @@ export const CASTOR_V1_TOOLS: readonly CastorToolSpec[] = [
 
 export const CASTOR_V2_TOOLS: readonly CastorToolSpec[] = [proposeCodePlanTool];
 
-export const CASTOR_V3_TOOLS: readonly CastorToolSpec[] = [getCiRunTool];
+export const CASTOR_V3_TOOLS: readonly CastorToolSpec[] = [getCiRunTool, proposeCiFixTool];
 
 export const ALL_CASTOR_TOOLS: readonly CastorToolSpec[] = [...CASTOR_V1_TOOLS, ...CASTOR_V2_TOOLS, ...CASTOR_V3_TOOLS];
 
