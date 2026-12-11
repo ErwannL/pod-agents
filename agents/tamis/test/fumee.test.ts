@@ -3,13 +3,12 @@
  * socle, chargé par `agents/index.ts`) et tel que la fabrique d'agent différé
  * l'instanciera depuis les services du socle, trie une carte de bout en bout.
  */
-import { createLinkPolicy, createMemoryLogger, isAgentDefinition, loadAgentsFromDirectory } from "@pod/core";
+import { allToolsOf, createLinkPolicy, createMemoryLogger, isAgentDefinition, loadAgentsFromDirectory } from "@pod/core";
 import { AGENTS_DIR, loadAllAgents } from "@pod/agents";
 import { createDefaultRegistry } from "@pod/tools";
 import { describe, expect, it } from "vitest";
 import agentTamis, { OUTILS_DELEGUES_TAMIS, OUTILS_TAMIS } from "../agent.ts";
 import { CONFIG_TAMIS } from "../src/config.ts";
-import { creerRegistreTamis } from "../src/registre.ts";
 import type { AgentRuntime } from "../src/socle.ts";
 import { creerTamisDepuisRuntime, lirePromptTamis, stockagePourEnvironnement } from "../src/tamis.ts";
 import { trieur } from "./aides.ts";
@@ -45,12 +44,14 @@ describe("catalogue des agents", () => {
     expect(Object.isFrozen(agentTamis)).toBe(true);
   });
 
-  it("la passerelle accepte ses outils (registre par défaut) ; apply_triage reste au registre de Tamis", () => {
-    expect(() => createDefaultRegistry().assertKnown(agentTamis.id, agentTamis.tools)).not.toThrow();
-    expect(createDefaultRegistry().has("apply_triage")).toBe(false);
-    const registre = creerRegistreTamis();
-    expect(() => registre.assertKnown("tamis", [...OUTILS_TAMIS, ...OUTILS_DELEGUES_TAMIS])).not.toThrow();
-    expect(registre.get("apply_triage")?.level).toBe("delegated");
+  it("la passerelle accepte ses outils (registre par défaut, apply_triage compris, niveau delegated)", () => {
+    const registre = createDefaultRegistry();
+    expect(() => registre.assertKnown(agentTamis.id, allToolsOf(agentTamis))).not.toThrow();
+    expect(agentTamis.tools).toEqual(expect.arrayContaining([...OUTILS_DELEGUES_TAMIS]));
+    for (const nom of OUTILS_DELEGUES_TAMIS) expect(registre.get(nom)?.level).toBe("delegated");
+    for (const nom of OUTILS_TAMIS.filter((n) => !OUTILS_DELEGUES_TAMIS.some((d) => d === n))) {
+      expect(registre.get(nom)?.level, nom).toBe("propose");
+    }
   });
 });
 

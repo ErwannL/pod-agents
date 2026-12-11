@@ -32,7 +32,8 @@ export * as tamis from "./tamis/index.ts";
 export function createDefaultRegistry(): ToolRegistry {
   const registry = new ToolRegistry();
   for (const tool of READ_TOOLS) registry.register(tool);
-  // Tamis : propose_triage, propose_merge, propose_move_board (apply_triage : voir tamis/ecriture.ts).
+  // Tamis : propose_triage, apply_triage (delegated, joué sous délégation par le banc), propose_merge,
+  // propose_move_board.
   enregistrerOutilsTamis(registry);
   return registry;
 }

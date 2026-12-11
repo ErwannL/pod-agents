@@ -7,7 +7,6 @@ export * from "./declencheurs.ts";
 export * from "./delegation.ts";
 export * from "./message.ts";
 export * from "./pipeline.ts";
-export * from "./registre.ts";
 export * from "./resume.ts";
 export * from "./routes.ts";
 export * from "./runs.ts";

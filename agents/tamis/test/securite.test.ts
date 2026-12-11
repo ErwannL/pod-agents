@@ -9,10 +9,9 @@
 import { inspect } from "node:util";
 import { defineAgent, FORBIDDEN_TOOL_NAMES } from "@pod/core";
 import { createUserContext } from "@pod/core/gateway";
-import { assertSafeSchema, jsonSchemaOf } from "@pod/tools";
 import { describe, expect, it } from "vitest";
+import { assertSafeSchema, createDefaultRegistry, jsonSchemaOf } from "@pod/tools";
 import agentTamis, { OUTILS_DELEGUES_TAMIS, OUTILS_TAMIS } from "../agent.ts";
-import { creerRegistreTamis } from "../src/registre.ts";
 import { nouvelleCarte, trieur } from "./aides.ts";
 import { creerEnvironnement, type Environnement } from "./simulation/environnement.ts";
 import { modeleEnPanne } from "./simulation/modeles-factices.ts";
@@ -58,16 +57,17 @@ describe("schémas des outils", () => {
     expect(new Set(vus.map((t) => t.name))).toEqual(
       new Set(["propose_triage", "apply_triage", "propose_merge", "propose_move_board"]),
     );
-    // Schémas statiques du registre (ceux du catalogue), en plus des schémas du run.
-    const registre = creerRegistreTamis();
-    const statiques = [...OUTILS_TAMIS, ...OUTILS_DELEGUES_TAMIS].map((nom) => {
+    // Schémas statiques du registre par défaut (ceux du catalogue), en plus des schémas du run.
+    const registre = createDefaultRegistry();
+    expect(OUTILS_TAMIS).toEqual(expect.arrayContaining([...OUTILS_DELEGUES_TAMIS]));
+    const statiques = OUTILS_TAMIS.map((nom) => {
       const outil = registre.get(nom);
-      if (!outil) throw new Error(`Outil ${nom} absent du registre de Tamis`);
+      if (!outil) throw new Error(`Outil ${nom} absent du registre par défaut`);
       expect(() => assertSafeSchema(outil), nom).not.toThrow();
       return { name: nom, inputSchema: jsonSchemaOf(outil) };
     });
     const tous = [...vus, ...statiques];
-    expect(new Set(tous.map((t) => t.name)).size).toBe(OUTILS_TAMIS.length + OUTILS_DELEGUES_TAMIS.length);
+    expect(new Set(tous.map((t) => t.name)).size).toBe(OUTILS_TAMIS.length);
     for (const outil of tous) {
       const cles = clesDeProprietes(outil.inputSchema);
       expect(cles.length, outil.name).toBeGreaterThan(0);
@@ -87,8 +87,8 @@ describe("schémas des outils", () => {
 describe("orqea_api n'est jamais enregistré (SEC-04)", () => {
   it("ni dans la déclaration de Tamis, ni proposé au modèle, même si la délégation le liste", async () => {
     expect(FORBIDDEN_TOOL_NAMES.has("orqea_api")).toBe(true);
-    expect(creerRegistreTamis().has("orqea_api")).toBe(false);
-    expect([...OUTILS_TAMIS, ...OUTILS_DELEGUES_TAMIS]).not.toContain("orqea_api");
+    expect(createDefaultRegistry().has("orqea_api")).toBe(false);
+    expect(OUTILS_TAMIS).not.toContain("orqea_api");
     expect(agentTamis.tools).not.toContain("orqea_api");
     const modele = trieur();
     const env = creerEnvironnement({ modele });

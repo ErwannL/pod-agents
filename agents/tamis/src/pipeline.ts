@@ -10,7 +10,7 @@
  * journaux par le logger (`Logger`, champs de la liste blanche seulement).
  */
 import { createLinkPolicy, type LinkPolicy, type LogFields, type Logger, type OrqeaClient, type ResolvedModel, type UserContext } from "@pod/core";
-import { tamis, type ToolRegistry } from "@pod/tools";
+import { createDefaultRegistry, tamis, type ToolRegistry } from "@pod/tools";
 import type { FinBoucle } from "./boucle.ts";
 import { executerBoucle } from "./boucle.ts";
 import type { ConfigTamis } from "./config.ts";
@@ -19,7 +19,6 @@ import type { MotifIgnore } from "./declencheurs.ts";
 import { cleIdempotence } from "./declencheurs.ts";
 import { AGENT_ID, etatAJour, etatEssai, type PolitiqueTamis } from "./delegation.ts";
 import { construirePremierMessage } from "./message.ts";
-import { creerRegistreTamis } from "./registre.ts";
 import type { AiQuota, Clock, EvenementCarte, Notifier } from "./socle.ts";
 import type { EtatDelegation, MotifAttente, StockageTamis } from "./stockage.ts";
 
@@ -35,7 +34,7 @@ export interface DependancesTamis {
   readonly systemPrompt: string;
   readonly config?: Partial<ConfigTamis>;
   readonly nouvelId?: (prefixe: string) => string;
-  /** Registre d'outils ; par défaut celui de Tamis (`creerRegistreTamis`). */
+  /** Registre d'outils ; par défaut le registre du socle (`createDefaultRegistry`, qui contient les outils de Tamis). */
   readonly registre?: ToolRegistry;
   /** Politique de liens du socle (les outils de Tamis n'en produisent pas). */
   readonly links?: LinkPolicy;
@@ -54,7 +53,7 @@ export function completerDependances(deps: DependancesTamis): ContexteTamis {
     ...deps,
     config: { ...CONFIG_TAMIS, ...deps.config },
     nouvelId: deps.nouvelId ?? ((prefixe) => `${prefixe}_${crypto.randomUUID()}`),
-    registre: deps.registre ?? creerRegistreTamis(),
+    registre: deps.registre ?? createDefaultRegistry(),
     links: deps.links ?? createLinkPolicy({ publicOrigin: "https://orqea.dev" }),
   };
 }

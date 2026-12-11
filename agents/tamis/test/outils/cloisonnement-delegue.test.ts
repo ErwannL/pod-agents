@@ -1,12 +1,15 @@
 /**
- * Cloisonnement de `apply_triage`, seul outil `delegated` du Pod.
+ * Cloisonnement de `apply_triage`, seul outil `delegated` du Pod : ce que le banc commun
+ * ne voit pas.
  *
- * La suite de cloisonnement du socle (`evals/isolation`) appelle chaque outil du
- * registre par défaut en `chat`, où un outil `delegated` est toujours refusé : elle ne
- * peut pas sonder `apply_triage` (voir DECISIONS.md, « Rebranchement sur le socle »).
- * Ces tests rejouent ses sondes sous une vraie délégation, par le registre de Tamis :
- * A (Paul) ne touche jamais une ressource de B (Léa), ni un board chiffré, ni ne
- * l'emporte hors d'une délégation qui nomme l'écriture.
+ * Le banc du socle (`evals/isolation/delegated.ts`) joue `apply_triage` sous une
+ * délégation générique (agent « isolation »), hors d'un tri de Tamis : refus en `chat`,
+ * délégation d'un autre utilisateur, board hors délégation, délégation révoquée, carte de
+ * B ou d'un board chiffré. Ces tests-ci rejouent les mêmes refus et ajoutent ceux qui
+ * n'existent qu'à l'intérieur d'un tri lié par le pipeline (`executerDansRun`), sous une
+ * vraie délégation de Tamis : gestes cochés, délégation d'un autre agent, exécution de A
+ * détournée par B, ids d'étiquettes, de priorité et de liste d'autres boards, routes
+ * `delegatedWrite` seules.
  */
 import { ORQEA_ROUTES } from "@pod/core";
 import type { tamis } from "@pod/tools";
@@ -142,13 +145,23 @@ describe("apply_triage : refus du handler", () => {
     const b = await banc({ allowedWrites: TOUS_LES_GESTES });
     // Carte de B : introuvable dès la relecture.
     expect(issue(await b.appeler("apply_triage", { ...tri, taskId: 2001 }, { lie: false }))).toBe("not_found");
-    // Sa propre carte : lisible, mais rien n'est fait hors d'un tri.
+    // Carte du board chiffré de A : introuvable.
+    expect(issue(await b.appeler("apply_triage", { ...tri, taskId: 3001 }, { lie: false }))).toBe("not_found");
+    // Carte de A, lisible, mais sur un board hors de la délégation (Compta) : introuvable aussi (SEC-14).
+    const restreinte = await banc({ allowedWrites: TOUS_LES_GESTES, delegation: { boardIds: [BOARDS.produit] } });
+    const carteCompta = restreinte.orqea.creerCarte({ listId: LISTES.comptaEntrees, titre: "Facture", source: "form" }).carte;
+    expect(issue(await restreinte.appeler("apply_triage", { ...tri, taskId: carteCompta.id }, { lie: false }))).toBe("not_found");
+    // Sa propre carte, dans un board délégué : carte et board contrôlés (`ok`), mais rien n'est fait hors d'un tri.
     const r = await b.appeler("apply_triage", { ...tri, taskId: b.carte.id }, { lie: false });
     expect(r.isError).toBe(true);
-    expect(r.outcome).toBe("not_found");
+    expect(r.outcome).toBe("ok");
+    expect(issue(r)).toBe("hors_tri");
     // Sans carte : refus de forme.
     expect((await b.appeler("apply_triage", tri, { lie: false })).outcome).toBe("invalid_input");
     expect(ecritures(b.orqea)).toEqual([]);
+    expect(ecritures(restreinte.orqea)).toEqual([]);
+    expect(b.suggestions).toEqual([]);
+    expect(b.carte.etiquetteIds).toEqual([]);
   });
 
   it("gestes hors délégation : jamais appliqués, redescendus en suggestion", async () => {

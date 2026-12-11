@@ -4,8 +4,8 @@
  *
  *   import { tamis } from "@pod/tools";
  *
- * `propose_triage`, `propose_merge` et `propose_move_board` sont dans le registre par
- * défaut ; `apply_triage` est enregistré par l'adaptateur de Tamis.
+ * Les quatre outils (`propose_triage`, `apply_triage`, `propose_merge`,
+ * `propose_move_board`) sont dans le registre par défaut (`createDefaultRegistry`).
  */
 export * from "./ecriture.ts";
 export * from "./lecture.ts";
