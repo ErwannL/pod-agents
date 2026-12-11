@@ -8,7 +8,10 @@
 // - méthode POST, PUT ou PATCH seulement : jamais DELETE (on propose d'archiver, pas de supprimer) ;
 // - chemin sous `/api/`, construit depuis un modèle d'opération (aucun chemin libre venu du modèle) ;
 // - corps validé par le schéma de l'opération, 20 Ko au plus ;
-// - durée de vie bornée (`expiresAt`) : une absence de réponse n'exécute rien.
+// - durée de vie bornée (`expiresAt`) : une absence de réponse n'exécute rien ;
+// - facultatifs : un aperçu (`preview` : diff, fichiers, texte, faits courts) et un avertissement
+//   (`warning`, ex. « Vérifiez le diff d'abord. »), affichés sur la carte de confirmation. Ils ne
+//   changent jamais l'appel : ce qui part reste `call`.
 //
 // Kéa V1 n'enregistre aucun outil `propose_*` ; ce paquet prépare Kéa V2, Maestro et Écho V2.
 
@@ -18,6 +21,8 @@ import { z } from "zod";
 export const PROPOSAL_VERSION = 1 as const;
 export const MAX_PROPOSAL_BODY_BYTES = 20_000;
 export const DEFAULT_PROPOSAL_TTL_MS = 15 * 60_000;
+/** Taille maximale de l'aperçu (diff compris), en octets. */
+export const MAX_PROPOSAL_PREVIEW_BYTES = 256_000;
 
 export type ProposalMethod = "POST" | "PUT" | "PATCH";
 
@@ -26,6 +31,26 @@ export interface ProposedCall {
   /** Chemin relatif à l'origine d'Orqea, ex. `/api/cards/42/move`. */
   path: string;
   body: Record<string, unknown> | null;
+}
+
+/** Fichier touché, montré dans l'aperçu. */
+export interface ProposalPreviewFile {
+  path: string;
+  operation: "create" | "modify" | "delete";
+  additions: number;
+  deletions: number;
+}
+
+/** Aperçu affiché avant « Confirmer » (facultatif) : il décrit ce qui part, il ne le change pas. */
+export interface ProposalPreview {
+  /** Diff unifié de ce qui partira (ex. Castor : la PR, le commit de correction). */
+  diff?: string;
+  /** Fichiers touchés. */
+  files?: ProposalPreviewFile[];
+  /** Texte montré tel quel, en Markdown (ex. un plan, la description d'une PR). */
+  text?: string;
+  /** Faits courts affichés à côté (dépôt, branche, commit…). */
+  facts?: Record<string, string | number>;
 }
 
 export interface Proposal {
@@ -41,9 +66,30 @@ export interface Proposal {
   call: ProposedCall;
   createdAt: string;
   expiresAt: string;
+  /** Aperçu facultatif (diff, fichiers, texte, faits). */
+  preview?: ProposalPreview;
+  /** Avertissement facultatif affiché sur la carte de confirmation (« Vérifiez le diff d'abord. »). */
+  warning?: string;
 }
 
 const PATH = /^\/api\/[A-Za-z0-9_\-/]+$/;
+
+export const proposalPreviewSchema = z.strictObject({
+  diff: z.string().max(MAX_PROPOSAL_PREVIEW_BYTES).optional(),
+  files: z
+    .array(
+      z.strictObject({
+        path: z.string().min(1).max(512),
+        operation: z.enum(["create", "modify", "delete"]),
+        additions: z.number().int().nonnegative(),
+        deletions: z.number().int().nonnegative(),
+      }),
+    )
+    .max(500)
+    .optional(),
+  text: z.string().max(20_000).optional(),
+  facts: z.record(z.string().regex(/^[a-z][A-Za-z0-9]{0,31}$/), z.union([z.string().max(300), z.number()])).optional(),
+});
 
 export const proposalSchema = z.strictObject({
   version: z.literal(PROPOSAL_VERSION),
@@ -63,6 +109,8 @@ export const proposalSchema = z.strictObject({
   }),
   createdAt: z.iso.datetime(),
   expiresAt: z.iso.datetime(),
+  preview: proposalPreviewSchema.optional(),
+  warning: z.string().min(1).max(300).optional(),
 });
 
 /** Valide une proposition reçue (front, tests). Lève si elle sort du format. */
@@ -70,6 +118,9 @@ export function parseProposal(value: unknown): Proposal {
   const p = proposalSchema.parse(value) as Proposal;
   if (Buffer.byteLength(JSON.stringify(p.call.body ?? null), "utf8") > MAX_PROPOSAL_BODY_BYTES) {
     throw new Error("Corps de proposition trop gros.");
+  }
+  if (p.preview !== undefined && Buffer.byteLength(JSON.stringify(p.preview), "utf8") > MAX_PROPOSAL_PREVIEW_BYTES) {
+    throw new Error("Aperçu de proposition trop gros.");
   }
   return p;
 }
@@ -101,6 +152,10 @@ export interface BuildProposalInput<P, B> {
   locale?: string;
   now?: Date;
   ttlMs?: number;
+  /** Aperçu facultatif affiché avant « Confirmer ». */
+  preview?: ProposalPreview;
+  /** Avertissement facultatif (300 caractères au plus). */
+  warning?: string;
 }
 
 const PARAM = /^[A-Za-z0-9_-]{1,64}$/;
@@ -127,6 +182,8 @@ export function buildProposal<P extends Record<string, string | number>, B exten
     call: { method: op.method, path, body: (body ?? null) as Record<string, unknown> | null },
     createdAt: now.toISOString(),
     expiresAt: new Date(now.getTime() + (input.ttlMs ?? DEFAULT_PROPOSAL_TTL_MS)).toISOString(),
+    ...(input.preview !== undefined ? { preview: input.preview } : {}),
+    ...(input.warning !== undefined ? { warning: input.warning } : {}),
   });
 }
 
