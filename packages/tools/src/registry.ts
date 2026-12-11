@@ -32,6 +32,8 @@ import {
   type ToolInvocation,
   type ToolOutcome,
   type ToolSpec,
+  type Delegation,
+  type Trigger,
   type UserContext,
 } from "@pod/core";
 import { parseProposal } from "@pod/proposals";
@@ -50,6 +52,12 @@ export interface ToolContext {
   readonly links: LinkPolicy;
   /** L'utilisateur pour qui l'outil agit : sert seulement à filtrer en défense (ex. le temps Chrono). */
   readonly user: { readonly id: string; readonly locale: string; readonly timeZone: string };
+  /** Agent qui appelle l'outil (une proposition `propose_*` porte cet id). */
+  readonly agentId: string;
+  /** Déclencheur de l'exécution : `chat`, `schedule` ou `event`. */
+  readonly trigger: Trigger;
+  /** Délégation de l'exécution différée (SEC-14), `null` en `chat`. Lecture seule. */
+  readonly delegation: Delegation | null;
   readonly now: Date;
   readonly signal: AbortSignal;
 }
@@ -250,6 +258,9 @@ async function executeTool(
     ...(tool.level === "delegated" ? { writer: deps.orqea.writer(env.ctx, signal) } : {}),
     links: deps.links,
     user: { id: env.ctx.user.id, locale: env.ctx.user.locale, timeZone: env.ctx.user.timeZone },
+    agentId: env.ctx.agentId,
+    trigger: env.ctx.trigger,
+    delegation: env.ctx.delegation,
     now: deps.now?.() ?? new Date(),
     signal,
   };

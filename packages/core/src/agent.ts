@@ -66,6 +66,10 @@ export interface AnswerToReview {
   /** Résultats d'outils de l'exécution, dans l'ordre, tels que vus par le modèle. */
   readonly toolResults: readonly { readonly name: string; readonly content: string; readonly isError: boolean }[];
   readonly locale: string;
+  /** Message de l'utilisateur (ou consigne du déclencheur) qui a lancé l'exécution. */
+  readonly input: string;
+  /** Origine publique d'Orqea (`https://orqea.dev`) : les liens légitimes commencent par elle. */
+  readonly publicOrigin: string;
 }
 
 /** Verdict de la relecture : des problèmes à journaliser et, au besoin, un avertissement à ajouter. */

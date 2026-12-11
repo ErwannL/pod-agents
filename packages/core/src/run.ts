@@ -261,7 +261,13 @@ export async function* runAgent(options: RunAgentOptions): AsyncGenerator<AgentE
 
   if (outcome === "completed" && agent.reviewAnswer) {
     try {
-      const review = await agent.reviewAnswer({ text: modelText, toolResults: reviewedResults, locale });
+      const review = await agent.reviewAnswer({
+        text: modelText,
+        toolResults: reviewedResults,
+        locale,
+        input: options.input,
+        publicOrigin: options.linkPolicy.origin,
+      });
       const issues = (review.issues ?? []).map((i) => String(i).slice(0, 64)).slice(0, 20);
       if (issues.length > 0) {
         log.warn("run.review", { items: issues.length });
