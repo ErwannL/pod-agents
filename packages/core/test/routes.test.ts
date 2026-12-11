@@ -1,7 +1,7 @@
 // Catalogue des routes Orqea : états, règle `/api/mcp` du cahier, route d'identité confirmée par `GET /api`.
 
 import { describe, expect, it } from "vitest";
-import { ORQEA_ROUTES, TOOL_ROUTE_KEYS, type OrqeaRouteKey, type OrqeaRouteStatus } from "../src/index.ts";
+import { ORQEA_ROUTES, TOOL_ROUTE_KEYS, type OrqeaRoute, type OrqeaRouteKey, type OrqeaRouteStatus } from "../src/index.ts";
 
 const STATUSES: readonly OrqeaRouteStatus[] = ["confirmée par GET /api", "à confirmer contre workRoutes.js", "à créer dans Orqea"];
 const keys = Object.keys(ORQEA_ROUTES) as OrqeaRouteKey[];
@@ -30,6 +30,17 @@ describe("catalogue des routes Orqea", () => {
 
   it("l'identité se lit sur GET /api/user/me, confirmée par GET /api", () => {
     expect(ORQEA_ROUTES.me).toMatchObject({ method: "GET", path: "/api/user/me", status: "confirmée par GET /api", tool: false });
+  });
+
+  it("les routes de service (exécuteur différé) ne sont ni lisibles par un outil ni inscriptibles sans clic", () => {
+    const service = keys.filter((k) => (ORQEA_ROUTES[k] as OrqeaRoute).service === true);
+    expect(service.sort()).toEqual(["redeemDelegation", "stopDelegation"]);
+    for (const key of service) {
+      const r = ORQEA_ROUTES[key] as OrqeaRoute;
+      expect(r).toMatchObject({ method: "POST", tool: false });
+      expect(r.delegatedWrite).toBeUndefined();
+      expect(r.path.startsWith("/api/pod/")).toBe(true);
+    }
   });
 
   it("aucune route d'écriture n'est lisible par un outil", () => {

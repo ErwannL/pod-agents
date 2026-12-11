@@ -45,6 +45,12 @@ export interface OrqeaRoute {
    * par le cahier de l'agent qui l'utilise.
    */
   readonly delegatedWrite?: true;
+  /**
+   * Route de service, appelée par la passerelle seule avec le secret du Pod auprès d'Orqea
+   * (`ORQEA_POD_SERVICE_SECRET`), jamais avec un jeton d'utilisateur (`OrqeaClient.serviceRequest`).
+   * `tool: false`, jamais `delegatedWrite`.
+   */
+  readonly service?: true;
   /** État de la route côté Orqea (voir l'en-tête). */
   readonly status: OrqeaRouteStatus;
   /** Route publique qui fait la même lecture d'après `GET /api` (référence de forme, jamais appelée). */
@@ -206,6 +212,33 @@ export const ORQEA_ROUTES = Object.freeze({
     tool: false,
     status: "à créer dans Orqea",
     note: "Question ouverte : source du modèle de l'utilisateur (`resolveAiSource`). Non appelée par défaut (POD_AI_SOURCE=env).",
+  }),
+
+  // ── Exécutions différées (passerelle seulement, secret de service du Pod, SEC-14) ───────────
+  redeemDelegation: route({
+    method: "POST",
+    path: "/api/pod/delegations/:delegationId/token",
+    query: [],
+    tool: false,
+    service: true,
+    status: "à créer dans Orqea",
+    note:
+      "Exécuteur différé : pour un `POST /agents/:agentId/runs` reçu, la passerelle obtient d'Orqea la délégation et un jeton " +
+      "`pod` lié à elle (15 min). Secret `ORQEA_POD_SERVICE_SECRET` en Bearer, corps `{ agentId }`. 200 `{ token, delegation: { id, " +
+      "agentId, boardIds, listId?, tools, writesWithoutConfirmation, options? } }` ; 404 délégation inconnue ou d'un autre agent ; " +
+      "410 `DELEGATION_REVOKED` ou `DELEGATION_EXPIRED`. L'identité se lit ensuite par `GET /api/user/me` avec ce jeton (SEC-01).",
+  }),
+  stopDelegation: route({
+    method: "POST",
+    path: "/api/pod/delegations/:delegationId/stop",
+    query: [],
+    tool: false,
+    service: true,
+    status: "à créer dans Orqea",
+    note:
+      "Exécuteur différé : le Pod signale qu'il ne doit plus être déclenché pour cette délégation (révoquée, accès au board perdu, " +
+      "réglage refusé par l'agent). Corps `{ agentId, reason }` (code court, jamais de contenu) ; 204. Orqea arrête la programmation " +
+      "ou l'écoute d'événements et prévient l'utilisateur ; le Pod ne révoque jamais une délégation lui-même.",
   }),
 });
 

@@ -100,7 +100,28 @@ export class OrqeaClient {
     params: RouteParams = {},
     options: RequestOptions = {},
   ): Promise<T> {
+    if ((ORQEA_ROUTES[key] as OrqeaRoute | undefined)?.service === true) {
+      throw new Error(`Route de service ${String(key)} : jamais avec un jeton d'utilisateur.`);
+    }
     return this.send<T>(tokenOf(ctx), ctx.correlationId, key, params, options);
+  }
+
+  /**
+   * Appel de service de la passerelle (exécuteur différé) : routes `service: true` seulement, avec le
+   * secret du Pod auprès d'Orqea, jamais un jeton d'utilisateur. Sert à obtenir une délégation et son
+   * jeton, ou à signaler l'arrêt d'une délégation.
+   */
+  async serviceRequest<T = unknown>(
+    secret: string,
+    correlationId: string,
+    key: OrqeaRouteKey,
+    params: RouteParams = {},
+    options: RequestOptions = {},
+  ): Promise<T> {
+    const r = ORQEA_ROUTES[key] as OrqeaRoute | undefined;
+    if (!r || r.service !== true) throw new Error(`Route ${String(key)} : pas une route de service.`);
+    if (typeof secret !== "string" || secret.length < 32 || /\s/.test(secret)) throw new Error("Secret de service invalide.");
+    return this.send<T>(secret, correlationId, key, params, options);
   }
 
   /**

@@ -7,10 +7,12 @@ export { TRIGGERS, isUserContext } from "./context.ts";
 export {
   DEFAULT_DAILY_LIMIT,
   FORBIDDEN_TOOL_NAMES,
+  allToolsOf,
   defineAgent,
   isAgentDefinition,
   loadAgent,
   loadAgentsFromDirectory,
+  toolsFor,
   type AgentConfig,
   type AgentDefinition,
   type AnswerReview,
@@ -18,6 +20,17 @@ export {
   type AnswerToReview,
   type LoadedAgent,
 } from "./agent.ts";
+
+export {
+  DEFERRED_REASON,
+  DEFERRED_TRIGGERS,
+  type DeferredEvent,
+  type DeferredHandler,
+  type DeferredKeyStore,
+  type DeferredRunInput,
+  type DeferredRunOutcome,
+  type DeferredTrigger,
+} from "./deferred.ts";
 
 export { runAgent, buildSystemPrompt, type AgentEvent, type RunAgentOptions, type RunResult, type RunUsage, type StopKind } from "./run.ts";
 export { DEFAULT_RUN_LIMITS, HARD_RUN_LIMITS, STANDARD_RUN_LIMITS, type RunLimits } from "./limits.ts";
